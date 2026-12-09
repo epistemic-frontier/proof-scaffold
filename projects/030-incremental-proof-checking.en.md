@@ -1,6 +1,6 @@
 # Project 030: Incremental Proof Checking and Independent Release Acceptance
 
-> Status: Draft RFC, 2026-12-09. Review covers the workflow, contract boundary and initial experiment. Interfaces, performance targets and gates below are proposed.
+> Status: Design frozen, ready for Step 1 implementation, 2026-12-09. Review covers the workflow, contract boundary and initial experiment. Interfaces, performance targets and gates below are proposed.
 
 [中文版](030-incremental-proof-checking.zh.md)
 
@@ -27,7 +27,7 @@ When only a helper proof changes, recheck the helper and update dependency and a
 ## 4. Five levels from edit to release
 
 1. **L0** checks patch structure, step references, scope, labels, types and the statement anchor.
-2. **L1** checks rules, substitutions, the RPN stack and holes. Initially regenerate the target’s linear RPN and resume at a valid checkpoint before the earliest differing token. One author step may expand at multiple locations, all of which must be covered. A hole may provisionally push its expected formula only when its type and goal formula are fully determined with no unresolved metavariables. Dependent checkpoints carry the hole identity and revision. Filling or changing it requires rechecking from the first affected occurrence. For unresolved metavariables, authoring may collect unification constraints while RPN checking stops at the hole. Key checkpoints on environment, prefix content, checker version and options. Return failing step, rule, expected and actual formulas, origin and error code. A valid prefix with holes remains open.
+2. **L1** checks rules, substitutions, the RPN stack and holes. Initially regenerate the target’s linear RPN and resume at a valid checkpoint before the earliest differing token. One author step may expand at multiple locations, all of which must be covered. A hole may provisionally push its expected formula only when its type and goal formula are fully determined with no unresolved metavariables. Dependent checkpoints carry the hole identity and revision. Filling or changing it requires rechecking from the first affected occurrence. For unresolved metavariables, authoring may collect unification constraints while RPN checking stops at the hole. The prefix encoding distinguishes real steps from holes and includes hole identity, revision and expected formula. Key checkpoints on environment, prefix content, checker version and options. Return failing step, rule, expected and actual formulas, origin and error code. A valid prefix with holes remains open.
 3. **L2** verifies a complete candidate using its full local environment and imported assertion contracts. Return a provisional result bound to the snapshot and attempt revision.
 4. **L3** checks public exports, actual dependencies, reverse impact, coverage and forbidden dependencies. Commit atomically after integration succeeds and both base and attempt revisions match. Rollbacks, cancellations and late results cannot overwrite newer edits.
 5. **L4** cold-rebuilds the full monolith, compares repeat-build digests, independently audits approved axiom frames and expected theorem exports, and runs mmverify and metamath-knife against the same bytes. Both must actually run and pass to produce a formal acceptance record. Proof Lab then evaluates task-level admission.

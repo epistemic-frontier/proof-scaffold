@@ -51,6 +51,7 @@ def replay(
     *,
     resident: bool = False,
     candidates: bool = False,
+    schedule: bool = False,
 ) -> None:
     for name, revision in PINS.items():
         archive = root / f"{name}.tar"
@@ -123,17 +124,24 @@ def replay(
                 raise RuntimeError(
                     f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
                 )
-    comparison = {}
+    comparison: dict[str, object] = {}
     if resident:
         from resident import compare
 
         comparison["resident"] = compare(data, digest, TARGET, knife, root)
-    if candidates:
+    if candidates or schedule:
         from candidates import compare_candidates
 
-        comparison["candidates"] = compare_candidates(
+        candidates_report = compare_candidates(
             data, digest, TARGET, target.span(2), knife, root
         )
+        comparison["candidates"] = candidates_report
+        if schedule:
+            from scheduled import compare_scheduling
+
+            comparison["scheduled"] = compare_scheduling(
+                artifact, digest, TARGET, candidates_report["verdicts"]
+            )
     print(
         json.dumps(
             {
@@ -183,6 +191,11 @@ if __name__ == "__main__":
         action="store_true",
         help="check distinct edits against both full verifiers",
     )
+    parser.add_argument(
+        "--schedule",
+        action="store_true",
+        help="also check cancellation, bounded caching and memory",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
@@ -191,4 +204,5 @@ if __name__ == "__main__":
             args.knife.resolve(),
             resident=args.resident,
             candidates=args.candidates,
+            schedule=args.schedule,
         )

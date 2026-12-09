@@ -90,3 +90,31 @@ A middle edit at zero-based offset 2,562 first fails an essential hypothesis at 
 | 37 | C | 304.2 | 2.09 | 11.68 |
 
 Both fresh-process runs used the Step 1 host and verifier binaries. The 25 operand changes were rejected and all seven inlinings were accepted. Verdicts, first local diagnostics and step counts agreed across seeds.
+
+## Scheduled duplicate candidates
+
+Pass `--schedule` to the cold-control command. It runs the pinned 32-candidate comparison, including both full verifiers, then starts a fresh Python worker for each result-cache capacity. The serial trace submits each edit twice consecutively and revisits the whole corpus once (96 tickets). Four additional tickets are cancelled before dispatch. A final parent edit exercises stale-revision rejection after the cache has been populated.
+
+```python
+from skfd.proof.scheduler import CandidateQueue
+
+queue = CandidateQueue(parent, revision=0, max_pending=100, cache_size=32)
+ticket = queue.submit(start, stop, replacement)
+feedback = queue.run_next()
+assert feedback is not None and feedback.ticket == ticket
+```
+
+Dispatch is FIFO. Queue-local ticket IDs identify submissions. Cancellation succeeds while a ticket is waiting. Each queue belongs to one parent revision; dispatch checks that revision under the session lock before serving a cached result. Cache entries use the complete candidate RPN tuple, so equivalent patches share verdicts and different hole identities remain distinct. Each hit reports zero steps executed. Pending limits and LRU capacities count entries. Retaining long RPN tuples has a memory cost dependent on proof length.
+
+The table measures feedback deliveries per second on the repeated trace. It includes submission, cancellation, dispatch and collection of diagnostics. Independent full verification, process setup, the initial prefix check and memory sampling are outside the timer. For each worker, Linux PSS and private memory are sampled after seeding, after queuing and after draining. The deltas below compare drained to seeded with the result cache and feedback still resident. They describe the whole worker at those points; transient peaks require separate sampling.
+
+| Seed | Cache entries | Hits / 96 | Checks | RPN steps | Feedback/s | PSS delta KiB | Private delta KiB |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 7 | 0 | 0 | 96 | 121,416 | 297.3 | 988 | 988 |
+| 7 | 8 | 32 | 64 | 80,944 | 421.7 | 1,400 | 1,400 |
+| 7 | 32 | 64 | 32 | 40,472 | 723.0 | 2,292 | 2,292 |
+| 37 | 0 | 0 | 96 | 121,416 | 295.8 | 996 | 996 |
+| 37 | 8 | 32 | 64 | 80,944 | 402.9 | 1,400 | 1,400 |
+| 37 | 32 | 64 | 32 | 40,472 | 729.8 | 2,292 | 2,292 |
+
+All six workers returned the same ordered statuses and diagnostics, skipped the four cancelled tickets, and rejected the stale dispatch. The workload contains 32 distinct candidates; the throughput column counts all 96 feedback deliveries.

@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+import pytest
+
+from skfd.proof.scheduler import CandidateQueue
+from skfd.proof.session import Hole, ProofSession
+from tests.feature.test_incremental_attempt import environment
+
+
+def test_duplicate_content_and_cancelled_ticket() -> None:
+    env = environment()
+    parent = ProofSession(env).start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=3, cache_size=2)
+    first = queue.submit(6, 7, ())
+    cancelled = queue.submit(0, 7, env.proof)
+    duplicate = queue.submit(5, 7, env.proof[5:6])
+    with pytest.raises(OverflowError):
+        queue.submit(0, 0, ())
+    assert queue.cancel(cancelled)
+    assert not queue.cancel(cancelled)
+    result = queue.run_next()
+    cached = queue.run_next()
+    assert (result.ticket, cached.ticket) == (first, duplicate)
+    assert not result.cache_hit and cached.cache_hit
+    assert cached.result.diagnostic == result.result.diagnostic
+    assert cached.result.status == "rejected" and cached.result.checked_steps == 0
+    assert queue.run_next() is None
+
+
+def test_cache_is_revision_scoped_and_never_certifies_a_commit() -> None:
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=2, cache_size=1)
+    for _ in range(2):
+        queue.submit(0, 0, ())
+    assert queue.run_next().result.status == "accepted_locally"
+    parent.replace_steps(0, 1, ("later",), revision=0)
+    with pytest.raises(ValueError, match="stale"):
+        queue.run_next()
+    with pytest.raises(ValueError, match="stale"):
+        queue.submit(0, 1, ("fx",))
+    with pytest.raises(ValueError):
+        parent.commit(revision=1)
+
+
+def test_hole_identity_and_lru_eviction() -> None:
+    env = environment()
+    parent = ProofSession(env).start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=2)
+    holes = [
+        Hole("h", 0, env.conclusion),
+        Hole("h", 1, env.conclusion),
+        Hole("h", 0, env.conclusion),
+        Hole("other", 0, env.conclusion),
+        Hole("h", 1, env.conclusion),
+    ]
+    for hole, hit in zip(holes, [False, False, True, False, False], strict=True):
+        queue.submit(0, len(env.proof), (hole,))
+        item = queue.run_next()
+        assert item.cache_hit == hit and item.result.status == "open"
+    queue.submit(0, len(env.proof), env.proof)
+    item = queue.run_next()
+    assert not item.cache_hit and item.result.status == "accepted_locally"
+
+
+def test_bad_patch_and_stale_base() -> None:
+    session = ProofSession(environment())
+    parent = session.start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=0)
+    with pytest.raises(ValueError):
+        queue.submit(-1, 0, ())
+    queue.submit(0, 0, ())
+    winner = session.start_attempt()
+    winner.check()
+    winner.commit(revision=0)
+    with pytest.raises(ValueError, match="stale"):
+        queue.run_next()
+
+
+def test_response_is_bound_to_edited_parent_and_roll_back_closes_queue() -> None:
+    parent = ProofSession(environment()).start_attempt()
+    rev = parent.replace_steps(0, 1, ("later",), revision=0)
+    queue = CandidateQueue(parent, revision=rev, max_pending=1, cache_size=0)
+    queue.submit(0, 0, ())
+    first = queue.run_next()
+    assert (
+        first.parent_revision == rev
+        and first.result.diagnostic.code == "invisible_reference"
+    )
+    queue.submit(0, 0, ())
+    second = queue.run_next()
+    assert not second.cache_hit and second.result.checked_steps > 0
+    assert not queue.cancel(first.ticket)
+    parent.rollback()
+    with pytest.raises(ValueError, match="closed"):
+        queue.run_next()
+
+
+@pytest.mark.parametrize("pending,capacity", [(0, 1), (1, -1)])
+def test_queue_limits(pending: int, capacity: int) -> None:
+    parent = ProofSession(environment()).start_attempt()
+    with pytest.raises(ValueError):
+        CandidateQueue(parent, revision=0, max_pending=pending, cache_size=capacity)

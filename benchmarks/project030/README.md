@@ -180,3 +180,25 @@ measurements on larger representative workloads.
 | --- | ---: | ---: | ---: | ---: |
 | Packaged mmverify | 0.61 s | 0.63 s | 22,676 KiB | 22,584 KiB |
 | metamath-knife | 0.04 s | 0.03 s | 12,072 KiB | 10,304 KiB |
+
+## Replaying a rejected compressed theorem
+
+Use `skfd verify PACKAGE --compressed` for an opt-in package build. The CLI
+runs the configured verifiers on the compressed monolith. On a rejection with
+a recognized mmverify or knife source location, it retrieves that theorem's
+normal RPN from the same build, reconstructs its active scope and checks an
+isolated development slice with the rejecting verifier. It scans declarations
+up to the target and skips upstream proof verification during replay.
+
+The JSON diagnostic on stderr identifies the failed artifact by SHA-256 and
+points to its preserved copy under `target/failed-*/`. A passing normal replay
+classifies the difference as `encoding`. If both representations are rejected
+at the target, `proof` includes the first attributable zero-based RPN offset
+when the local checker can identify one. An offset equal to proof length
+denotes the end-of-proof check. Python file and line identify the theorem
+declaration. Unlocalized failures and inconclusive replays yield `artifact`.
+The original verifier rejection always counts as a failed check.
+
+The cold control's `--compressed` run also checks this path on the damaged
+5,117-step target with both verifiers and reports failure-handling time in
+`seconds.replay_mmverify` and `seconds.replay_knife`.

@@ -11,13 +11,14 @@ import logging
 import os
 import pkgutil
 import platform
+import subprocess
 import sys
 import traceback
 from pathlib import Path
 
 from skfd.core.diag import LinkerDiagError
 from skfd.driver.runner import DriverRunner
-from skfd.verifier import verify
+from skfd.verifier import VerificationFailure, verify
 from skfd.verifier.aggregate import VerifierResult, summarize
 from skfd.api_v2 import BuildConfig
 from skfd.web.theorem_browser import (
@@ -360,10 +361,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     """Run driver verification for a package OR execute a proof script."""
 
     # Check if 'package' argument looks like a file script
+    compressed = getattr(args, "compressed", False)
     target_arg = args.package
     target_path = Path(target_arg)
 
     if target_path.suffix == ".py" or (target_path.exists() and target_path.is_file()):
+        if compressed:
+            print("--compressed requires a package build", file=sys.stderr)
+            return 1
         print(f"Verifying script: {target_path} ...")
         # Magic Runner Mode
         from skfd.driver.script_runner import verify_script
@@ -401,7 +406,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 )
                 pkg = root_pkg
         print(f"Verifying package '{pkg}' (Level {level})...")
-        runner.verify_package(pkg, conformance_level=level)
+        runner.verify_package(pkg, conformance_level=level, compressed=compressed)
         coverage_report = runner.coverage_report(pkg)
         if coverage_report is not None:
             print(coverage_report.render())
@@ -419,7 +424,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
                 return 1
 
         # Now run configured verifiers
-        outfile = target / f"{pkg}_full.mm"
+        outfile = target / (f"{pkg}_full.compressed.mm" if compressed else f"{pkg}_full.mm")
         if not outfile.exists():
             print(f"Error: Verification artifact not found: {outfile}", file=sys.stderr)
             return 1
@@ -429,6 +434,9 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
         if not active_cmds:
             print("Warning: No active verifiers configured.", file=sys.stderr)
+
+            if compressed:
+                return 1
 
         all_passed = True
         agg_results: list[VerifierResult] = []
@@ -441,6 +449,16 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             except Exception as e:
                 print("FAIL")
                 print(f"    Error: {e}")
+                if compressed and isinstance(e, (VerificationFailure, subprocess.TimeoutExpired)):
+                    import json
+                    from dataclasses import asdict
+
+                    from skfd.driver.replay import diagnose_compressed
+
+                    report = diagnose_compressed(
+                        outfile, e, cmd, lambda label: runner.replay_source(pkg, label)
+                    )
+                    print(json.dumps(asdict(report), ensure_ascii=False), file=sys.stderr)
                 agg_results.append(VerifierResult(name=name, passed=False, returncode=1, output=str(e)))
                 all_passed = False
 
@@ -926,6 +944,10 @@ def main(argv: list[str] | None = None) -> int:
             "Coverage policy: 'emitted' verifies only the generated monolith; "
             "'declared' also requires declared proof-surface labels to be emitted."
         ),
+    )
+    p_verify.add_argument(
+        "--compressed", action="store_true",
+        help="Verify the compressed package artifact and diagnose a rejected theorem",
     )
     p_verify.set_defaults(func=_cmd_verify)
 

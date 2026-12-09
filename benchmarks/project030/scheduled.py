@@ -18,8 +18,8 @@ from skfd.proof.session import ProofSession
 from skfd.proof.slice import TheoremSlice
 
 
-def memory_kib() -> dict[str, int] | None:
-    rollup = Path("/proc/self/smaps_rollup")
+def memory_kib(pid: int | None = None) -> dict[str, int] | None:
+    rollup = Path("/proc") / (str(pid) if pid is not None else "self") / "smaps_rollup"
     if not rollup.is_file():
         return None
     fields = {}

@@ -70,12 +70,25 @@ class TheoremSlice:
     def _extract(
         cls, data: bytes, target: str, digest: str, normal_proof: tuple[str, ...] | None
     ) -> TheoremSlice:
+        for env in cls._scan(data, {target}, digest, normal_proof, {}, None):
+            return env
+        raise ValueError(f"unknown theorem {target}")
+
+    @classmethod
+    def _scan(
+        cls,
+        data: bytes,
+        targets: set[str],
+        digest: str,
+        normal_proof: tuple[str, ...] | None,
+        previous: dict[str, Contract],
+        edges: dict[str, frozenset[str]] | None,
+    ) -> Iterator[TheoremSlice]:
         if b"DEV_STUBBED" in data:
             raise ValueError("a development stub cannot supply a base snapshot")
         tokens = iter_mm_tokens(data.decode("utf-8"))
         scopes = [_Scope()]
         constants: set[str] = set()
-        previous: dict[str, Contract] = {}
 
         def until(end: str) -> Iterator[str]:
             for token in tokens:
@@ -111,8 +124,19 @@ class TheoremSlice:
                 variables = frozenset(v for s in scopes for v in s.variables)
                 hyps = tuple(h for s in scopes for h in s.hypotheses)
                 dv = frozenset(pair for s in scopes for pair in s.disjoint)
-                if kind == "$p" and label == target:
-                    proof = tuple(until("$."))
+                proof: tuple[str, ...] = ()
+                if kind == "$p":
+                    stream = until("$.")
+                    if edges is not None or label in targets:
+                        proof = tuple(stream)
+                    else:
+                        for _ in stream:
+                            pass
+                    if edges is not None:
+                        if not proof or proof[0] == "(":
+                            raise ValueError("workspace requires verified normal RPN")
+                        edges[label] = frozenset(t for t in proof if t in previous)
+                if kind == "$p" and label in targets:
                     if normal_proof is not None:
                         if not proof or proof[0] != "(":
                             raise ValueError(
@@ -127,9 +151,9 @@ class TheoremSlice:
                     imports = {
                         key: previous[key] for key in sorted(set(proof) - active.keys())
                     }
-                    return cls(
+                    yield cls(
                         digest,
-                        target,
+                        label,
                         expr,
                         proof,
                         frozenset(constants),
@@ -138,9 +162,6 @@ class TheoremSlice:
                         MappingProxyType(active),
                         MappingProxyType(imports),
                     )
-                if kind == "$p":
-                    for _ in until("$."):
-                        pass
                 needed = variables.intersection(expr).union(
                     *(variables.intersection(h.formula) for h in hyps if h.kind == "$e")
                 )
@@ -149,7 +170,6 @@ class TheoremSlice:
                     expr,
                     frozenset((x, y) for x, y in dv if x in needed and y in needed),
                 )
-        raise ValueError(f"unknown theorem {target}")
 
     def dev_text(self, proof: tuple[str, ...]) -> str:
         """Emit an isolated differential-verification input for a closed candidate."""

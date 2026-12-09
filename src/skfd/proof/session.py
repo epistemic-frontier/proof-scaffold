@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from threading import RLock
-from typing import Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from .slice import Formula, TheoremSlice
+
+if TYPE_CHECKING:
+    from .workspace import ProofWorkspace
 
 
 @dataclass(frozen=True)
@@ -102,11 +105,12 @@ def _advance(
 class ProofSession:
     """In-memory workspace for edits to one target in a verified artifact."""
 
-    def __init__(self, env: TheoremSlice):
+    def __init__(self, env: TheoremSlice, *, _workspace: ProofWorkspace | None = None):
         self._env = env
         self._proof: tuple[str, ...] = env.proof
         self._version = 0
-        self._lock = RLock()
+        self._workspace = _workspace
+        self._lock = _workspace._lock if _workspace is not None else RLock()
 
     @property
     def proof_tokens(self) -> tuple[str, ...]:
@@ -130,6 +134,7 @@ class Attempt:
         self._revision = 0
         self._closed = False
         self._result: LocalResult | None = None
+        self._dependencies: frozenset[str] = frozenset()
         # Attempt-local storage. A checkpoint denotes exactly proof[:position],
         # including each hole's identity, revision and expected formula.
         self._points: dict[int, tuple[tuple[Formula, ...], bool]] = {0: ((), False)}
@@ -252,6 +257,17 @@ class Attempt:
                     )
                 elif opened:
                     status = "open"
+            workspace = self._session._workspace
+            if workspace is not None and status == "accepted_locally":
+                self._dependencies = frozenset(
+                    s for s in self._proof if isinstance(s, str) and s in env.imports
+                )
+                cycle = workspace._cycle_edge(env.target, self._dependencies)
+                if cycle is not None:
+                    status = "rejected"
+                    error = Diagnostic(
+                        "dependency_cycle", self._proof.index(cycle), cycle
+                    )
             self._result = LocalResult(
                 status,
                 env.digest,
@@ -270,6 +286,17 @@ class Attempt:
             self._require_current(revision)
             if self._result is None or self._result.status != "accepted_locally":
                 raise ValueError("current revision needs a closed local proof")
+            workspace = self._session._workspace
+            if workspace is not None:
+                target = self._session._env.target
+                cycle = workspace._cycle_edge(target, self._dependencies)
+                if cycle is not None:
+                    raise ValueError(
+                        Diagnostic("dependency_cycle", self._proof.index(cycle), cycle)
+                    )
+                if workspace._edges[target] != self._dependencies:
+                    workspace._edges[target] = self._dependencies
+                    workspace._graph_version += 1
             # A local acceptance implies every step is a closed label reference.
             self._session._proof = cast(tuple[str, ...], self._proof)
             self._session._version += 1

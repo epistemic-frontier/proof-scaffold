@@ -51,6 +51,8 @@ def replay(
     repositories: Path,
     knife: Path,
     *,
+    budget_iset: Path | None = None,
+    memory_profile: bool = False,
     compressed: bool = False,
     resident: bool = False,
     candidates: bool = False,
@@ -130,7 +132,7 @@ def replay(
                     f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
                 )
     comparison: dict[str, object] = {}
-    if compressed:
+    if compressed or budget_iset is not None or memory_profile:
         measure(times, "compressed_link_emit_write", driver.verify_package)(
             "metamath-logic", 1, compressed=True
         )
@@ -186,6 +188,42 @@ def replay(
             "sha256": hashlib.sha256(packed_bytes).hexdigest(),
             "theorems": len(bodies),
         }
+        if budget_iset is not None:
+            from verifier_budget import check_budgets
+
+            budget_report = check_budgets(artifact, DIGEST, packed, budget_iset, knife)
+            comparison["verifier_budgets"] = budget_report
+            if not budget_report["passed"]:
+                raise RuntimeError(
+                    f"verifier budget check failed: {json.dumps(budget_report)}"
+                )
+        if memory_profile:
+            from verifier_budget import ISET_SHA256, PACKED_SHA256
+
+            jobs = [
+                ("link_normal", "link-normal", root, DIGEST),
+                ("link_compressed", "link-compressed", root, PACKED_SHA256),
+                ("formulas_normal", "formulas", artifact, DIGEST),
+                ("formulas_compressed", "formulas", packed, PACKED_SHA256),
+            ]
+            if budget_iset is not None:
+                jobs.append(("formulas_iset", "formulas", budget_iset, ISET_SHA256))
+            comparison["memory_profile"] = {
+                key: json.loads(
+                    subprocess.check_output(
+                        [
+                            sys.executable,
+                            str(HERE / "memory_profile.py"),
+                            mode,
+                            str(path),
+                            expected,
+                        ],
+                        text=True,
+                        timeout=300,
+                    )
+                )
+                for key, mode, path, expected in jobs
+            }
     if resident:
         from resident import compare
 
@@ -288,12 +326,25 @@ if __name__ == "__main__":
         action="store_true",
         help="also audit and verify compressed output",
     )
+    parser.add_argument(
+        "--budget-iset",
+        type=Path,
+        metavar="ISET.MM",
+        help="also run the pinned Linux verifier resource checks (implies --compressed)",
+    )
+    parser.add_argument(
+        "--memory-profile",
+        action="store_true",
+        help="measure Linux linker RSS and CPython verifier formula payloads in separate processes",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
             Path(tmp),
             args.repositories.resolve(),
             args.knife.resolve(),
+            budget_iset=args.budget_iset,
+            memory_profile=args.memory_profile,
             compressed=args.compressed,
             resident=args.resident,
             candidates=args.candidates,

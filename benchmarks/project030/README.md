@@ -202,3 +202,86 @@ The original verifier rejection always counts as a failed check.
 The cold control's `--compressed` run also checks this path on the damaged
 5,117-step target with both verifiers and reports failure-handling time in
 `seconds.replay_mmverify` and `seconds.replay_knife`.
+
+## Verifier resource budgets on Linux
+
+Run the cold control with `--budget-iset PATH` to include compressed emission,
+the axiom audit, failure replay and a separate resource check. This requires
+GNU time at `/usr/bin/time`, GNU timeout, and util-linux prlimit. Extract the
+pinned database from a local metamath/set.mm checkout:
+
+```sh
+mkdir -p build/030
+git -C /path/to/set.mm show cf7f961faff0f17b72f05daf986daed963184da4:iset.mm > build/030/iset.mm
+PYTHONHASHSEED=7 uv run --frozen python benchmarks/project030/baseline.py /path/to/clones \
+  --knife /path/to/metamath-knife --budget-iset build/030/iset.mm
+```
+
+The budget phase gives each verifier a fresh process and the same private,
+SHA-256-checked input for each workload. The project normal and compressed
+monoliths each have a 10 s wall-time budget, a 96 MiB peak-RSS budget and a
+512 MiB hard address-space limit. For the 11,742,539-byte iset.mm database
+(16,274 compressed proofs), the provisional benchmark limits are 90 s,
+256 MiB peak RSS and 1 GiB address space. These limits apply to each verifier
+invocation in the budget phase. timeout enforces the wall limit, prlimit bounds
+virtual memory during execution, and GNU time supplies the peak resident size
+checked at exit. The process must also produce the expected verifier verdict.
+Both verifiers must specifically diagnose a stack with an extra entry on a
+small negative control.
+
+The command exits unsuccessfully if any required check fails. The
+`verifier_budgets` report records limits, return codes, measurements, tool and
+input digests, platform and Python version. iset.mm exercises verifier scaling
+on externally authored compressed proofs. The paired project monoliths exercise
+ProofScaffold emission on identical declarations. These are workload-specific
+budgets; the verifier measurements do not measure linker memory or live
+formula payload sizes.
+
+Two cold builds on Linux x86-64 with two available CPUs and Python 3.12.13
+produced the following measurements. RSS is in KiB.
+
+| Hash seed | Workload | mmverify time | mmverify peak RSS | knife time | knife peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 7 | project-normal | 0.80 s | 22,652 | 0.05 s | 11,944 |
+| 7 | project-compressed | 0.70 s | 22,332 | 0.04 s | 10,412 |
+| 7 | iset | 14.60 s | 68,640 | 0.58 s | 57,744 |
+| 37 | project-normal | 0.66 s | 22,616 | 0.04 s | 12,000 |
+| 37 | project-compressed | 0.75 s | 22,520 | 0.03 s | 10,300 |
+| 37 | iset | 13.32 s | 68,708 | 0.49 s | 57,512 |
+
+## Linker RSS and live proof formulas
+
+Add `--memory-profile` to the cold-control command on Linux with CPython 3.12+
+and writable `/proc/self/clear_refs`. It runs compressed and normal builds
+in separate worker processes, loading the same pinned package sources in each.
+Each worker checks its output digest. The worker resets the Linux RSS high-water
+mark at entry to `LinkerV1.link`, records the resident baseline and reads
+`VmHWM` at return. The delta includes the stages and generated text and source
+map in memory. The report also records the high-water mark through the
+driver's artifact and sidecar writes. Allocator reuse can affect the delta.
+
+Separate verifier workers count token slots in formula tuples reachable from
+the proof stack and saved-result table after every completed instruction. One
+tuple shared by stack and saved references counts once. Distinct tuples with
+equal contents each count. The unit is a token slot; this excludes parser
+state, temporary substitutions, Python object overhead and the text storage
+of the tokens. The benchmark observes the packaged mmverify execution frame.
+The ordinary verifier and its resource-budget runs execute without the probe.
+Combining `--memory-profile` with `--budget-iset PATH` also profiles the pinned
+iset.mm. The operation index in each theorem is one-based and includes Z and
+recalls in compressed mode.
+
+Linux x86-64, Python 3.12.13, RSS in KiB:
+
+| Hash seed | Mode | Link entry | Link peak | Peak above entry | Peak through file writes |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 7 | normal | 49,592 | 58,740 | 9,148 | 58,740 |
+| 7 | compressed | 49,500 | 57,704 | 8,204 | 57,704 |
+| 37 | normal | 49,428 | 58,712 | 9,284 | 58,712 |
+| 37 | compressed | 49,496 | 57,488 | 7,992 | 57,488 |
+
+| Input | Theorems | Completed instructions | Peak token slots | Theorem at peak | Stack refs | Saved refs | Distinct tuples |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| normal | 2,682 | 119,698 | 4,730 | minimp-syllsimp | 15 | 0 | 15 |
+| compressed | 2,682 | 68,756 | 7,306 | minimp-syllsimp | 15 | 25 | 33 |
+| iset | 16,274 | 2,261,446 | 17,092 | prdsex | 38 | 219 | 237 |

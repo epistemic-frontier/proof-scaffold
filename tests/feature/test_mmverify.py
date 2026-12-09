@@ -243,3 +243,49 @@ th1 $p wff ph $= ( ax1 ) AB $.
     with mm_file.open() as f:
         mm.read(mmverify.toks(f))
     assert "th1" in mm.labels
+
+
+@pytest.mark.parametrize("encoded", ["A!", "A?", "AU", "Z", "AZZ", "AUZA", "B", ""])
+def test_malformed_compressed_steps(tmp_path: Path, encoded: str) -> None:
+    path = tmp_path / "bad.mm"
+    _write_mm(path, f"$c t $. a $a t $. th $p t $= ( a ) {encoded} $.")
+    with path.open() as stream, pytest.raises(mmverify.MMError):
+        mmverify.MM().read(mmverify.toks(stream))
+
+
+def test_compressed_sharing_checks_each_rule_once(tmp_path: Path) -> None:
+    from unittest.mock import patch
+
+    path = tmp_path / "shared.mm"
+    rules = "$c t $. a $a t $. ${ left $e t $. right $e t $. join $a t $. $}"
+    # At level i, save the current formula, recall it, and consume both copies.
+    # The last recall uses index 21 (UA), split across whitespace.
+    padding = " ".join(f"r{i} $a t $." for i in range(14))
+    labels = " ".join(f"r{i}" for i in range(14))
+    recalls = ["Q", "R", "S", "T", "U A"]
+    body = "A" + "".join("Z" + recall + "B" for recall in recalls)
+    _write_mm(path, f"{rules} {padding} th $p t $= ( a join {labels} ) {body} $.")
+    mm = mmverify.MM()
+    with patch.object(
+        mm, "apply_subst", wraps=mm.apply_subst
+    ) as apply, path.open() as stream:
+        mm.read(mmverify.toks(stream))
+    assert apply.call_count == 1 + 3 * len(recalls)
+
+
+@pytest.mark.parametrize("proof", ["a a join", "( a join ) AZCB"])
+def test_recalled_formula_checked_by_consumer(tmp_path: Path, proof: str) -> None:
+    path = tmp_path / "consumer.mm"
+    rules = "$c t u $. a $a t $. ${ left $e t $. right $e u $. join $a t $. $}"
+    _write_mm(path, f"{rules} th $p t $= {proof} $.")
+    with path.open() as stream, pytest.raises(mmverify.MMError, match="hypothesis"):
+        mmverify.MM().read(mmverify.toks(stream))
+
+
+@pytest.mark.parametrize("table", ["( ax", "( unknown )", "( hidden )", "( fx )"])
+def test_invalid_compressed_table(tmp_path: Path, table: str) -> None:
+    path = tmp_path / "table.mm"
+    rules = "$c t $. $v x y $. fx $f t x $. ${ hidden $f t y $. $} ax $a t x $."
+    _write_mm(path, f"{rules} th $p t x $= {table} A $.")
+    with path.open() as stream, pytest.raises(mmverify.MMError):
+        mmverify.MM().read(mmverify.toks(stream))

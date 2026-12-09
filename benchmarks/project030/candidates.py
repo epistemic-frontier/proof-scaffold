@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from statistics import median
 from time import perf_counter_ns
+from typing import TypedDict
 
 from skfd.proof.session import ProofSession
 from skfd.proof.slice import TheoremSlice
@@ -64,6 +65,13 @@ def workload(env: TheoremSlice, data: bytes) -> list[Edit]:
     return edits
 
 
+class CandidateReport(TypedDict):
+    corpus_sha256: str
+    modes: dict[str, object]
+    cases: list[dict[str, object]]
+    verdicts: dict[str, str]
+
+
 def compare_candidates(
     data: bytes,
     digest: str,
@@ -71,14 +79,14 @@ def compare_candidates(
     proof_span: tuple[int, int],
     knife: Path,
     directory: Path,
-) -> dict[str, object]:
+) -> CandidateReport:
     env = TheoremSlice.from_verified(data, target, verified_sha256=digest)
     edits = workload(env, data)
     a, b = proof_span  # The pinned control is ASCII.
     if tuple(data[a:b].decode("ascii").split()) != env.proof:
         raise ValueError("wrong full-artifact replacement span")
     fingerprints: set[str] = set()
-    records = []
+    records: list[dict[str, object]] = []
     artifact = directory / "candidate.mm"
     for edit in edits:
         proof = env.proof[: edit.start] + edit.replacement + env.proof[edit.stop :]
@@ -115,7 +123,7 @@ def compare_candidates(
         != "b8a46de65c70baae8f882ef8aa7cb1ab583339e223d944c48616cfee6a87b644"
     ):
         raise ValueError("candidate corpus digest changed")
-    metrics = {}
+    metrics: dict[str, object] = {}
     reference = []
     for mode in ("B", "C"):
         start = perf_counter_ns()
@@ -155,4 +163,12 @@ def compare_candidates(
             "p95_ms": sorted(times)[math.ceil(0.95 * len(times)) - 1],
             "outcomes": dict(Counter(status for status, _ in results)),
         }
-    return {"corpus_sha256": corpus_digest, "modes": metrics, "cases": records}
+    return {
+        "corpus_sha256": corpus_digest,
+        "modes": metrics,
+        "cases": records,
+        "verdicts": {
+            edit.name: status
+            for edit, (status, _) in zip(edits, reference, strict=True)
+        },
+    }

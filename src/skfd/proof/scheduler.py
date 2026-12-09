@@ -1,0 +1,91 @@
+"""Bounded serial checking of sibling RPN edits on one fixed parent revision."""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from dataclasses import dataclass, replace
+
+from .session import Attempt, LocalResult, Step
+
+
+@dataclass(frozen=True)
+class ScheduledResult:
+    ticket: int
+    parent_revision: int
+    result: LocalResult
+    cache_hit: bool
+
+
+class CandidateQueue:
+    """FIFO submissions with queue-local tickets and a revision-local LRU.
+
+    Cancel removes a waiting ticket. Dispatch, parent revision validation and
+    result delivery use the session lock. The queue never commits an attempt.
+    Limits count live tickets and cached candidates, respectively.
+    """
+
+    def __init__(
+        self, parent: Attempt, *, revision: int, max_pending: int, cache_size: int
+    ):
+        if max_pending < 1 or cache_size < 0:
+            raise ValueError(
+                "expected a positive pending limit and nonnegative cache size"
+            )
+        self._parent = parent
+        self._lock = parent._session._lock
+        with self._lock:
+            parent._require_current(revision)
+        self._revision = revision
+        self._max_pending = max_pending
+        self._cache_size = cache_size
+        self._next_ticket = 0
+        self._pending: OrderedDict[int, tuple[int, int, tuple[Step, ...]]] = (
+            OrderedDict()
+        )
+        self._results: OrderedDict[tuple[Step, ...], LocalResult] = OrderedDict()
+
+    def submit(self, start: int, stop: int, steps: tuple[Step, ...]) -> int:
+        with self._lock:
+            self._parent._require_current(self._revision)
+            if not 0 <= start <= stop <= len(self._parent._proof):
+                raise ValueError("invalid patch range")
+            if len(self._pending) >= self._max_pending:
+                raise OverflowError("candidate queue is full")
+            ticket = self._next_ticket
+            self._pending[ticket] = (start, stop, tuple(steps))
+            self._next_ticket += 1
+            return ticket
+
+    def cancel(self, ticket: int) -> bool:
+        with self._lock:
+            return self._pending.pop(ticket, None) is not None
+
+    def run_next(self) -> ScheduledResult | None:
+        with self._lock:
+            self._parent._require_current(self._revision)
+            if not self._pending:
+                return None
+            ticket, patch = self._pending.popitem(last=False)
+            child = self._parent.fork(revision=self._revision)
+            try:
+                child.replace_steps(*patch, revision=0)
+                # Distinct descriptions of the same edit have the same complete
+                # RPN tuple. Hole tag, revision and formula participate in equality.
+                key = child._proof
+                previous = self._results.get(key) if self._cache_size else None
+                if previous is not None:
+                    self._results.move_to_end(key)
+                    return ScheduledResult(
+                        ticket,
+                        self._revision,
+                        replace(previous, checked_steps=0, reused_steps=0),
+                        True,
+                    )
+                result = child.check()
+                if self._cache_size:
+                    self._results[key] = result
+                    if len(self._results) > self._cache_size:
+                        self._results.popitem(last=False)
+                return ScheduledResult(ticket, self._revision, result, False)
+            finally:
+                child.rollback()

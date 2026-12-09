@@ -1,0 +1,159 @@
+$( Project 030 cold-build reference declaration frames. $)
+$c ( ) -> -. wff |- /\ <-> \/ T. F. -/\ cadd \/_ hadd if- -\/ A. E. E! E* = e. F/ [ / ] setvar class $.
+$v ph ps ch th ta et ze si rh mu la ka cA cB cA.wceq cB.wceq vx.cv vx.weq vy.weq vx.wex vx.wal vy.ax11 vx.ax4 vx.ax6 vy.ax6 vx.ax12 vy.ax12 vx.ax7 vy.ax7 vz.ax7 vx.ax8 vy.ax8 vz.ax8 vx.ax9 vy.ax9 vz.ax9 vx.ax13 vy.ax13 vz.ax13 vx.weu vx.wmo vx.wnf vy.wsb vx.wsb vx.dfex vx.dfnf vx.dfmo vy.dfmo vz.dfmo vx.dfeu vt.dfsb vx.dfsb vy.dfsb vz.dfsb x ph0 ps0 y z t w ch0 u v s th0 f g $.
+wph $f wff ph $.
+wps $f wff ps $.
+wch $f wff ch $.
+wth $f wff th $.
+wta $f wff ta $.
+wet $f wff et $.
+wze $f wff ze $.
+wsi $f wff si $.
+wrh $f wff rh $.
+wmu $f wff mu $.
+wla $f wff la $.
+wka $f wff ka $.
+wn $a wff -. ph $.
+wi $a wff ( ph -> ps ) $.
+${
+ax-1 $a |- ( ph -> ( ps -> ph ) ) $.
+ax-2 $a |- ( ( ph -> ( ps -> ch ) ) -> ( ( ph -> ps ) -> ( ph -> ch ) ) ) $.
+ax-3 $a |- ( ( -. ph -> -. ps ) -> ( ps -> ph ) ) $.
+df-bi $a |- -. ( ( ( ph <-> ps ) -> -. ( ( ph -> ps ) -> -. ( ps -> ph ) ) ) -> -. ( -. ( ( ph -> ps ) -> -. ( ps -> ph ) ) -> ( ph <-> ps ) ) ) $.
+df-an $a |- ( ( ph /\ ps ) <-> -. ( ph -> -. ps ) ) $.
+df-nan $a |- ( ( ph -/\ ps ) <-> -. ( ph /\ ps ) ) $.
+df-nor $a |- ( ( ph -\/ ps ) <-> -. ( ph \/ ps ) ) $.
+df-xor $a |- ( ( ph \/_ ps ) <-> -. ( ph <-> ps ) ) $.
+df-3an $a |- ( ( ph /\ ps /\ ch ) <-> ( ( ph /\ ps ) /\ ch ) ) $.
+df-3or $a |- ( ( ph \/ ps \/ ch ) <-> ( ( ph \/ ps ) \/ ch ) ) $.
+df-or $a |- ( ( ph \/ ps ) <-> ( -. ph -> ps ) ) $.
+df-tru $a |- ( T. <-> ( ph -> ph ) ) $.
+df-fal $a |- ( F. <-> -. T. ) $.
+df-cad $a |- ( cadd ph ps ch <-> ( ( ph /\ ps ) \/ ( ch /\ ( ph \/_ ps ) ) ) ) $.
+df-had $a |- ( hadd ph ps ch <-> ( ( ph \/_ ps ) \/_ ch ) ) $.
+df-ifp $a |- ( if- ph ps ch <-> ( ( ph /\ ps ) \/ ( -. ph /\ ch ) ) ) $.
+${
+ax-mp.1 $e |- ph $.
+ax-mp.2 $e |- ( ph -> ps ) $.
+ax-mp $a |- ps $.
+$}
+wo $a wff ( ph \/ ps ) $.
+wa $a wff ( ph /\ ps ) $.
+wtru $a wff T. $.
+wfal $a wff F. $.
+wb $a wff ( ph <-> ps ) $.
+w3a $a wff ( ph /\ ps /\ ch ) $.
+w3o $a wff ( ph \/ ps \/ ch ) $.
+wnan $a wff ( ph -/\ ps ) $.
+wnor $a wff ( ph -\/ ps ) $.
+wcad $a wff cadd ph ps ch $.
+wxo $a wff ( ph \/_ ps ) $.
+whad $a wff hadd ph ps ch $.
+wif $a wff if- ph ps ch $.
+wcel.cA $f wff cA $.
+wcel.cB $f wff cB $.
+wcel $a wff cA e. cB $.
+wceq.cA $f wff cA.wceq $.
+wceq.cB $f wff cB.wceq $.
+wceq $a wff cA.wceq = cB.wceq $.
+vx.cv0 $f setvar vx.cv $.
+cv $a class vx.cv $.
+vx.weq0 $f wff vx.weq $.
+vy.weq0 $f wff vy.weq $.
+weq $a wff vx.weq = vy.weq $.
+wel $a wff vx.weq e. vy.weq $.
+vx.wex0 $f wff vx.wex $.
+wex $a wff E. vx.wex ph $.
+vx.wal0 $f wff vx.wal $.
+wal $a wff A. vx.wal ph $.
+${
+ax-gen.1 $e |- ph $.
+ax-gen $a |- A. vx.wal ph $.
+$}
+vy.ax110 $f wff vy.ax11 $.
+ax-11 $a |- ( A. vx.wal A. vy.ax11 ph -> A. vy.ax11 A. vx.wal ph ) $.
+ax-10 $a |- ( -. A. vx.wal ph -> A. vx.wal -. A. vx.wal ph ) $.
+vx.ax40 $f wff vx.ax4 $.
+ax-4 $a |- ( A. vx.ax4 ( ph -> ps ) -> ( A. vx.ax4 ph -> A. vx.ax4 ps ) ) $.
+${
+$d ph vx.wal $.
+ax-5 $a |- ( ph -> A. vx.wal ph ) $.
+$}
+vx.ax60 $f wff vx.ax6 $.
+vy.ax60 $f wff vy.ax6 $.
+ax-6 $a |- -. A. vx.ax6 -. vx.ax6 = vy.ax6 $.
+vx.ax120 $f wff vx.ax12 $.
+vy.ax120 $f wff vy.ax12 $.
+ax-12 $a |- ( vx.ax12 = vy.ax12 -> ( A. vy.ax12 ph -> A. vx.ax12 ( vx.ax12 = vy.ax12 -> ph ) ) ) $.
+vx.ax70 $f wff vx.ax7 $.
+vy.ax70 $f wff vy.ax7 $.
+vz.ax70 $f wff vz.ax7 $.
+ax-7 $a |- ( vx.ax7 = vy.ax7 -> ( vx.ax7 = vz.ax7 -> vy.ax7 = vz.ax7 ) ) $.
+vx.ax80 $f wff vx.ax8 $.
+vy.ax80 $f wff vy.ax8 $.
+vz.ax80 $f wff vz.ax8 $.
+ax-8 $a |- ( vx.ax8 = vy.ax8 -> ( vx.ax8 e. vz.ax8 -> vy.ax8 e. vz.ax8 ) ) $.
+vx.ax90 $f wff vx.ax9 $.
+vy.ax90 $f wff vy.ax9 $.
+vz.ax90 $f wff vz.ax9 $.
+ax-9 $a |- ( vx.ax9 = vy.ax9 -> ( vz.ax9 e. vx.ax9 -> vz.ax9 e. vy.ax9 ) ) $.
+vx.ax130 $f wff vx.ax13 $.
+vy.ax130 $f wff vy.ax13 $.
+vz.ax130 $f wff vz.ax13 $.
+ax-13 $a |- ( -. vx.ax13 = vy.ax13 -> ( vy.ax13 = vz.ax13 -> A. vx.ax13 vy.ax13 = vz.ax13 ) ) $.
+vx.weu0 $f wff vx.weu $.
+weu $a wff E! vx.weu ph $.
+vx.wmo0 $f wff vx.wmo $.
+wmo $a wff E* vx.wmo ph $.
+vx.wnf0 $f wff vx.wnf $.
+wnf $a wff F/ vx.wnf ph $.
+vy.wsb0 $f wff vy.wsb $.
+vx.wsb0 $f wff vx.wsb $.
+wsb $a wff [ vy.wsb / vx.wsb ] ph $.
+vx.dfex0 $f wff vx.dfex $.
+df-ex $a |- ( E. vx.dfex ph <-> -. A. vx.dfex -. ph ) $.
+vx.dfnf0 $f wff vx.dfnf $.
+df-nf $a |- ( F/ vx.dfnf ph <-> ( E. vx.dfnf ph -> A. vx.dfnf ph ) ) $.
+vx.dfmo0 $f wff vx.dfmo $.
+vy.dfmo0 $f wff vy.dfmo $.
+vz.dfmo0 $f wff vz.dfmo $.
+${
+$d ph vy.dfmo $.
+$d ph vz.dfmo $.
+$d vx.dfmo vy.dfmo $.
+$d vx.dfmo vz.dfmo $.
+$d vy.dfmo vz.dfmo $.
+mojust.1 $e |- ( E. vy.dfmo A. vx.dfmo ( ph -> vx.dfmo = vy.dfmo ) <-> E. vz.dfmo A. vx.dfmo ( ph -> vx.dfmo = vz.dfmo ) ) $.
+df-mo $a |- ( E* vx.dfmo ph <-> E. vy.dfmo A. vx.dfmo ( ph -> vx.dfmo = vy.dfmo ) ) $.
+$}
+vx.dfeu0 $f wff vx.dfeu $.
+df-eu $a |- ( E! vx.dfeu ph <-> ( E. vx.dfeu ph /\ E* vx.dfeu ph ) ) $.
+vt.dfsb0 $f wff vt.dfsb $.
+vx.dfsb0 $f wff vx.dfsb $.
+vy.dfsb0 $f wff vy.dfsb $.
+vz.dfsb0 $f wff vz.dfsb $.
+${
+$d ph vy.dfsb $.
+$d ph vz.dfsb $.
+$d vt.dfsb vy.dfsb $.
+$d vt.dfsb vz.dfsb $.
+$d vx.dfsb vy.dfsb $.
+$d vx.dfsb vz.dfsb $.
+$d vy.dfsb vz.dfsb $.
+df-sb $a |- ( [ vt.dfsb / vx.dfsb ] ph <-> ( A. vy.dfsb ( vy.dfsb = vt.dfsb -> A. vx.dfsb ( vx.dfsb = vy.dfsb -> ph ) ) /\ A. vz.dfsb ( vz.dfsb = vt.dfsb -> A. vx.dfsb ( vx.dfsb = vz.dfsb -> ph ) ) ) ) $.
+$}
+predicate.wph $f wff ph0 $.
+predicate.wps $f wff ps0 $.
+predicate.wch $f wff ch0 $.
+predicate.wth $f wff th0 $.
+predicate.wx $f wff x $.
+predicate.wy $f wff y $.
+predicate.wz $f wff z $.
+predicate.wt $f wff t $.
+predicate.ww $f wff w $.
+predicate.wu $f wff u $.
+predicate.wv $f wff v $.
+predicate.ws $f wff s $.
+predicate.wf $f wff f $.
+predicate.wg $f wff g $.
+$}

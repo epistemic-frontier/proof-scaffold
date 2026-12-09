@@ -1,0 +1,212 @@
+"""Compare the assertion frames of a self-contained Metamath file to approved axioms."""
+
+from __future__ import annotations
+
+import argparse
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from itertools import combinations
+from pathlib import Path
+
+
+class AuditError(ValueError):
+    """The database violates the audit policy or the self-contained input grammar."""
+
+
+@dataclass
+class Scope:
+    variables: set[str] = field(default_factory=set)
+    hypotheses: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
+    disjoint: set[tuple[str, str]] = field(default_factory=set)
+
+
+@dataclass(frozen=True)
+class Frame:
+    hypotheses: tuple[tuple[str, tuple[str | int, ...]], ...]
+    conclusion: tuple[str | int, ...]
+    disjoint: frozenset[tuple[int, int]]
+
+
+def iter_mm_tokens(source: str) -> Iterator[str]:
+    comment = False
+    for match in re.finditer(r"[^ \t\r\n\f]+", source):
+        token = match.group()
+        if token == "$(" and not comment:
+            comment = True
+        elif token == "$)" and comment:
+            comment = False
+        elif token in {"$(", "$)"}:
+            raise AuditError("invalid comment delimiter")
+        elif not comment:
+            if not token.isascii() or not token.isprintable():
+                raise AuditError("invalid token outside comment")
+            yield token
+    if comment:
+        raise AuditError("unterminated comment")
+
+
+def _canonical_frame(
+    scopes: list[Scope],
+    hypotheses: list[tuple[str, tuple[str, ...]]],
+    conclusion: tuple[str, ...],
+    active_variables: set[str],
+) -> Frame:
+    mandatory_variables = active_variables.intersection(conclusion)
+    for kind, body in hypotheses:
+        if kind == "$e":
+            mandatory_variables.update(active_variables.intersection(body))
+
+    numbering: dict[str, int] = {}
+
+    def canonical(body: tuple[str, ...]) -> tuple[str | int, ...]:
+        return tuple(
+            numbering.setdefault(token, len(numbering))
+            if token in mandatory_variables
+            else token
+            for token in body
+        )
+
+    mandatory = tuple(
+        (kind, canonical(body))
+        for kind, body in hypotheses
+        if kind == "$e" or body[1] in mandatory_variables
+    )
+    result = canonical(conclusion)
+    pairs = frozenset(
+        (min(numbering[x], numbering[y]), max(numbering[x], numbering[y]))
+        for scope in scopes
+        for x, y in scope.disjoint
+        if x in mandatory_variables and y in mandatory_variables
+    )
+    return Frame(mandatory, result, pairs)
+
+
+def _frames(source: str, *, policy: bool) -> dict[str, Frame]:
+    if "DEV_STUBBED" in source:
+        raise AuditError("development artifact")
+    tokens = iter_mm_tokens(source)
+    scopes = [Scope()]
+    constants: set[str] = set()
+    variable_names: set[str] = set()
+    labels: set[str] = set()
+    frames: dict[str, Frame] = {}
+
+    def read_until(end: str) -> tuple[str, ...]:
+        body: list[str] = []
+        for item in tokens:
+            if item == end:
+                return tuple(body)
+            if "$" in item:
+                break
+            body.append(item)
+        raise AuditError(f"expected {end}")
+
+    for word in tokens:
+        scope = scopes[-1]
+        if word == "${":
+            scopes.append(Scope())
+            continue
+        if word == "$}":
+            if len(scopes) == 1:
+                raise AuditError("unexpected scope exit")
+            scopes.pop()
+            continue
+        active = {var for frame in scopes for var in frame.variables}
+        if word in {"$c", "$v", "$d"}:
+            names = read_until("$.")
+            if not names or len(set(names)) != len(names):
+                raise AuditError(f"empty or duplicate declaration in {word}")
+            if word == "$d":
+                if len(names) < 2 or not active.issuperset(names):
+                    raise AuditError("invalid disjoint declaration")
+                scope.disjoint.update(combinations(names, 2))
+            elif word == "$c":
+                if len(scopes) > 1 or not (
+                    constants | variable_names | labels
+                ).isdisjoint(names):
+                    raise AuditError("invalid constant declaration")
+                constants.update(names)
+            else:
+                if not (active | constants | labels).isdisjoint(names):
+                    raise AuditError("invalid variable declaration")
+                scope.variables.update(names)
+                variable_names.update(names)
+            continue
+
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_.-]+", word)
+            or word in labels
+            or word in constants
+            or word in variable_names
+        ):
+            raise AuditError(f"invalid or duplicate label: {word}")
+        labels.add(word)
+        kind = next(tokens, "")
+        if kind not in {"$a", "$p", "$e", "$f"} or (policy and kind == "$p"):
+            raise AuditError(f"{word}: unexpected statement {kind}")
+        expr = read_until("$=" if kind == "$p" else "$.")
+        if (
+            not expr
+            or expr[0] not in constants
+            or not (constants | active).issuperset(expr)
+        ):
+            raise AuditError(f"{word}: invalid or out-of-scope expression")
+        hypotheses = [h for s in scopes for h in s.hypotheses]
+        typed = {h[1][1] for h in hypotheses if h[0] == "$f"}
+        used = active.intersection(expr)
+        if kind == "$f":
+            if len(expr) != 2 or expr[1] not in active or expr[1] in typed:
+                raise AuditError(
+                    f"{word}: invalid or duplicate active floating hypothesis"
+                )
+        elif not typed.issuperset(used):
+            raise AuditError(f"{word}: missing active floating hypothesis")
+        if kind in {"$f", "$e"}:
+            scope.hypotheses.append((kind, expr))
+        elif kind == "$p":
+            proof = read_until("$.")
+            if (
+                not proof
+                or "?" in proof
+                or (proof[0] == "(" and any("?" in p for p in proof))
+            ):
+                raise AuditError(f"{word}: incomplete proof")
+        else:
+            frames[word] = _canonical_frame(scopes, hypotheses, expr, active)
+    if len(scopes) != 1:
+        raise AuditError("unclosed scope")
+    return frames
+
+
+def audit(source: str, approved: str) -> int:
+    """Require exactly the axioms in the independently maintained declaration file."""
+    expected = _frames(approved, policy=True)
+    actual = _frames(source, policy=False)
+    for label in sorted(actual.keys() | expected.keys()):
+        if label not in expected:
+            raise AuditError(f"unapproved axiom: {label}")
+        if label not in actual:
+            raise AuditError(f"missing axiom: {label}")
+        if expected[label] != actual[label]:
+            raise AuditError(f"changed axiom frame: {label}")
+    return len(actual)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("database", type=Path)
+    parser.add_argument("--approved", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        count = audit(
+            args.database.read_text(encoding="utf-8"),
+            args.approved.read_text(encoding="utf-8"),
+        )
+    except (AuditError, OSError, UnicodeError) as error:
+        parser.exit(1, f"axiom audit failed: {error}\n")
+    print(f"Audited {count} axiom frames")
+
+
+if __name__ == "__main__":
+    main()

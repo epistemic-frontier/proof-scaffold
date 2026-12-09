@@ -9,11 +9,14 @@
 #   $ python3 mmverify.py set.mm
 #
 
+from __future__ import annotations
+
 import argparse
 import collections
 import itertools
 import os.path
 import sys
+from collections.abc import Iterator, Sequence
 
 verbosity = 1
 
@@ -268,15 +271,17 @@ class MM:
             tok = toks.readc()
         self.fs.pop()
 
-    def apply_subst(self, stat, subst):
-        result = []
+    def apply_subst(
+        self, stat: Sequence[str], subst: dict[str, tuple[str, ...]]
+    ) -> tuple[str, ...]:
+        result: list[str] = []
         for tok in stat:
             if tok in subst:
                 result.extend(subst[tok])
             else:
                 result.append(tok)
         vprint(20, "apply_subst", (stat, subst), "=", result)
-        return result
+        return tuple(result)
 
     def find_vars(self, stat):
         vars = []
@@ -285,80 +290,71 @@ class MM:
                 vars.append(x)
         return vars
 
-    def decompress_proof(self, stat, proof):
-        dm, mand_hyp_stmts, hyp_stmts, stat = self.fs.make_assertion(stat)
+    def compressed_steps(
+        self, stat: list[str], proof: list[str]
+    ) -> Iterator[str | int | None]:
+        """Yield a label, a zero-based saved formula index, or None for Z."""
+        try:
+            end = proof.index(")")
+        except ValueError:
+            raise MMError("unterminated compressed label table") from None
 
-        mand_hyps = [self.fs.lookup_f(v) for k, v in mand_hyp_stmts]
-        hyps = [self.fs.lookup_e(s) for s in hyp_stmts]
+        _, floating, essential, _ = self.fs.make_assertion(stat)
+        labels = [self.fs.lookup_f(v) for _, v in floating]
+        labels.extend(self.fs.lookup_e(h) for h in essential)
+        mandatory = set(labels)
+        for label in proof[1:end]:
+            if label not in self.labels or label in mandatory:
+                raise MMError(f"invalid compressed label: {label}")
+            kind, data = self.labels[label]
+            if kind == "$e" or (kind == "$f" and self.fs.lookup_f(data[1]) != label):
+                raise MMError(f"inactive or mandatory hypothesis: {label}")
+            labels.append(label)
 
-        labels = mand_hyps + hyps
-        hyp_end = len(labels)
-        ep = proof.index(")")
-        labels += proof[1:ep]
-        compressed_proof = "".join(proof[ep + 1 :])
-
-        vprint(5, "labels:", labels)
-        vprint(5, "proof:", compressed_proof)
-
-        proof_ints = []
-        cur_int = 0
-
-        for ch in compressed_proof:
-            if ch == "Z":
-                proof_ints.append(-1)
-            elif "A" <= ch and ch <= "T":
-                cur_int = 20 * cur_int + ord(ch) - ord("A") + 1
-                proof_ints.append(cur_int - 1)
-                cur_int = 0
-            elif "U" <= ch and ch <= "Y":
-                cur_int = 5 * cur_int + ord(ch) - ord("U") + 1
-        vprint(5, "proof_ints:", proof_ints)
-
-        label_end = len(labels)
-        decompressed_ints = []
-        subproofs = []
-        prev_proofs = []
-        for pf_int in proof_ints:
-            if pf_int == -1:
-                subproofs.append(prev_proofs[-1])
-            elif 0 <= pf_int and pf_int < hyp_end:
-                prev_proofs.append([pf_int])
-                decompressed_ints.append(pf_int)
-            elif hyp_end <= pf_int and pf_int < label_end:
-                decompressed_ints.append(pf_int)
-
-                step = self.labels[labels[pf_int]]
-                step_type, step_data = step[0], step[1]
-                if step_type in ("$a", "$p"):
-                    sd, svars, shyps, sresult = step_data
-                    nshyps = len(shyps) + len(svars)
-                    if nshyps != 0:
-                        new_prevpf = [s for p in prev_proofs[-nshyps:] for s in p] + [
-                            pf_int
-                        ]
-                        prev_proofs = prev_proofs[:-nshyps]
-                        vprint(5, "nshyps:", nshyps)
+        prefix = 0
+        can_save = False
+        saved_count = 0
+        for i in range(end + 1, len(proof)):
+            for ch in proof[i]:
+                if "A" <= ch <= "T":
+                    index = 20 * prefix + ord(ch) - ord("A")
+                    prefix = 0
+                    if index < len(labels):
+                        yield labels[index]
+                    elif index < len(labels) + saved_count:
+                        yield index - len(labels)
                     else:
-                        new_prevpf = [pf_int]
-                    prev_proofs.append(new_prevpf)
+                        raise MMError("unknown compressed proof reference")
+                    can_save = True
+                elif "U" <= ch <= "Y":
+                    prefix = 5 * prefix + ord(ch) - ord("U") + 1
+                    if 20 * prefix >= len(labels) + saved_count:
+                        raise MMError("unknown compressed proof reference")
+                    can_save = False
+                elif ch == "Z" and can_save:
+                    yield None
+                    saved_count += 1
+                    can_save = False
                 else:
-                    prev_proofs.append([pf_int])
-            elif label_end <= pf_int:
-                pf = subproofs[pf_int - label_end]
-                vprint(5, "expanded subpf:", pf)
-                decompressed_ints += pf
-                prev_proofs.append(pf)
-        vprint(5, "decompressed ints:", decompressed_ints)
+                    raise MMError(
+                        f"invalid compressed proof character or placement: {ch}"
+                    )
+        if prefix:
+            raise MMError("incomplete compressed proof index")
 
-        return [labels[i] for i in decompressed_ints]
-
-    def verify(self, stat_label, stat, proof):
-        stack = []
-        # stat_type = stat[0]
-        if proof[0] == "(":
-            proof = self.decompress_proof(stat, proof)
-
-        for label in proof:
+    def verify(self, stat_label: str, stat: list[str], proof: list[str]) -> None:
+        if not proof:
+            raise MMError("empty proof")
+        stack: list[tuple[str, ...]] = []
+        saved: list[tuple[str, ...]] = []
+        steps = self.compressed_steps(stat, proof) if proof[0] == "(" else proof
+        for label in steps:
+            if label is None:
+                saved.append(stack[-1])
+                continue
+            if isinstance(label, int):
+                stack.append(saved[label])
+                continue
             steptyp, stepdat = self.labels[label]
             vprint(10, label, ":", self.labels[label])
 
@@ -404,12 +400,12 @@ class MM:
                 del stack[len(stack) - npop :]
                 stack.append(self.apply_subst(result, subst))
             elif steptyp in ("$e", "$f"):
-                stack.append(stepdat)
+                stack.append(tuple(stepdat))
 
             vprint(12, "st:", stack)
         if len(stack) != 1:
             raise MMError("stack has >1 entry at end")
-        if stack[0] != stat:
+        if stack[0] != tuple(stat):
             raise MMError("assertion proved doesn't match")
 
     def dump(self):

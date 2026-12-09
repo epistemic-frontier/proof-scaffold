@@ -1,6 +1,7 @@
 # skfd/linker/emit/emit_mm.py
 from __future__ import annotations
 
+from skfd.core.diag import Diagnostic, LinkerDiagError
 from skfd.core.lir import (
     Axiom,
     Comment,
@@ -14,7 +15,9 @@ from skfd.core.lir import (
     VarDecl,
 )
 from skfd.core.source_map import SourceMap, SourceMapEntry
-from skfd.core.symbols import SymbolDef, SymbolId
+from skfd.core.symbols import SymbolDef, SymbolId, SymbolKey
+from skfd.linker.emit.compressed import compress
+from skfd.linker.passes.stage2_contracts import ContractIndex
 from skfd.linker.passes.stage5_scope import LinearPlan
 
 
@@ -23,6 +26,7 @@ def emit_mm(
     symtab: dict[SymbolId, SymbolDef],
     plan: LinearPlan,
     reloc_table: dict[SymbolId, str] | None = None,
+    compressed_contracts: ContractIndex | None = None,
 ) -> tuple[str, SourceMap]:
     """
     Emit a single .mm text stream from a LinearPlan.
@@ -36,6 +40,13 @@ def emit_mm(
         if reloc_table and sid in reloc_table:
             return reloc_table[sid]
         return symtab[sid].local_name
+
+    arity: dict[SymbolId, int] = {}
+    hyp_order: dict[SymbolId, int] = {}
+
+    def stable_key(sid: SymbolId) -> SymbolKey:
+        symbol = symtab[sid]
+        return symbol.origin_module_id, symbol.local_name, symbol.kind
 
     # 1. Preamble
     for line in plan.preamble:
@@ -66,6 +77,12 @@ def emit_mm(
                     SourceMapEntry(line=start_line, origin=st.origin_ref)
                 )
 
+            if compressed_contracts is not None and isinstance(
+                st, (FloatingHyp, EssentialHyp)
+            ):
+                hyp_order[st.label] = len(hyp_order)
+                arity[st.label] = 0
+
             if isinstance(st, Comment):
                 out.append(f"$( {st.text} $)")
             elif isinstance(st, FloatingHyp):
@@ -87,10 +104,38 @@ def emit_mm(
                 lab = get_name(st.label)
                 tc = get_name(st.typecode)
                 expr = [get_name(t) for t in st.expr]
-                # Reconstruct proof from tokens
-                proof = [get_name(t) for t in st.proof]
                 out.append(f"{lab} $p {tc} {' '.join(expr)} $=")
-                out.append(f"  {' '.join(proof)}")
+                if compressed_contracts is None:
+                    out.append("  " + " ".join(get_name(t) for t in st.proof))
+                else:
+                    contract = compressed_contracts.contracts[st.label]
+                    mandatory = sorted(
+                        contract.mandatory_vars + contract.mandatory_hyps,
+                        key=hyp_order.__getitem__,
+                    )
+                    try:
+                        table, encoded = compress(
+                            st.proof, mandatory, arity, stable_key
+                        )
+                    except ValueError as exc:
+                        raise LinkerDiagError(
+                            Diagnostic(
+                                error_code="E_COMPRESSED_PROOF",
+                                message=f"{lab}: {exc}",
+                                primary_origin_ref=st.origin_ref,
+                            )
+                        ) from exc
+                    line = "  ("
+                    for token in [*(get_name(sid) for sid in table), ")"]:
+                        if len(line) + 1 + len(token) > 80:
+                            out.append(line)
+                            line = "  " + token
+                        else:
+                            line += " " + token
+                    out.append(line)
+                    out.extend(
+                        "  " + encoded[i : i + 78] for i in range(0, len(encoded), 78)
+                    )
                 out.append("$.")
             elif isinstance(st, DisjointVar):
                 vars_ = [get_name(v) for v in st.vars]
@@ -99,5 +144,11 @@ def emit_mm(
                 out.append("${")
             elif isinstance(st, ScopeExit):
                 out.append("$}")
+
+            if compressed_contracts is not None and isinstance(st, (Theorem, Axiom)):
+                contract = compressed_contracts.contracts[st.label]
+                arity[st.label] = len(contract.mandatory_vars) + len(
+                    contract.mandatory_hyps
+                )
 
     return "\n".join(out) + "\n", SourceMap(entries=map_entries)

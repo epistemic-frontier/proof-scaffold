@@ -34,6 +34,7 @@ class LinkerV1:
         origin_table: OriginTable,
         interner: SymbolInterner,
         conformance_level: int = 0,
+        compressed: bool = False,
     ) -> LinkResult:
         # Stage1: lint/resolution baseline (bootstrap assumes Stage0 already interned)
         ctx = Context(
@@ -74,6 +75,9 @@ class LinkerV1:
         reloc_table = stage6_relocate(ctx.symtab)
 
         mm_text, source_map = emit_mm(
-            symtab=ctx.symtab, plan=plan, reloc_table=reloc_table
+            symtab=ctx.symtab,
+            plan=plan,
+            reloc_table=reloc_table,
+            compressed_contracts=contracts if compressed else None,
         )
         return LinkResult(mm_text=mm_text, source_map=source_map, ctx=ctx)

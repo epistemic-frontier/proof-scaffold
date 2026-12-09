@@ -301,3 +301,19 @@ Linux x86-64, Python 3.12.13, RSS in KiB:
 | normal | 2,682 | 119,698 | 4,730 | minimp-syllsimp | 15 | 0 | 15 |
 | compressed | 2,682 | 68,756 | 7,306 | minimp-syllsimp | 15 | 25 | 33 |
 | iset | 16,274 | 2,261,446 | 17,092 | prdsex | 38 | 219 | 237 |
+
+### Reordering committed normal proofs
+
+On the pinned 2,682-theorem normal database, give `ProofWorkspace` the verified
+base digest and `helpers={"impsingle-ax1": {"minimp-ax1"}}`. Replace the earlier
+theorem's entire proof with its mandatory hypotheses in declaration order
+followed by `minimp-ax1`. Check and commit the attempt. This exercises a forward
+reference and requires moving existing consumers as well.
+
+Call `workspace.verify_full(knife=knife_path, approved_axioms=axioms_text,
+expected_exports=exports_text)` with the two policies in this directory.
+It returns the normal monolith bytes that passed the independent frame audit,
+mmverify and knife. The measured artifact was 1,078,801 bytes, SHA-256
+`876cabedb0397c7894371dbf0b035b9131c71a28e57e64559073eaad416a15cb`.
+Unedited snapshots preserve the original bytes. Edited snapshots normalize
+whitespace and omit comments, so source offsets belong to the new artifact.

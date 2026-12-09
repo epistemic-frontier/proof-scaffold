@@ -132,3 +132,73 @@ def test_compressed_unedited_snapshot_shares_repeated_subproof(tmp_path: Path) -
     subprocess.run(
         [sys.executable, "-m", "skfd.verifier.mmverify", str(path)], check=True
     )
+
+
+@pytest.mark.parametrize("encoding_only", [True, False])
+def test_replay_relocated_target_uses_frozen_normal_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding_only: bool
+) -> None:
+    from skfd.proof import workspace
+
+    ws = edited()
+    normal = ws.emit_full()
+    if not encoding_only:
+        normal = normal.replace(b"ws.h1 B $.", b"ws.h2 B $.")
+        monkeypatch.setattr(ws, "emit_full", lambda: normal)
+    rejected = workspace.compress_committed(normal).replace(b"  AD\n", b"  BD\n")
+
+    def faulty_backend(data: bytes) -> bytes:
+        assert data == normal
+        # A newer commit uses the original declaration order and hypothesis labels.
+        change = ws.session("A").start_attempt()
+        change.replace_steps(0, 2, ("fx",), revision=0)
+        assert change.check().status == "accepted_locally"
+        change.commit(revision=1)
+        return rejected
+
+    monkeypatch.setattr(workspace, "compress_committed", faulty_backend)
+    with pytest.raises(workspace.WorkspaceVerificationFailure) as failure:
+        ws.verify_full(
+            knife=tmp_path / "missing",
+            approved_axioms=AXIOMS,
+            expected_exports=EXPORTS,
+            compressed=True,
+            evidence_dir=tmp_path,
+        )
+    report = failure.value.report
+    assert (failure.value.verifier, report.theorem, report.kind) == (
+        "mmverify",
+        "A",
+        "encoding" if encoding_only else "proof",
+    )
+    assert report.sha256 == hashlib.sha256(rejected).hexdigest()
+    evidence = Path(report.evidence)
+    assert evidence.read_bytes() == rejected
+    replay = evidence.with_name("normal.dev.mm").read_text()
+    assert replay.count("$p") == 1 and "ws.h1" in replay
+    if not encoding_only:
+        assert report.step and report.step.code == "conclusion_mismatch"
+
+
+def test_workspace_missing_verifier_preserves_unlocalized_evidence(
+    tmp_path: Path,
+) -> None:
+    from skfd.proof.workspace import WorkspaceVerificationFailure
+
+    ws = edited()
+    with pytest.raises(WorkspaceVerificationFailure) as failure:
+        ws.verify_full(
+            knife=tmp_path / "missing",
+            approved_axioms=AXIOMS,
+            expected_exports=EXPORTS,
+            compressed=True,
+            evidence_dir=tmp_path,
+        )
+    report = failure.value.report
+    assert (failure.value.verifier, report.kind, report.theorem) == (
+        "knife",
+        "artifact",
+        None,
+    )
+    assert Path(report.evidence).read_bytes() == ws.emit_full(compressed=True)
+    assert not Path(report.evidence).with_name("normal.dev.mm").exists()

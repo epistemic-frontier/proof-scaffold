@@ -325,3 +325,13 @@ as the frequency tie-breaker. On the edit above the verified output was
 480,809 bytes, SHA-256
 `0855525da9784e3cd5bc8a280f41520274e233e8313e32c5d7df129274035f85`.
 The workspace input remains a digest-pinned normal monolith.
+
+On a compressed verifier failure, `verify_full` raises
+`WorkspaceVerificationFailure`. Its `verifier` identifies the first failed
+check; `report` gives the rejected artifact's SHA-256 and evidence path.
+The default evidence parent is `build/workspace-failures`; pass `evidence_dir`
+to choose another location. A located theorem is replayed with the failing
+verifier against normal proof tokens from the same committed snapshot.
+The check remains failed even if replay passes. A missing verifier, timeout,
+or unlocalized rejection gives an artifact-level report. Workspace inputs
+carry emitted labels and RPN offsets, without authoring source locations.

@@ -11,12 +11,35 @@ from tempfile import TemporaryDirectory
 from threading import RLock
 from types import MappingProxyType
 
+from skfd.driver.replay import ReplayReport, ReplaySource, diagnose_compressed
+from skfd.verifier import VerificationFailure
 from skfd.verifier.aggregate import run_all, summarize
 from skfd.verifier.axiom_audit import audit_release
 
-from .integration import compress_committed, emit_committed
+from .integration import _statements, compress_committed, emit_committed
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
+
+
+class WorkspaceVerificationFailure(ValueError):
+    """Both verifier outcomes remain in the message; replay explains the first failure."""
+
+    def __init__(self, message: str, verifier: str, report: ReplayReport):
+        super().__init__(
+            f"{message}\n{verifier} replay: {report.kind}; evidence: {report.evidence}"
+        )
+        self.verifier = verifier
+        self.report = report
+
+
+def _normal_source(data: bytes, target: str) -> ReplaySource:
+    for statement in _statements(data.decode("utf-8")):
+        if statement[:2] == [target, "$p"]:
+            start = statement.index("$=")
+            return ReplaySource(
+                tuple(statement[2:start]), tuple(statement[start + 1 : -1])
+            )
+    raise ValueError(f"unknown theorem {target}")
 
 
 class ProofWorkspace:
@@ -73,28 +96,41 @@ class ProofWorkspace:
         expected_exports: str,
         timeout_sec: int = 60,
         compressed: bool = False,
+        evidence_dir: Path = Path("build/workspace-failures"),
     ) -> bytes:
         """Return the exact bytes audited and accepted by both verifiers."""
-        data = self.emit_full(compressed=compressed)
+        normal = self.emit_full()
+        data = compress_committed(normal) if compressed else normal
         audit_release(
             data.decode("utf-8"), approved_axioms, expected_exports=expected_exports
         )
         with TemporaryDirectory() as directory:
             artifact = Path(directory) / "workspace.mm"
             artifact.write_bytes(data)
-            results = run_all(
-                artifact,
-                [
-                    ("mmverify", [sys.executable, "-m", "skfd.verifier.mmverify"]),
-                    ("knife", [str(knife), "--verify"]),
-                ],
-                timeout_sec,
-            )
-        if not all(result.passed for result in results):
-            failures = "\n".join(
-                result.output for result in results if not result.passed
-            )
-            raise ValueError(f"{summarize(results)}\n{failures}")
+            commands = {
+                "mmverify": [sys.executable, "-m", "skfd.verifier.mmverify"],
+                "knife": [str(knife), "--verify"],
+            }
+            results = run_all(artifact, commands.items(), timeout_sec)
+            failures = [result for result in results if not result.passed]
+            if failures:
+                message = (
+                    summarize(results) + "\n" + "\n".join(r.output for r in failures)
+                )
+                if not compressed:
+                    raise ValueError(message)
+                first = failures[0]
+                report = diagnose_compressed(
+                    artifact,
+                    VerificationFailure(message, first.returncode, first.output)
+                    if first.completed
+                    else OSError(first.output),
+                    commands[first.name],
+                    lambda label: _normal_source(normal, label),
+                    timeout_sec=timeout_sec,
+                    evidence_dir=evidence_dir,
+                )
+                raise WorkspaceVerificationFailure(message, first.name, report)
         return data
 
     def _cycle_edge(self, target: str, dependencies: frozenset[str]) -> str | None:

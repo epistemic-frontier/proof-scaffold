@@ -254,7 +254,7 @@ def test_workspace_checks_policy_on_actual_emitted_artifact(
         )
     else:
         monkeypatch.setattr(
-            ws, "emit_full", lambda: base.replace(b"$= good", b"$= bad")
+            workspace, "emit_committed", lambda *_: base.replace(b"$= good", b"$= bad")
         )
     with pytest.raises(AuditError, match="T -> h -> bad"):
         ws.verify_full(

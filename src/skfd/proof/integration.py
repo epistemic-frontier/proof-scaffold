@@ -95,6 +95,26 @@ def emit_committed(
     return ("\n".join([*header, *body]) + "\n").encode("ascii")
 
 
+def rebuild_committed(
+    data: bytes, digest: str, edits: Mapping[str, tuple[str, ...]]
+) -> bytes:
+    """Cold workspace rebuild from the pinned normal base and captured proof edits."""
+    assertions: set[str] = set()
+    edges: dict[str, frozenset[str]] = {}
+    for statement in _statements(data.decode("utf-8")):
+        if statement[1:2] == ["$p"] and statement[0] not in edits:
+            start = statement.index("$=") + 1
+            edges[statement[0]] = frozenset(
+                label for label in statement[start:-1] if label in assertions
+            )
+        if statement[1:2] in (["$a"], ["$p"]):
+            assertions.add(statement[0])
+    # An edited proof can reference a helper declared later in the original base.
+    for target, steps in edits.items():
+        edges[target] = frozenset(step for step in steps if step in assertions)
+    return emit_committed(data, digest, edits, edges)
+
+
 def compress_committed(data: bytes) -> bytes:
     """Encode the already integrated normal database using its final scoped labels."""
     contracts: dict[str, Contract] = {}

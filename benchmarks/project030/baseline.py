@@ -45,7 +45,12 @@ def measure(times: dict[str, float], name: str, fn: Callable[P, T]) -> Callable[
 
 
 def replay(
-    root: Path, repositories: Path, knife: Path, *, resident: bool = False
+    root: Path,
+    repositories: Path,
+    knife: Path,
+    *,
+    resident: bool = False,
+    candidates: bool = False,
 ) -> None:
     for name, revision in PINS.items():
         archive = root / f"{name}.tar"
@@ -123,6 +128,12 @@ def replay(
         from resident import compare
 
         comparison["resident"] = compare(data, digest, TARGET, knife, root)
+    if candidates:
+        from candidates import compare_candidates
+
+        comparison["candidates"] = compare_candidates(
+            data, digest, TARGET, target.span(2), knife, root
+        )
     print(
         json.dumps(
             {
@@ -167,6 +178,11 @@ if __name__ == "__main__":
     parser.add_argument(
         "--resident", action="store_true", help="also replay the B/C candidate trace"
     )
+    parser.add_argument(
+        "--candidates",
+        action="store_true",
+        help="check distinct edits against both full verifiers",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
@@ -174,4 +190,5 @@ if __name__ == "__main__":
             args.repositories.resolve(),
             args.knife.resolve(),
             resident=args.resident,
+            candidates=args.candidates,
         )

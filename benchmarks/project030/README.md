@@ -73,3 +73,20 @@ B replays the complete target on each edit. C enables prefix checkpoints. The ta
 | C | restore | 0.040 | 0.056 | 1 / 1 |
 
 One-time environment extraction took 87.3 ms. The first C deletion replays from step 5,056. Subsequent deletions reuse the terminal checkpoint at step 5,116 and still check final stack shape. Restoration executes the single helper step. The committed repaired token tuple equals the cold control.
+
+## Distinct candidates and middle edits
+
+Pass `--candidates` to the same cold-control command. The workload pins 32 distinct RPN sequences and their execution order. It changes one `wph` operand to `wps` near the center of each of 25 equal-width bins. Seven additional candidates inline each occurrence of `mp2` or `mp2b`, substituting the caller's argument subproofs into the helper body. All 32 preserve the public statement. Both external verifiers run on every candidate's **full monolith** before timing local checks. The JSON report includes each proof hash, first differing RPN offset, diagnostic offset, checkpoint position, executed step count and timing.
+
+Each mode checks the original target once. Each candidate then forks that same parent revision, applies its patch, checks it and rolls back. Siblings share immutable proof and stack values, and independently own their checkpoint indexes. A session commit invalidates other attempts on the old base. The benchmark checks agreement of the complete local diagnostics between B and C, including the first failing rule and formula difference. Throughput covers the serial batch of 32 distinct children, including branch and rollback. The seed check and external verification are outside the batch. Percentiles summarize the heterogeneous candidates in one run.
+
+A middle edit at zero-based offset 2,562 first fails an essential hypothesis at offset 2,626. B executes 2,627 steps. C resumes at 2,560 and executes 67. In contrast, expanding the final `mp2b` changes the proof stream from offset 6. Both modes execute all 5,129 steps in that valid candidate. The location of the first changed RPN token determines the reusable prefix.
+
+| Process hash seed | Mode | Distinct candidates/s | p50 ms | p95 ms |
+|---|---|---:|---:|---:|
+| 7 | B | 117.5 | 9.47 | 12.93 |
+| 7 | C | 308.7 | 1.80 | 11.96 |
+| 37 | B | 109.4 | 9.49 | 16.60 |
+| 37 | C | 304.2 | 2.09 | 11.68 |
+
+Both fresh-process runs used the Step 1 host and verifier binaries. The 25 operand changes were rejected and all seven inlinings were accepted. Verdicts, first local diagnostics and step counts agreed across seeds.

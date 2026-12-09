@@ -1,0 +1,158 @@
+"""Distinct, reproducible edits of the Project 030 long-proof control."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+import subprocess
+import sys
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from statistics import median
+from time import perf_counter_ns
+
+from skfd.proof.session import ProofSession
+from skfd.proof.slice import TheoremSlice
+
+
+@dataclass(frozen=True)
+class Edit:
+    name: str
+    start: int
+    stop: int
+    replacement: tuple[str, ...]
+    accepted: bool
+
+
+def workload(env: TheoremSlice, data: bytes) -> list[Edit]:
+    proof = env.proof
+    edits = []
+    # Perturb an operand near the center of each equal-width bin.
+    for bin_id in range(25):
+        midpoint = (2 * bin_id + 1) * len(proof) // 50
+        pos = proof.index("wph", midpoint)
+        edits.append(Edit(f"operand-{pos}", pos, pos + 1, ("wps",), False))
+
+    # Expand a real helper by substituting its caller's argument subproofs
+    # for the helper's mandatory hypotheses, preserving its result.
+    bodies = {
+        label: TheoremSlice.from_verified(data, label, verified_sha256=env.digest).proof
+        for label in ("mp2", "mp2b")
+    }
+    starts: list[int] = []
+    for i, label in enumerate(proof):
+        contract = env.imports.get(label)
+        arity = len(contract.hypotheses) if contract else 0
+        args = starts[len(starts) - arity :]
+        if label in bodies and contract is not None:
+            ends = [*args[1:], i]
+            arguments = {
+                hyp.label: proof[a:b]
+                for hyp, a, b in zip(contract.hypotheses, args, ends, strict=True)
+            }
+            expanded = tuple(
+                t for op in bodies[label] for t in arguments.get(op, (op,))
+            )
+            edits.append(Edit(f"expand-{label}-{i}", args[0], i + 1, expanded, True))
+        if arity:
+            del starts[-arity:]
+        starts.append(args[0] if arity else i)
+
+    if len(edits) != 32 or len(starts) != 1:
+        raise ValueError("control workload changed")
+    return edits
+
+
+def compare_candidates(
+    data: bytes,
+    digest: str,
+    target: str,
+    proof_span: tuple[int, int],
+    knife: Path,
+    directory: Path,
+) -> dict[str, object]:
+    env = TheoremSlice.from_verified(data, target, verified_sha256=digest)
+    edits = workload(env, data)
+    a, b = proof_span  # The pinned control is ASCII.
+    if tuple(data[a:b].decode("ascii").split()) != env.proof:
+        raise ValueError("wrong full-artifact replacement span")
+    fingerprints: set[str] = set()
+    records = []
+    artifact = directory / "candidate.mm"
+    for edit in edits:
+        proof = env.proof[: edit.start] + edit.replacement + env.proof[edit.stop :]
+        encoded = " ".join(proof).encode("ascii")
+        key = hashlib.sha256(encoded).hexdigest()
+        if key in fingerprints or proof == env.proof:
+            raise ValueError(f"duplicate candidate: {edit.name}")
+        fingerprints.add(key)
+        artifact.write_bytes(data[:a] + encoded + data[b:])
+        for command in (
+            [str(knife), "--verify"],
+            [sys.executable, "-m", "skfd.verifier.mmverify"],
+        ):
+            r = subprocess.run(
+                [*command, str(artifact)], capture_output=True, text=True, timeout=120
+            )
+            if (
+                r.returncode < 0
+                or (r.returncode == 0) != edit.accepted
+                or (not edit.accepted and target not in r.stdout + r.stderr)
+            ):
+                raise ValueError(
+                    f"{edit.name} differential failure: {command}: {(r.stdout+r.stderr)[-1500:]}"
+                )
+        first = next(i for i, (x, y) in enumerate(zip(proof, env.proof)) if x != y)
+        records.append({"name": edit.name, "sha256": key, "first_difference": first})
+
+    # Pin candidate content and execution order independently of timing.
+    corpus_digest = hashlib.sha256(
+        b"".join(bytes.fromhex(str(case["sha256"])) for case in records)
+    ).hexdigest()
+    if (
+        corpus_digest
+        != "b8a46de65c70baae8f882ef8aa7cb1ab583339e223d944c48616cfee6a87b644"
+    ):
+        raise ValueError("candidate corpus digest changed")
+    metrics = {}
+    reference = []
+    for mode in ("B", "C"):
+        start = perf_counter_ns()
+        parent = ProofSession(env).start_attempt(reuse_prefix=mode == "C")
+        if parent.check().status != "accepted_locally":
+            raise ValueError("original proof rejected")
+        setup_ms = (perf_counter_ns() - start) / 1e6
+        times = []
+        results = []
+        batch_start = perf_counter_ns()
+        for idx, edit in enumerate(edits):
+            start = perf_counter_ns()
+            child = parent.fork(revision=0)
+            child.replace_steps(edit.start, edit.stop, edit.replacement, revision=0)
+            result = child.check()
+            child.rollback()
+            times.append((perf_counter_ns() - start) / 1e6)
+            if result.status != ("accepted_locally" if edit.accepted else "rejected"):
+                raise ValueError(f"{mode} disagrees with full verifiers on {edit.name}")
+            results.append((result.status, result.diagnostic))
+            records[idx][mode] = {
+                "ms": times[-1],
+                "reused": result.reused_steps,
+                "checked": result.checked_steps,
+                "error": result.diagnostic.code if result.diagnostic else None,
+                "offset": result.diagnostic.offset if result.diagnostic else None,
+            }
+        batch_seconds = (perf_counter_ns() - batch_start) / 1e9
+        if mode == "B":
+            reference = results
+        elif results != reference:
+            raise ValueError("first local diagnostics differ between B and C")
+        metrics[mode] = {
+            "seed_check_ms": setup_ms,
+            "distinct_per_second": len(times) / batch_seconds,
+            "p50_ms": median(times),
+            "p95_ms": sorted(times)[math.ceil(0.95 * len(times)) - 1],
+            "outcomes": dict(Counter(status for status, _ in results)),
+        }
+    return {"corpus_sha256": corpus_digest, "modes": metrics, "cases": records}

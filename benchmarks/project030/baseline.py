@@ -49,6 +49,7 @@ def replay(
     repositories: Path,
     knife: Path,
     *,
+    compressed: bool = False,
     resident: bool = False,
     candidates: bool = False,
     schedule: bool = False,
@@ -127,6 +128,48 @@ def replay(
                     f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
                 )
     comparison: dict[str, object] = {}
+    if compressed:
+        measure(times, "compressed_link_emit_write", driver.verify_package)(
+            "metamath-logic", 1, compressed=True
+        )
+        packed = artifact.with_suffix(".compressed.mm")
+        packed_bytes = packed.read_bytes()
+        packed_text = packed_bytes.decode("ascii")
+        proof_field = re.compile(r"\$=\s+(.*?)\s+\$\.", re.S)
+        bodies = proof_field.findall(packed_text)
+        if not all(body.startswith("(") for body in bodies) or proof_field.sub(
+            "$= $.", text
+        ) != proof_field.sub("$= $.", packed_text):
+            raise ValueError(
+                "compressed proof syntax or declarations differ from control"
+            )
+        if audit(packed_text, (HERE / "axioms.policy").read_text()) != frames:
+            raise ValueError("compressed axiom audit differs from control")
+        # Append implicit hypothesis A after the completed target: an extra stack entry.
+        start = packed_text.index(f"\n{TARGET} $p ")
+        end = packed_text.index("$.", start)
+        damaged = packed.with_name("extra-compressed-step.mm")
+        damaged.write_text(packed_text[:end] + "A " + packed_text[end:])
+        for name, command in checks.items():
+            failure = subprocess.run(
+                [*command, str(damaged)], capture_output=True, text=True, timeout=120
+            )
+            if failure.returncode <= 0 or TARGET not in failure.stdout + failure.stderr:
+                raise RuntimeError(
+                    f"{name} did not reject the damaged compressed target"
+                )
+            measure(times, f"compressed_{name}", subprocess.run)(
+                [*command, str(packed)],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+        comparison["compressed"] = {
+            "bytes": len(packed_bytes),
+            "sha256": hashlib.sha256(packed_bytes).hexdigest(),
+            "theorems": len(bodies),
+        }
     if resident:
         from resident import compare
 
@@ -224,12 +267,18 @@ if __name__ == "__main__":
         action="store_true",
         help="profile serial replay and time it in a separate process",
     )
+    parser.add_argument(
+        "--compressed",
+        action="store_true",
+        help="also audit and verify compressed output",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
             Path(tmp),
             args.repositories.resolve(),
             args.knife.resolve(),
+            compressed=args.compressed,
             resident=args.resident,
             candidates=args.candidates,
             schedule=args.schedule,

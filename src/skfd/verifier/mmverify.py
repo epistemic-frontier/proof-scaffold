@@ -96,10 +96,8 @@ class Frame:
         self.c = set()
         self.v = set()
         self.d = set()
-        self.f = []
+        self.hypotheses = []
         self.f_labels = {}
-        self.e = []
-        self.e_labels = {}
 
 
 class FrameStack(list):
@@ -128,15 +126,14 @@ class FrameStack(list):
         if not self.lookup_c(kind):
             raise MMError(f"const in $f not defined {kind}")
         frame = self[-1]
-        if var in frame.f_labels.keys():
+        if any(var in fr.f_labels for fr in self):
             raise MMError("var in $f already defined in scope")
-        frame.f.append((var, kind))
+        frame.hypotheses.append((label, "$f", (kind, var)))
         frame.f_labels[var] = label
 
     def add_e(self, stat, label):
         frame = self[-1]
-        frame.e.append(stat)
-        frame.e_labels[tuple(stat)] = label
+        frame.hypotheses.append((label, "$e", tuple(stat)))
 
     def add_d(self, stat):
         frame = self[-1]
@@ -161,18 +158,10 @@ class FrameStack(list):
     def lookup_d(self, x, y):
         return any((min(x, y), max(x, y)) in fr.d for fr in reversed(self))
 
-    def lookup_e(self, stmt):
-        stmt_t = tuple(stmt)
-        for frame in reversed(self):
-            try:
-                return frame.e_labels[stmt_t]
-            except KeyError:
-                pass
-        raise MMKeyError(stmt_t)
-
-    def make_assertion(self, stat):
-        # frame = self[-1]
-        e_hyps = [eh for fr in self for eh in fr.e]
+    def assertion_frame(self, stat):
+        e_hyps = (
+            formula for fr in self for _, kind, formula in fr.hypotheses if kind == "$e"
+        )
         mand_vars = {
             tok
             for hyp in itertools.chain(e_hyps, [stat])
@@ -186,21 +175,30 @@ class FrameStack(list):
             for (x, y) in fr.d.intersection(itertools.product(mand_vars, mand_vars))
         }
 
-        f_hyps = collections.deque()
-        for fr in reversed(self):
-            for v, k in reversed(fr.f):
-                if v in mand_vars:
-                    f_hyps.appendleft((k, v))
-                    mand_vars.remove(v)
-
-        vprint(18, "ma:", (dvs, f_hyps, e_hyps, stat))
-        return (dvs, f_hyps, e_hyps, stat)
+        hypotheses = [
+            h
+            for frame in self
+            for h in frame.hypotheses
+            if h[1] == "$e" or h[2][1] in mand_vars
+        ]
+        return dvs, hypotheses
 
 
 class MM:
     def __init__(self):
         self.fs = FrameStack()
         self.labels = {}
+        self.hypothesis_order: dict[str, list[tuple[str, str, tuple[str, ...]]]] = {}
+
+    def record_assertion(self, label: str, kind: str, stat: list[str]) -> None:
+        distinct, hypotheses = self.fs.assertion_frame(stat)
+        self.hypothesis_order[label] = hypotheses
+        # Preserve the four-field contract exposed through the label database.
+        floating = collections.deque(
+            tuple(expr) for _, k, expr in hypotheses if k == "$f"
+        )
+        essential = [list(expr) for _, k, expr in hypotheses if k == "$e"]
+        self.labels[label] = (kind, (distinct, floating, essential, stat))
 
     def read(self, toks):
         self.fs.push()
@@ -229,7 +227,7 @@ class MM:
                 stat, _ = toks.readstat()
                 if not label:
                     raise MMError("$a must have label")
-                self.labels[label] = ("$a", self.fs.make_assertion(stat))
+                self.record_assertion(label, "$a", stat)
                 label = None
             elif tok == "$e":
                 stat, _ = toks.readstat()
@@ -257,7 +255,7 @@ class MM:
                     print(f"?Error at line {lnum}: {e}", file=sys.stderr)
                     # Re-raise to ensure exit code 1
                     raise
-                self.labels[label] = ("$p", self.fs.make_assertion(stat))
+                self.record_assertion(label, "$p", stat)
                 label = None
             elif tok == "$d":
                 stat, _ = toks.readstat()
@@ -299,9 +297,8 @@ class MM:
         except ValueError:
             raise MMError("unterminated compressed label table") from None
 
-        _, floating, essential, _ = self.fs.make_assertion(stat)
-        labels = [self.fs.lookup_f(v) for _, v in floating]
-        labels.extend(self.fs.lookup_e(h) for h in essential)
+        _, hypotheses = self.fs.assertion_frame(stat)
+        labels = [label for label, _, _ in hypotheses]
         mandatory = set(labels)
         for label in proof[1:end]:
             if label not in self.labels or label in mandatory:
@@ -359,15 +356,19 @@ class MM:
             vprint(10, label, ":", self.labels[label])
 
             if steptyp in ("$a", "$p"):
-                (distinct, mand_var, hyp, result) = stepdat
+                (distinct, _, _, result) = stepdat
+                hypotheses = self.hypothesis_order[label]
                 vprint(12, stepdat)
-                npop = len(mand_var) + len(hyp)
+                npop = len(hypotheses)
                 sp = len(stack) - npop
                 if sp < 0:
                     raise MMError("stack underflow")
                 subst = {}
-                for k, v in mand_var:
-                    entry = stack[sp]
+                for i, (_, kind, formula) in enumerate(hypotheses):
+                    if kind != "$f":
+                        continue
+                    k, v = formula
+                    entry = stack[sp + i]
                     if entry[0] != k:
                         raise MMError(
                             (
@@ -376,7 +377,6 @@ class MM:
                             ).format(k, v, entry)
                         )
                     subst[v] = entry[1:]
-                    sp += 1
                 vprint(15, "subst:", subst)
                 for x, y in distinct:
                     vprint(16, "dist", x, y, subst[x], subst[y])
@@ -387,8 +387,10 @@ class MM:
                     for x, y in itertools.product(x_vars, y_vars):
                         if x == y or not self.fs.lookup_d(x, y):
                             raise MMError(f"disjoint violation: {x}, {y}")
-                for h in hyp:
-                    entry = stack[sp]
+                for i, (_, kind, h) in enumerate(hypotheses):
+                    if kind != "$e":
+                        continue
+                    entry = stack[sp + i]
                     subst_h = self.apply_subst(h, subst)
                     if entry != subst_h:
                         raise MMError(
@@ -396,7 +398,6 @@ class MM:
                                 "stack entry {0!s} doesn't match " + "hypothesis {1!s}"
                             ).format(entry, subst_h)
                         )
-                    sp += 1
                 del stack[len(stack) - npop :]
                 stack.append(self.apply_subst(result, subst))
             elif steptyp in ("$e", "$f"):

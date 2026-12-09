@@ -332,7 +332,9 @@ class DriverRunner:
             raise ValueError(f"Build produced empty LIR for package '{name}'")
         self.lirs[name] = unit
 
-    def verify_package(self, name: str, conformance_level: int = 0) -> None:
+    def verify_package(
+        self, name: str, conformance_level: int = 0, *, compressed: bool = False
+    ) -> None:
         """
         Verify a specific package using Transient Monolith strategy.
         """
@@ -350,21 +352,21 @@ class DriverRunner:
 
         # 3. Emit
         self.target_dir.mkdir(parents=True, exist_ok=True)
-        outfile = self.target_dir / f"{name}_full.mm"
-        mapfile = self.target_dir / f"{name}_full.mm.map"
-        namesfile = self.target_dir / f"{name}_full.names.json"
+        stem = f"{name}_full.compressed" if compressed else f"{name}_full"
+        outfile = self.target_dir / f"{stem}.mm"
+        mapfile = self.target_dir / f"{stem}.mm.map"
+        namesfile = self.target_dir / f"{stem}.names.json"
 
         import json
 
-        with open(outfile, "w", encoding="utf-8") as f:
-            # Pass list of units to LinkerV1
-            res = LinkerV1.link(
-                units=units,
-                origin_table=self.origin_table,
-                interner=self.interner,
-                conformance_level=conformance_level,
-            )
-            f.write(res.mm_text)
+        res = LinkerV1.link(
+            units=units,
+            origin_table=self.origin_table,
+            interner=self.interner,
+            conformance_level=conformance_level,
+            compressed=compressed,
+        )
+        outfile.write_text(res.mm_text, encoding="utf-8")
 
         with open(mapfile, "w", encoding="utf-8") as f:
             map_data = {

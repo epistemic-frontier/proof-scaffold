@@ -289,3 +289,32 @@ def test_invalid_compressed_table(tmp_path: Path, table: str) -> None:
     _write_mm(path, f"{rules} th $p t x $= {table} A $.")
     with path.open() as stream, pytest.raises(mmverify.MMError):
         mmverify.MM().read(mmverify.toks(stream))
+
+
+@pytest.mark.parametrize("proof", ["( ) B", "h fx rule"])
+def test_interleaved_mandatory_frame(tmp_path: Path, proof: str) -> None:
+    path = tmp_path / "interleaved.mm"
+    _write_mm(
+        path,
+        f"$c t $. $v x $. ${{ h $e t $. fx $f t x $. rule $a t x $. th $p t x $= {proof} $. $}}",
+    )
+    with path.open() as stream:
+        mmverify.MM().read(mmverify.toks(stream))
+
+
+def test_reject_reordered_frame(tmp_path: Path) -> None:
+    path = tmp_path / "reordered.mm"
+    _write_mm(
+        path, "$c t $. $v x $. ${ h $e t $. fx $f t x $. th $p t x $= ( ) A $. $}"
+    )
+    with path.open() as stream, pytest.raises(mmverify.MMError):
+        mmverify.MM().read(mmverify.toks(stream))
+
+
+def test_reject_duplicate_active_floating_type(tmp_path: Path) -> None:
+    path = tmp_path / "duplicate.mm"
+    _write_mm(path, "$c t u $. $v x $. fx $f t x $. ${ gx $f u x $. $}")
+    with path.open() as stream, pytest.raises(
+        mmverify.MMError, match="already defined"
+    ):
+        mmverify.MM().read(mmverify.toks(stream))

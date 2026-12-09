@@ -159,3 +159,24 @@ PYTHONHASHSEED=7 PYTHONPATH=src .venv/bin/python benchmarks/project030/hot_path.
 | 7 | Optimized | 73.93 | 422.1 |
 | 37 | Control | 121.15 | 259.8 |
 | 37 | Optimized | 74.93 | 368.3 |
+
+## Opt-in compressed emission
+
+Pass `--compressed` to the cold-control command to emit a second monolith using
+`DriverRunner.verify_package(..., compressed=True)`. The compressed file and
+its maps use the stem `metamath-logic_full.compressed`. The benchmark compares
+all non-proof text with the pinned normal control, audits the axiom frames and
+runs both verifiers on the delivered bytes. It also appends an extra proof step
+to the compressed target and requires both verifiers to reject it.
+
+Two cold builds with Python 3.12.13 and hash seeds 7 and 37 produced identical
+compressed bytes (SHA-256 `1202c0dbcc1faacfa5fed6be125e1f81f9f274feb590a954bec15ac1e750872d`).
+The 2,682 theorems occupy 479,204 bytes including declarations, down from
+1,082,625 bytes. One Linux run measured the following wall times and peak RSS
+for fresh verifier processes using GNU time. Release budgets still require
+measurements on larger representative workloads.
+
+| Verifier | Normal time | Compressed time | Normal peak RSS | Compressed peak RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Packaged mmverify | 0.61 s | 0.63 s | 22,676 KiB | 22,584 KiB |
+| metamath-knife | 0.04 s | 0.03 s | 12,072 KiB | 10,304 KiB |

@@ -1,4 +1,4 @@
-"""A one-theorem environment extracted from an already verified normal monolith."""
+"""One-theorem environments for normal proof attempts and diagnostic replay."""
 
 from __future__ import annotations
 
@@ -55,6 +55,21 @@ class TheoremSlice:
         digest = hashlib.sha256(data).hexdigest()
         if digest != verified_sha256:
             raise ValueError("verified artifact digest mismatch")
+        return cls._extract(data, target, digest, None)
+
+    @classmethod
+    def for_compressed_replay(
+        cls, data: bytes, target: str, normal_proof: tuple[str, ...]
+    ) -> TheoremSlice:
+        """Diagnostic environment only. Upstream proofs are skipped during extraction."""
+        return cls._extract(
+            data, target, hashlib.sha256(data).hexdigest(), normal_proof
+        )
+
+    @classmethod
+    def _extract(
+        cls, data: bytes, target: str, digest: str, normal_proof: tuple[str, ...] | None
+    ) -> TheoremSlice:
         if b"DEV_STUBBED" in data:
             raise ValueError("a development stub cannot supply a base snapshot")
         tokens = iter_mm_tokens(data.decode("utf-8"))
@@ -98,6 +113,12 @@ class TheoremSlice:
                 dv = frozenset(pair for s in scopes for pair in s.disjoint)
                 if kind == "$p" and label == target:
                     proof = tuple(until("$."))
+                    if normal_proof is not None:
+                        if not proof or proof[0] != "(":
+                            raise ValueError(
+                                "replay target requires a compressed proof"
+                            )
+                        proof = normal_proof
                     if not proof or proof[0] == "(":
                         raise ValueError("target requires normal RPN")
                     active = {h.label: h for h in hyps}

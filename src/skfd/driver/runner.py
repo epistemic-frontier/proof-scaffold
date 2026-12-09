@@ -20,10 +20,12 @@ from skfd.api_v2 import (
     UnitMeta,
 )
 from skfd.builder_v2 import MMBuilderV2
+from skfd.core.lir import Theorem
 from skfd.core.origin import OriginTable
 from skfd.core.symbols import SymbolInterner
 from skfd.core.unit import ProofUnitIR
 from skfd.linker.api import LinkerV1
+from skfd.linker.passes.stage6_relocation import run as relocate
 from skfd.names import NameResolver
 from skfd.proof.coverage import (
     ProofCoverage,
@@ -34,6 +36,7 @@ from skfd.proof.coverage import (
 
 from .discover import find_packages, get_package_deps, load_build_module
 from .graph import sort_packages
+from .replay import ReplaySource
 
 logger = logging.getLogger(__name__)
 
@@ -380,6 +383,19 @@ class DriverRunner:
             json.dump(self.names.used_mappings(), f, indent=2, sort_keys=True)
 
         logger.info(f"Generated verification monolith: {outfile} (Map: {mapfile})")
+
+    def replay_source(self, package: str, label: str) -> ReplaySource:
+        """Relocate only the requested theorem's RPN after a verifier rejection."""
+        names = relocate(self.interner.symbol_table())
+        for unit in [*self._get_transitive_deps(package), package]:
+            for st in self.lirs[unit].lir_stmts:
+                if isinstance(st, Theorem) and names[st.label] == label:
+                    return ReplaySource(
+                        tuple(names[t] for t in (st.typecode, *st.expr)),
+                        tuple(names[t] for t in st.proof),
+                        self.origin_table.get(st.origin_ref),
+                    )
+        raise ValueError(f"no authored theorem for {label}")
 
     def coverage_report(self, name: str) -> ProofCoverageReport | None:
         return self.coverage_by_pkg.get(name)

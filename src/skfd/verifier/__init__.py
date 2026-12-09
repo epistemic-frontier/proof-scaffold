@@ -6,6 +6,15 @@ import subprocess
 from pathlib import Path
 
 
+class VerificationFailure(RuntimeError):
+    """A verifier exited unsuccessfully after examining an artifact."""
+
+    def __init__(self, message: str, returncode: int, output: str) -> None:
+        super().__init__(message)
+        self.returncode = returncode
+        self.output = output
+
+
 def _explain_output(output: str) -> str:
     text = output.lower()
     messages: list[str] = []
@@ -127,4 +136,4 @@ def verify(command: list[str], mm_file: Path, timeout_sec: int = 60) -> None:
                 except Exception as e:
                     error_msg += f"\n(Failed to apply source map: {e})"
 
-        raise RuntimeError(error_msg)
+        raise VerificationFailure(error_msg, proc.returncode, proc.stdout or "")

@@ -19,6 +19,8 @@ from typing import ParamSpec, TypeVar
 from unittest.mock import patch
 
 from skfd.driver import runner
+from skfd.driver.replay import diagnose_compressed
+from skfd.verifier import VerificationFailure
 from skfd.linker import api
 from skfd.verifier.axiom_audit import audit
 
@@ -158,6 +160,20 @@ def replay(
                 raise RuntimeError(
                     f"{name} did not reject the damaged compressed target"
                 )
+            replay_report = measure(times, f"replay_{name}", diagnose_compressed)(
+                damaged,
+                VerificationFailure(
+                    "rejected", failure.returncode, failure.stdout + failure.stderr
+                ),
+                command,
+                lambda label: driver.replay_source("metamath-logic", label),
+            )
+            if (
+                replay_report.kind != "encoding"
+                or replay_report.theorem != TARGET
+                or Path(replay_report.evidence).read_bytes() != damaged.read_bytes()
+            ):
+                raise RuntimeError(f"{name}: unexpected replay {replay_report}")
             measure(times, f"compressed_{name}", subprocess.run)(
                 [*command, str(packed)],
                 capture_output=True,

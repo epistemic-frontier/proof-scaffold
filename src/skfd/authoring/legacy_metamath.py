@@ -112,6 +112,8 @@ def legacy_symbol_spec(
         raise AuthoringSemanticError(f"no legacy sort binding for: {error.args[0]}") from error
 
     form = notation_decl.form
+    if not isinstance(form, (PrefixForm, InfixForm, CallForm)):
+        raise AuthoringSemanticError(f"unsupported legacy symbol notation: {constructor}")
     if isinstance(form, CallForm):
         if call_precedence is None:
             raise AuthoringSemanticError(

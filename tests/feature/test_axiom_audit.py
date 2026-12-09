@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
-from skfd.verifier.axiom_audit import AuditError, audit
+from skfd.verifier.axiom_audit import AuditError, audit, audit_release
 
 FOUNDATION = """
 $c wff |- $.
@@ -83,3 +87,92 @@ def test_malformed_declarations_fail_closed(addition: str) -> None:
 def test_policy_is_an_independent_declaration_file() -> None:
     with pytest.raises(AuditError):
         audit(FOUNDATION, FOUNDATION + "t $p wff x $= fx $.")
+
+
+EXPORT = """
+$c t u $.
+$v x y $.
+fx $f t x $.
+fy $f t y $.
+${ $d x y $. first $e t x $. second $e t y $. public $a t x $. $}
+"""
+
+
+@pytest.mark.parametrize("proof", ["fx", "( ) A"])
+def test_export_audit_accepts_equivalent_frame_and_extra_helpers(proof: str) -> None:
+    actual = EXPORT.replace("public $a t x $.", f"public $p t x $= {proof} $.")
+    actual = actual.replace(" x", " a").replace(" y", " b").replace("first ", "h1 ")
+    actual = actual.replace("fx ", "float-a ")
+    actual += "helper $p t b $= fy $."
+    counts = audit_release(actual, "", expected_exports=EXPORT)
+    assert (counts.axioms, counts.exports) == (0, 1)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "error"),
+    [
+        ("public $p", "renamed $p", "missing theorem export"),
+        ("public $p t x", "public $p t y", "changed theorem export frame"),
+        ("$d x y $.", "", "changed theorem export frame"),
+        ("first $e t x $.", "", "changed theorem export frame"),
+        (
+            "first $e t x $. second $e t y",
+            "second $e t y $. first $e t x",
+            "changed theorem export frame",
+        ),
+        ("fx $f t x", "fx $f u x", "changed theorem export frame"),
+        ("public $p t x $= fx", "public $a t x", "unapproved axiom"),
+    ],
+)
+def test_export_audit_detects_drift(old: str, new: str, error: str) -> None:
+    source = EXPORT.replace("public $a t x", "public $p t x $= fx")
+    with pytest.raises(AuditError, match=error):
+        audit_release(source.replace(old, new), "", expected_exports=EXPORT)
+
+
+def test_approved_axiom_cannot_satisfy_required_theorem() -> None:
+    with pytest.raises(AuditError, match="missing theorem export: public"):
+        audit_release(EXPORT, EXPORT, expected_exports=EXPORT)
+    # The export policy grants no additional axiom approvals.
+    with pytest.raises(AuditError, match="unapproved axiom: public"):
+        audit_release(EXPORT, "", expected_exports=EXPORT)
+
+
+def test_valid_proof_can_change_public_contract() -> None:
+    from io import StringIO
+
+    from skfd.verifier import mmverify
+
+    source = EXPORT.replace("public $a t x", "public $p t x $= fx")
+    drifted = source.replace("public $p", "extra $e t y $. public $p")
+    for text in (source, drifted):
+        mmverify.MM().read(mmverify.toks(StringIO(text)))
+        assert audit(text, "") == 0
+    assert audit_release(source, "", expected_exports=EXPORT).exports == 1
+    with pytest.raises(AuditError, match="changed theorem export frame: public"):
+        audit_release(drifted, "", expected_exports=EXPORT)
+
+
+def test_cli_checks_export_manifest(tmp_path: Path) -> None:
+    db, axioms, exports = (
+        tmp_path / name for name in ("db.mm", "axioms.policy", "exports.policy")
+    )
+    db.write_text(EXPORT.replace("public $a t x", "public $p t x $= fx"))
+    axioms.write_text("")
+    exports.write_text(EXPORT)
+    cmd = [
+        sys.executable,
+        "-m",
+        "skfd.verifier.axiom_audit",
+        str(db),
+        "--approved",
+        str(axioms),
+        "--expected-exports",
+        str(exports),
+    ]
+    success = subprocess.run(cmd, capture_output=True, text=True, check=True)
+    assert "Audited 1 public theorem frames" in success.stdout
+    db.write_text(db.read_text().replace("public $p", "private $p"))
+    missing = subprocess.run(cmd, capture_output=True, text=True)
+    assert missing.returncode == 1
+    assert "missing theorem export: public" in missing.stderr

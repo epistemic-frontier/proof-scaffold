@@ -1,10 +1,10 @@
-"""Compare the assertion frames of a self-contained Metamath file to approved axioms."""
+"""Audit axiom frames and expected public theorem frames in a self-contained database."""
 
 from __future__ import annotations
 
 import argparse
 import re
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -82,7 +82,15 @@ def _canonical_frame(
     return Frame(mandatory, result, pairs)
 
 
-def _frames(source: str, *, policy: bool) -> dict[str, Frame]:
+@dataclass
+class _Frames:
+    axioms: dict[str, Frame] = field(default_factory=dict)
+    exports: dict[str, Frame] = field(default_factory=dict)
+
+
+def _frames(
+    source: str, *, policy: bool, export_labels: Collection[str] = ()
+) -> _Frames:
     if "DEV_STUBBED" in source:
         raise AuditError("development artifact")
     tokens = iter_mm_tokens(source)
@@ -90,7 +98,7 @@ def _frames(source: str, *, policy: bool) -> dict[str, Frame]:
     constants: set[str] = set()
     variable_names: set[str] = set()
     labels: set[str] = set()
-    frames: dict[str, Frame] = {}
+    frames = _Frames()
 
     def read_until(end: str) -> tuple[str, ...]:
         body: list[str] = []
@@ -172,40 +180,78 @@ def _frames(source: str, *, policy: bool) -> dict[str, Frame]:
                 or (proof[0] == "(" and any("?" in p for p in proof))
             ):
                 raise AuditError(f"{word}: incomplete proof")
+            if word in export_labels:
+                frames.exports[word] = _canonical_frame(
+                    scopes, hypotheses, expr, active
+                )
         else:
-            frames[word] = _canonical_frame(scopes, hypotheses, expr, active)
+            frames.axioms[word] = _canonical_frame(scopes, hypotheses, expr, active)
     if len(scopes) != 1:
         raise AuditError("unclosed scope")
     return frames
 
 
-def audit(source: str, approved: str) -> int:
-    """Require exactly the axioms in the independently maintained declaration file."""
-    expected = _frames(approved, policy=True)
-    actual = _frames(source, policy=False)
-    for label in sorted(actual.keys() | expected.keys()):
+@dataclass(frozen=True)
+class AuditCounts:
+    axioms: int
+    exports: int
+
+
+def audit_release(
+    source: str, approved: str, *, expected_exports: str | None = None
+) -> AuditCounts:
+    """Check the exact axiom set and every explicitly pinned public theorem."""
+    expected = _frames(approved, policy=True).axioms
+    exports = (
+        _frames(expected_exports, policy=True).axioms
+        if expected_exports is not None
+        else {}
+    )
+    actual = _frames(source, policy=False, export_labels=exports)
+    for label in sorted(actual.axioms.keys() | expected.keys()):
         if label not in expected:
             raise AuditError(f"unapproved axiom: {label}")
-        if label not in actual:
+        if label not in actual.axioms:
             raise AuditError(f"missing axiom: {label}")
-        if expected[label] != actual[label]:
+        if expected[label] != actual.axioms[label]:
             raise AuditError(f"changed axiom frame: {label}")
-    return len(actual)
+    for label in sorted(exports):
+        if label not in actual.exports:
+            raise AuditError(f"missing theorem export: {label}")
+        if exports[label] != actual.exports[label]:
+            raise AuditError(f"changed theorem export frame: {label}")
+    return AuditCounts(len(actual.axioms), len(actual.exports))
+
+
+def audit(source: str, approved: str) -> int:
+    """Require exactly the axioms in the independently maintained declaration file."""
+    return audit_release(source, approved).axioms
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
     parser.add_argument("--approved", type=Path, required=True)
+    parser.add_argument(
+        "--expected-exports",
+        type=Path,
+        help="Declaration-only file of required public theorem frames",
+    )
     args = parser.parse_args()
     try:
-        count = audit(
+        counts = audit_release(
             args.database.read_text(encoding="utf-8"),
             args.approved.read_text(encoding="utf-8"),
+            expected_exports=args.expected_exports.read_text(encoding="utf-8")
+            if args.expected_exports is not None
+            else None,
         )
     except (AuditError, OSError, UnicodeError) as error:
-        parser.exit(1, f"axiom audit failed: {error}\n")
-    print(f"Audited {count} axiom frames")
+        check = "release frame" if args.expected_exports is not None else "axiom"
+        parser.exit(1, f"{check} audit failed: {error}\n")
+    print(f"Audited {counts.axioms} axiom frames")
+    if args.expected_exports is not None:
+        print(f"Audited {counts.exports} public theorem frames")
 
 
 if __name__ == "__main__":

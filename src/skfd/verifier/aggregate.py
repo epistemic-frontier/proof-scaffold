@@ -12,6 +12,7 @@ class VerifierResult:
     passed: bool
     returncode: int
     output: str
+    completed: bool = True
 
 
 def _run(command: list[str], mm_file: Path, timeout_sec: int) -> tuple[int, str]:
@@ -37,7 +38,13 @@ def run_all(
             )
         except Exception as e:
             results.append(
-                VerifierResult(name=name, passed=False, returncode=1, output=str(e))
+                VerifierResult(
+                    name=name,
+                    passed=False,
+                    returncode=1,
+                    output=str(e),
+                    completed=False,
+                )
             )
     return results
 
@@ -51,4 +58,3 @@ def summarize(results: list[VerifierResult]) -> str:
         status = "OK" if r.passed else "FAIL"
         lines.append(f"{r.name:<{width}}  {status}  rc={r.returncode}")
     return "\n".join(lines)
-

@@ -21,7 +21,7 @@ from skfd.verifier import VerificationFailure
 class ReplaySource:
     conclusion: tuple[str, ...]
     proof: tuple[str, ...]
-    declaration: OriginRecord
+    declaration: OriginRecord | None = None
 
 
 @dataclass(frozen=True)
@@ -63,22 +63,27 @@ def _theorem(output: str, path: Path, text: str) -> str | None:
 
 def diagnose_compressed(
     path: Path,
-    failure: VerificationFailure | subprocess.TimeoutExpired,
+    failure: VerificationFailure | subprocess.TimeoutExpired | OSError,
     command: list[str],
     source_for: Callable[[str], ReplaySource],
     *,
     timeout_sec: int = 60,
+    evidence_dir: Path | None = None,
 ) -> ReplayReport:
     """Replay only the localized theorem with the verifier that rejected the artifact."""
     data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
-    directory = Path(tempfile.mkdtemp(prefix="failed-", dir=path.parent))
+    parent = path.parent if evidence_dir is None else evidence_dir
+    parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(tempfile.mkdtemp(prefix="failed-", dir=parent))
     preserved = directory / "rejected.compressed.mm"
     preserved.write_bytes(data)
     target = None
     try:
         if isinstance(failure, subprocess.TimeoutExpired):
             raise ValueError("verifier timed out before a completed rejection")
+        if isinstance(failure, OSError):
+            raise failure
         if failure.returncode <= 0:
             raise ValueError("verifier terminated without a proof rejection")
         target = _theorem(failure.output, path, data.decode("utf-8"))

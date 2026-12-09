@@ -147,11 +147,13 @@ class NotationInterface:
 
     def parse(self, text: str, variables: Mapping[str, VariableRef]) -> Term:
         aliases: dict[str, NotationDecl] = {}
+        mixfix_tokens: set[str] = set()
         mixfix_prefixes: dict[str, NotationDecl] = {}
         mixfix_infixes: dict[str, NotationDecl] = {}
         for declaration in self.declarations:
             form = declaration.form
             if isinstance(form, MixfixForm):
+                mixfix_tokens.update(form.tokens)
                 if form.tokens[0] == form.tokens[-1] == "":
                     mixfix_infixes[form.tokens[1]] = declaration
                 else:
@@ -159,11 +161,15 @@ class NotationInterface:
                 continue
             for token in (form.token, *declaration.aliases):
                 aliases[token] = declaration
-        tokens = re.findall(
-            r"[^\W\d]\w*|\d+|[(),{}]|[^\s\w(),{}]+",
-            text,
-            re.UNICODE,
-        )
+        token_pattern = r"[^\W\d]\w*|\d+|[(),{}]|[^\s\w(),{}]+"
+        if mixfix_tokens:
+            # Consume adjacent delimiters separately, preserving multi-character operators.
+            punctuation = sorted(
+                (t for t in mixfix_tokens.union(aliases) if re.fullmatch(r"[^\w\s]+", t)),
+                key=lambda t: (-len(t), t),
+            )
+            token_pattern = "|".join([*(re.escape(t) for t in punctuation), token_pattern])
+        tokens = re.findall(token_pattern, text)
         position = 0
 
         def apply_mixfix(

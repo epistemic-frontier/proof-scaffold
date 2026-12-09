@@ -784,6 +784,25 @@ def test_legacy_formula_adapter_applies_the_resolved_formation() -> None:
     assert call_spec.associativity == "none"
     assert call_spec.aliases == ("and",)
 
+    mixfix = resolve_notation(
+        NotationSpec(
+            id=NotationId("test#notation:legacy-mixfix"),
+            language=LanguageRequirement(id=language.id),
+            declarations=(
+                NotationDecl(
+                    constructor=and2,
+                    form=MixfixForm(tokens=("{", ",", "}"), arguments=(0, 1), precedence=30),
+                ),
+            ),
+        ),
+        language,
+        {},
+    )
+    with pytest.raises(AuthoringSemanticError, match="unsupported legacy symbol notation"):
+        legacy_symbol_spec(
+            binding, mixfix, and2, legacy_sorts={SortId("test#sort:wff"): "wff"},
+        )
+
     conflicting_language = resolve_language(
         LanguageSpec(
             id=LanguageId("test#language:conflicting-notation"),
@@ -1729,6 +1748,9 @@ def test_mixfix_notation_reorders_and_delimits_arguments() -> None:
             "⟨A, B⟩",
         ),
     )
+    inner = language.apply(ordered_pair, (variables["A"], variables["B"]))
+    nested = language.apply(ordered_pair, (inner, inner))
+    terms += ((nested, "⟨⟨A, B⟩, ⟨A, B⟩⟩"),)
     names = {ref: name for name, ref in refs.items()}
     for term, rendered in terms:
         assert notation.render(term, names) == rendered

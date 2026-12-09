@@ -46,6 +46,17 @@ class LocalResult:
     diagnostic: Diagnostic | None = None
 
 
+def _substitute(expr: Formula, subst: dict[str, Formula]) -> Formula:
+    tokens: list[str] = []
+    for token in expr:
+        replacement = subst.get(token)
+        if replacement is None:
+            tokens.append(token)
+        else:
+            tokens.extend(replacement)
+    return tuple(tokens)
+
+
 def _advance(
     env: TheoremSlice, label: str, stack: list[Formula], offset: int
 ) -> Diagnostic | None:
@@ -69,12 +80,9 @@ def _advance(
                 )
             subst[variable] = stack[i][1:]
 
-    def substitute(expr: Formula) -> Formula:
-        return tuple(t for token in expr for t in subst.get(token, (token,)))
-
     for i, h in enumerate(rule.hypotheses, start):
         if h.kind == "$e":
-            expected = substitute(h.formula)
+            expected = _substitute(h.formula, subst)
             if stack[i] != expected:
                 return Diagnostic(
                     "essential_mismatch", offset, label, expected, stack[i]
@@ -87,7 +95,7 @@ def _advance(
                         "disjoint_violation", offset, label, (x, y), (a, b)
                     )
     del stack[start:]
-    stack.append(substitute(rule.conclusion))
+    stack.append(_substitute(rule.conclusion, subst))
     return None
 
 

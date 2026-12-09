@@ -177,3 +177,27 @@ def test_fork_tracks_edited_and_open_prefix() -> None:
     assert child.check().status == "open"
     child.fill_hole(0, ("fx",), revision=0)
     assert child.check().status == "accepted_locally"
+
+
+def test_simultaneous_substitution_with_empty_and_repeated_arguments() -> None:
+    source = """
+    $c T pair $.
+    $v x y $.
+    fx $f T x $. fy $f T y $.
+    empty $a T $.
+    build $a T pair x y x $.
+    ${ e $e T pair x y x $. use $a T x $. $}
+    theorem $p T y $= fy empty fy empty build use $.
+    """
+    attempt = ProofSession(environment(source)).start_attempt()
+    assert attempt.check().status == "accepted_locally"
+    # For x := y and y := empty, inserted y survives both occurrences.
+    # Change the witness only. The expected and actual formulas have different lengths.
+    attempt.replace_steps(3, 4, ("fx",), revision=0)
+    diagnostic = attempt.check().diagnostic
+    assert diagnostic is not None
+    assert (diagnostic.code, diagnostic.expected, diagnostic.actual) == (
+        "essential_mismatch",
+        ("T", "pair", "y", "y"),
+        ("T", "pair", "y", "x", "y"),
+    )

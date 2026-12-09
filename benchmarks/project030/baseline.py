@@ -53,6 +53,7 @@ def replay(
     candidates: bool = False,
     schedule: bool = False,
     process_pool: bool = False,
+    hot_path: bool = False,
 ) -> None:
     for name, revision in PINS.items():
         archive = root / f"{name}.tar"
@@ -130,7 +131,7 @@ def replay(
         from resident import compare
 
         comparison["resident"] = compare(data, digest, TARGET, knife, root)
-    if candidates or schedule or process_pool:
+    if candidates or schedule or process_pool or hot_path:
         from candidates import compare_candidates
 
         candidates_report = compare_candidates(
@@ -149,6 +150,16 @@ def replay(
             comparison["process_pool"] = compare_pool(
                 artifact, digest, TARGET, candidates_report["verdicts"]
             )
+        if hot_path:
+            command = [sys.executable, str(HERE / "hot_path.py"), str(artifact)]
+            comparison["hot_path"] = {
+                "timing": json.loads(
+                    subprocess.check_output(command, text=True, timeout=120)
+                ),
+                "profile": subprocess.check_output(
+                    [*command, "--profile"], text=True, timeout=120
+                ),
+            }
     print(
         json.dumps(
             {
@@ -208,6 +219,11 @@ if __name__ == "__main__":
         action="store_true",
         help="profile inline and spawned workers on distinct edits",
     )
+    parser.add_argument(
+        "--hot-path",
+        action="store_true",
+        help="profile serial replay and time it in a separate process",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
@@ -218,4 +234,5 @@ if __name__ == "__main__":
             candidates=args.candidates,
             schedule=args.schedule,
             process_pool=args.process_pool,
+            hot_path=args.hot_path,
         )

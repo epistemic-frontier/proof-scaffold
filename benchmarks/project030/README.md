@@ -139,3 +139,23 @@ Throughput includes patch dispatch, replay, IPC where applicable, and collecting
 | 37 | 4 | 819.1 | 943.1 | 15.1 | 266.3 | 88.9 | 81.4 | 6 |
 
 All eight fresh coordinators produced the same ordered diagnostic and work-count digest. On this two-vCPU host the inline control had the lowest startup cost, lowest first-batch time and smallest resident footprint in both runs. Keep it as the default for this workload. Larger batches or machines with more CPU capacity need their own measurements before adopting a process pool.
+
+## Serial replay hot path
+
+Pass `--hot-path` to the cold-control command. It runs the 32-candidate full-monolith differential test, then launches separate Python processes for timing and cProfile. Each process seeds the original proof once and warms up with one batch. Each timed batch forks all 32 candidates sequentially, applies their edits, checks them and rolls them back. Eight batches run with prefix reuse and no result cache. The timer excludes setup, comparison of receipts and external verification. The pinned receipt from the inline control in PR #29 covers all statuses, diagnostics, revisions and step counts. Use the script directly with an existing pinned normal monolith to compare implementations without repeating the cold build.
+
+A baseline profile at commit `70b3fec` recorded 20,165 substitutions in 40,472 executed proof steps. Substitution took 0.245 s cumulatively out of 0.424 s of instrumented batch time. The generator expression that flattened replacement formulas recorded 734,051 calls. The optimized implementation appends literal tokens and extends a temporary list with each variable's entire replacement tuple before freezing the result. In a second profile, substitution took 0.113 s of a 0.286 s instrumented batch. Use the independent timings below to estimate feedback latency.
+
+For the paired runs both versions use the same benchmark script, input and interpreter. Point `PYTHONPATH` at the control checkout's `src` or the candidate checkout's `src` before launching a fresh process. Seed 7 uses control/candidate/candidate/control order; seed 37 reverses it. Each row aggregates 16 uninstrumented batches of 32 distinct edits. Throughput counts local candidate checks delivered on this fixed trace.
+
+```sh
+PYTHONHASHSEED=7 PYTHONPATH=/path/to/control/src .venv/bin/python benchmarks/project030/hot_path.py /path/to/metamath-logic_full.mm
+PYTHONHASHSEED=7 PYTHONPATH=src .venv/bin/python benchmarks/project030/hot_path.py /path/to/metamath-logic_full.mm
+```
+
+| Seed | Implementation | Median batch ms | Candidates/s |
+|---:|---|---:|---:|
+| 7 | Control | 127.44 | 253.4 |
+| 7 | Optimized | 73.93 | 422.1 |
+| 37 | Control | 121.15 | 259.8 |
+| 37 | Optimized | 74.93 | 368.3 |

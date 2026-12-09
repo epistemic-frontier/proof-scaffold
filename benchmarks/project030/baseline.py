@@ -22,7 +22,7 @@ from skfd.driver import runner
 from skfd.driver.replay import diagnose_compressed
 from skfd.verifier import VerificationFailure
 from skfd.linker import api
-from skfd.verifier.axiom_audit import audit
+from skfd.verifier.axiom_audit import audit_release
 
 HERE = Path(__file__).resolve().parent
 PINS = {
@@ -103,7 +103,11 @@ def replay(
         or not report.ok
     ):
         raise ValueError("incomplete proof coverage")
-    frames = measure(times, "audit", audit)(text, (HERE / "axioms.policy").read_text())
+    axioms = (HERE / "axioms.policy").read_text()
+    exports = (HERE / "exports.policy").read_text()
+    counts = measure(times, "audit", audit_release)(
+        text, axioms, expected_exports=exports
+    )
     # Keep the statement and every axiom intact; drop only the final helper call.
     if proof[-1] != HELPER:
         raise ValueError("candidate trace expects a final mp2b application")
@@ -147,8 +151,8 @@ def replay(
             raise ValueError(
                 "compressed proof syntax or declarations differ from control"
             )
-        if audit(packed_text, (HERE / "axioms.policy").read_text()) != frames:
-            raise ValueError("compressed axiom audit differs from control")
+        if audit_release(packed_text, axioms, expected_exports=exports) != counts:
+            raise ValueError("compressed frame audit differs from control")
         # Append implicit hypothesis A after the completed target: an extra stack entry.
         start = packed_text.index(f"\n{TARGET} $p ")
         end = packed_text.index("$.", start)
@@ -268,7 +272,8 @@ def replay(
                 "direct_assertions": dependencies,
                 "sha256": digest,
                 "bytes": len(data),
-                "axiom_frames": frames,
+                "axiom_frames": counts.axioms,
+                "export_frames": counts.exports,
                 "declared": len(report.declared_labels),
                 "coverage_emitted_labels": len(report.emitted_labels),
                 "theorems": len(re.findall(r"^\S+ \$p ", text, re.M)),

@@ -1,0 +1,12 @@
+$( Project 030 public contracts for the fixed target and its final helper. $)
+$c wff |- ( -> ) $.
+$v p q r $.
+fp $f wff p $.
+fq $f wff q $.
+fr $f wff r $.
+minimp-syllsimp $a |- ( ( ( p -> q ) -> r ) -> ( q -> r ) ) $.
+${ premise1 $e |- p $.
+   premise2 $e |- ( p -> q ) $.
+   premise3 $e |- ( q -> r ) $.
+   mp2b $a |- r $.
+$}

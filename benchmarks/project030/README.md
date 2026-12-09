@@ -17,7 +17,23 @@ The inputs are [metamath-logic at 334e54b](https://github.com/epistemic-frontier
 python -m skfd.verifier.axiom_audit build/release.mm --approved path/to/foundation.policy
 ```
 
-The audit checks complete axiom frames, including syntax axioms. Independent proof verification and expected theorem exports remain separate checks. For this fixed workload the expected full-file digest pins all exports as well as their proofs.
+The optional `--expected-exports` flag adds the project's independently maintained
+public theorem contracts. The cold control passes [exports.policy](exports.policy)
+for both normal and compressed output. It checks `minimp-syllsimp` and `mp2b`.
+The full-file digest continues to pin the other theorems and the proof bytes.
+
+```sh
+python -m skfd.verifier.axiom_audit build/release.mm \
+  --approved benchmarks/project030/axioms.policy \
+  --expected-exports benchmarks/project030/exports.policy
+```
+
+Each `$a` declaration in the exports file describes a required `$p` in the
+delivered database. Only the foundation policy grants axiom approvals. The
+export comparison pins the public label, constants and typecodes, ordered
+mandatory hypotheses, conclusion and mandatory disjoint-variable pairs.
+Variables may be consistently renamed. Other proved helpers may be present.
+The independent verifiers still check the proofs.
 
 ## Initial measurements
 

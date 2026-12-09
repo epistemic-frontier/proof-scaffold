@@ -348,6 +348,13 @@ Replace the latter's proof with its mandatory hypotheses in order followed by
 `luklem5`. Local checking accepts the candidate. Committing raises
 `skfd.proof.dependency_policy.ForbiddenDependency`, whose `path` is
 `("minimp-pm2.43", "minimp-ax1", "luklem5")`. The original proof and
-dependency graph remain available. This policy applies to in-memory L3
-commits; the final artifact's independent axiom and public-frame checks run
-separately during verification.
+dependency graph remain available. During `verify_full`, the release auditor also reconstructs
+assertion references from the final bytes and checks the same policy. It
+counts explicit calls in normal and compressed proof streams, including calls
+made while defining a saved subproof. Unused compressed table entries and
+saved-formula recalls introduce no edges.
+
+To apply the rule directly to a self-contained artifact, run
+`python -m skfd.verifier.axiom_audit FILE.mm --approved benchmarks/project030/axioms.policy --expected-exports benchmarks/project030/exports.policy --forbid minimp-pm2.43 luklem5`.
+Repeat `--forbid THEOREM ASSERTION` for further pairs. Full proof verification
+still requires both independent verifiers.

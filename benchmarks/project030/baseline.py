@@ -52,6 +52,7 @@ def replay(
     resident: bool = False,
     candidates: bool = False,
     schedule: bool = False,
+    process_pool: bool = False,
 ) -> None:
     for name, revision in PINS.items():
         archive = root / f"{name}.tar"
@@ -129,7 +130,7 @@ def replay(
         from resident import compare
 
         comparison["resident"] = compare(data, digest, TARGET, knife, root)
-    if candidates or schedule:
+    if candidates or schedule or process_pool:
         from candidates import compare_candidates
 
         candidates_report = compare_candidates(
@@ -140,6 +141,12 @@ def replay(
             from scheduled import compare_scheduling
 
             comparison["scheduled"] = compare_scheduling(
+                artifact, digest, TARGET, candidates_report["verdicts"]
+            )
+        if process_pool:
+            from process_pool import compare_pool
+
+            comparison["process_pool"] = compare_pool(
                 artifact, digest, TARGET, candidates_report["verdicts"]
             )
     print(
@@ -196,6 +203,11 @@ if __name__ == "__main__":
         action="store_true",
         help="also check cancellation, bounded caching and memory",
     )
+    parser.add_argument(
+        "--process-pool",
+        action="store_true",
+        help="profile inline and spawned workers on distinct edits",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
@@ -205,4 +217,5 @@ if __name__ == "__main__":
             resident=args.resident,
             candidates=args.candidates,
             schedule=args.schedule,
+            process_pool=args.process_pool,
         )

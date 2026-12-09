@@ -118,3 +118,24 @@ The table measures feedback deliveries per second on the repeated trace. It incl
 | 37 | 32 | 64 | 32 | 40,472 | 729.8 | 2,292 | 2,292 |
 
 All six workers returned the same ordered statuses and diagnostics, skipped the four cancelled tickets, and rejected the stale dispatch. The workload contains 32 distinct candidates; the throughput column counts all 96 feedback deliveries.
+
+## Process-pool experiment on distinct candidates
+
+Pass `--process-pool` to the cold-control command. It verifies all 32 distinct full artifacts with mmverify and knife, then runs a serial coordinator and three separate coordinators with 1, 2 or 4 spawned workers. These are benchmark processes with independent copies of the snapshot and checkpoints. CandidateQueue from PR #28 retains its serial dispatch policy.
+
+Each worker reads the artifact from disk, checks the expected digest, reconstructs the theorem environment and checks the seed proof exactly once. A startup barrier ensures every worker is ready. Each batch submits the 32 distinct edits with no result caching. The coordinator sends RPN patches, collects complete local results as they arrive and restores canonical candidate order. Six batches alternate forward and reverse submission. The ordered result digest covers status, source and target identity, revisions, step counts and the full diagnostic. Both independent verifiers supply the expected verdicts.
+
+Throughput includes patch dispatch, replay, IPC where applicable, and collecting ordered results. Cold first-batch time adds process startup, snapshot loading and seed checking. It excludes building the input monolith and preparing the edit corpus, which are common to all configurations. First-feedback latency starts at dispatch on an already seeded pool and ends when the coordinator gets the first result, regardless of candidate ID. Memory is the sum of Linux PSS or private memory for the coordinator and all proof workers, sampled after replay while they are resident. The Python resource tracker and transient peaks are outside that sample.
+
+| Seed | Workers | Startup ms | Startup + first batch ms | Median first feedback ms | Candidates/s | Total PSS MiB | Private MiB | Batches received out of order / 6 |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 7 | inline | 71.5 | 218.2 | 11.7 | 229.5 | 23.1 | 18.6 | 0 |
+| 7 | 1 | 289.4 | 441.3 | 13.6 | 199.6 | 39.1 | 33.7 | 0 |
+| 7 | 2 | 392.3 | 517.0 | 15.1 | 204.0 | 56.0 | 49.6 | 6 |
+| 7 | 4 | 783.0 | 910.1 | 14.2 | 250.4 | 88.7 | 81.2 | 6 |
+| 37 | inline | 84.1 | 234.2 | 11.3 | 244.9 | 23.2 | 18.6 | 0 |
+| 37 | 1 | 299.5 | 461.0 | 15.6 | 220.5 | 39.2 | 33.7 | 0 |
+| 37 | 2 | 395.0 | 517.7 | 13.8 | 256.6 | 56.0 | 49.6 | 6 |
+| 37 | 4 | 819.1 | 943.1 | 15.1 | 266.3 | 88.9 | 81.4 | 6 |
+
+All eight fresh coordinators produced the same ordered diagnostic and work-count digest. On this two-vCPU host the inline control had the lowest startup cost, lowest first-batch time and smallest resident footprint in both runs. Keep it as the default for this workload. Larger batches or machines with more CPU capacity need their own measurements before adopting a process pool.

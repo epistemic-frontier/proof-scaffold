@@ -134,6 +134,18 @@ class Attempt:
         ):
             raise ValueError("closed or stale attempt revision")
 
+    def fork(self, *, revision: int) -> Attempt:
+        """Branch this revision, sharing immutable proof and stack values.
+
+        Each child starts at revision zero and owns its checkpoint index. A
+        commit still compares against the common session's base version.
+        """
+        with self._session._lock:
+            self._require_current(revision)
+            child = Attempt(self._session, self._proof, self._base, self._reuse)
+            child._points = self._points.copy()
+            return child
+
     def replace_steps(
         self, start: int, stop: int, steps: tuple[Step, ...], *, revision: int
     ) -> int:

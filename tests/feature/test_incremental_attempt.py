@@ -150,3 +150,30 @@ def test_sessions_do_not_share_signatures_or_prefixes() -> None:
     right = ProofSession(environment(other)).start_attempt()
     assert left.check().status == right.check().status == "accepted_locally"
     assert left.check().snapshot_digest != right.check().snapshot_digest
+
+
+def test_child_attempts_share_only_the_parents_unchanged_prefix() -> None:
+    parent = ProofSession(environment()).start_attempt()
+    parent.check()
+    left = parent.fork(revision=0)
+    right = parent.fork(revision=0)
+    left.replace_steps(0, 1, ("later",), revision=0)
+    assert left.check().diagnostic.code == "invisible_reference"
+    assert right.check().reused_steps == parent.check().reused_steps == 7
+    left.rollback()
+    right.commit(revision=0)
+    with pytest.raises(ValueError, match="stale"):
+        parent.fork(revision=0)
+
+
+def test_fork_tracks_edited_and_open_prefix() -> None:
+    parent = ProofSession(environment()).start_attempt()
+    rev = parent.replace_steps(0, 1, (Hole("h", 0, ("wff", "x")),), revision=0)
+    assert parent.check().status == "open"
+    with pytest.raises(ValueError, match="stale"):
+        parent.fork(revision=0)
+    child = parent.fork(revision=rev)
+    parent.rollback()
+    assert child.check().status == "open"
+    child.fill_hole(0, ("fx",), revision=0)
+    assert child.check().status == "accepted_locally"

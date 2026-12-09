@@ -135,7 +135,13 @@ class NotationInterface:
                     return f"({rendered})"
                 rendered = form.tokens[0]
                 for index, argument in enumerate(displayed):
-                    rendered += argument + form.tokens[index + 1]
+                    if index == 0 and re.match(r"\w", rendered[-1]):
+                        rendered += " "
+                    separator = form.tokens[index + 1]
+                    rendered += argument
+                    if re.match(r"\w", separator):
+                        rendered += " "
+                    rendered += separator
                     if index + 1 < len(displayed):
                         rendered += " "
                 return rendered

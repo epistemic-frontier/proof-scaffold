@@ -1755,3 +1755,22 @@ def test_mixfix_notation_reorders_and_delimits_arguments() -> None:
     for term, rendered in terms:
         assert notation.render(term, names) == rendered
         assert notation.parse(rendered, refs) == term
+
+    word_notation = resolve_notation(
+        NotationSpec(
+            id=NotationId("word-pair"),
+            language=LanguageRequirement(id=language.id),
+            declarations=(
+                NotationDecl(
+                    constructor=pair,
+                    form=MixfixForm(tokens=("pair", "with", "end"), arguments=(0, 1), precedence=30),
+                ),
+            ),
+        ),
+        language,
+        {},
+    )
+    term = language.apply(pair, (variables["A"], variables["B"]))
+    rendered = word_notation.render(term, names)
+    assert rendered == "pair A with B end"
+    assert word_notation.parse(rendered, refs) == term

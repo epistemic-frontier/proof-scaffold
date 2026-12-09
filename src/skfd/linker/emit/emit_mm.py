@@ -16,7 +16,7 @@ from skfd.core.lir import (
 )
 from skfd.core.source_map import SourceMap, SourceMapEntry
 from skfd.core.symbols import SymbolDef, SymbolId, SymbolKey
-from skfd.linker.emit.compressed import compress
+from skfd.linker.emit.compressed import compress, compressed_lines
 from skfd.linker.passes.stage2_contracts import ContractIndex
 from skfd.linker.passes.stage5_scope import LinearPlan
 
@@ -125,16 +125,8 @@ def emit_mm(
                                 primary_origin_ref=st.origin_ref,
                             )
                         ) from exc
-                    line = "  ("
-                    for token in [*(get_name(sid) for sid in table), ")"]:
-                        if len(line) + 1 + len(token) > 80:
-                            out.append(line)
-                            line = "  " + token
-                        else:
-                            line += " " + token
-                    out.append(line)
                     out.extend(
-                        "  " + encoded[i : i + 78] for i in range(0, len(encoded), 78)
+                        compressed_lines([get_name(sid) for sid in table], encoded)
                     )
                 out.append("$.")
             elif isinstance(st, DisjointVar):

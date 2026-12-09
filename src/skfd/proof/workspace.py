@@ -14,7 +14,7 @@ from types import MappingProxyType
 from skfd.verifier.aggregate import run_all, summarize
 from skfd.verifier.axiom_audit import audit_release
 
-from .integration import emit_committed
+from .integration import compress_committed, emit_committed
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
 
@@ -53,7 +53,7 @@ class ProofWorkspace:
     def session(self, target: str) -> ProofSession:
         return self._sessions[target]
 
-    def emit_full(self) -> bytes:
+    def emit_full(self, *, compressed: bool = False) -> bytes:
         """Return one consistent, deterministic snapshot of all committed proofs."""
         with self._lock:
             edits = {
@@ -62,7 +62,8 @@ class ProofWorkspace:
                 if session._proof != session._env.proof
             }
             edges = self._edges.copy()
-        return emit_committed(self._data, self._digest, edits, edges)
+        data = emit_committed(self._data, self._digest, edits, edges)
+        return compress_committed(data) if compressed else data
 
     def verify_full(
         self,
@@ -71,9 +72,10 @@ class ProofWorkspace:
         approved_axioms: str,
         expected_exports: str,
         timeout_sec: int = 60,
+        compressed: bool = False,
     ) -> bytes:
         """Return the exact bytes audited and accepted by both verifiers."""
-        data = self.emit_full()
+        data = self.emit_full(compressed=compressed)
         audit_release(
             data.decode("utf-8"), approved_axioms, expected_exports=expected_exports
         )

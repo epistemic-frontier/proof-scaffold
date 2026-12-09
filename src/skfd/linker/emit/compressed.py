@@ -80,3 +80,18 @@ def compress(
         for op in ops
     ]
     return table, "".join(encoded)
+
+
+def compressed_lines(labels: Sequence[str], encoded: str) -> list[str]:
+    """Lay out one compressed label table and operation stream."""
+    lines = []
+    line = "  ("
+    for token in [*labels, ")"]:
+        if len(line) + 1 + len(token) > 80:
+            lines.append(line)
+            line = "  " + token
+        else:
+            line += " " + token
+    lines.append(line)
+    lines.extend("  " + encoded[i : i + 78] for i in range(0, len(encoded), 78))
+    return lines

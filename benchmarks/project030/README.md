@@ -317,3 +317,11 @@ mmverify and knife. The measured artifact was 1,078,801 bytes, SHA-256
 `876cabedb0397c7894371dbf0b035b9131c71a28e57e64559073eaad416a15cb`.
 Unedited snapshots preserve the original bytes. Edited snapshots normalize
 whitespace and omit comments, so source offsets belong to the new artifact.
+
+For compressed output pass `compressed=True` to the same `verify_full`
+call. The workspace reads mandatory hypotheses in their final declaration
+order after relocation, then uses the linker codec with emitted label names
+as the frequency tie-breaker. On the edit above the verified output was
+480,809 bytes, SHA-256
+`0855525da9784e3cd5bc8a280f41520274e233e8313e32c5d7df129274035f85`.
+The workspace input remains a digest-pinned normal monolith.

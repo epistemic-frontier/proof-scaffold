@@ -5,9 +5,10 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from graphlib import TopologicalSorter
 
+from skfd.linker.emit.compressed import compress, compressed_lines
 from skfd.verifier.axiom_audit import iter_mm_tokens
 
-from .slice import TheoremSlice
+from .slice import Contract, TheoremSlice
 
 
 def _statements(text: str) -> Iterator[list[str]]:
@@ -92,3 +93,36 @@ def emit_committed(
             rpn = " ".join(aliases.get(step, step) for step in delayed[label])
             body.extend([f"{label} $p {' '.join(env.conclusion)} $= {rpn} $.", "$}"])
     return ("\n".join([*header, *body]) + "\n").encode("ascii")
+
+
+def compress_committed(data: bytes) -> bytes:
+    """Encode the already integrated normal database using its final scoped labels."""
+    contracts: dict[str, Contract] = {}
+    # Reuse the scope scanner on the reordered artifact. An empty target set
+    # collects assertion frames without retaining any proofs or theorem slices.
+    for _ in TheoremSlice._scan(data, set(), "", None, contracts, None):
+        pass
+    lines = []
+    for statement in _statements(data.decode("utf-8")):
+        if statement[1:2] != ["$p"]:
+            lines.append(" ".join(statement))
+            continue
+        start = statement.index("$=") + 1
+        proof = statement[start:-1]
+        mandatory = [h.label for h in contracts[statement[0]].hypotheses]
+        names = list(dict.fromkeys([*mandatory, *proof]))
+        ids = {name: i for i, name in enumerate(names)}
+        arity = {
+            i: len(contracts[name].hypotheses) if name in contracts else 0
+            for i, name in enumerate(names)
+        }
+        table, encoded = compress(
+            [ids[name] for name in proof],
+            [ids[name] for name in mandatory],
+            arity,
+            lambda i: ("", names[i], "Label"),
+        )
+        lines.append(" ".join(statement[:start]))
+        lines.extend(compressed_lines([names[i] for i in table], encoded))
+        lines.append("$.")
+    return ("\n".join(lines) + "\n").encode("ascii")

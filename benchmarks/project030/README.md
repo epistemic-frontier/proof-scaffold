@@ -335,3 +335,19 @@ verifier against normal proof tokens from the same committed snapshot.
 The check remains failed even if replay passes. A missing verifier, timeout,
 or unlocalized rejection gives an artifact-level report. Workspace inputs
 carry emitted labels and RPN offsets, without authoring source locations.
+
+### Forbidden dependencies at workspace integration
+
+Pass `forbidden_dependencies={"minimp-pm2.43": {"luklem5"}}` to
+`ProofWorkspace` to require that every proof path from that theorem excludes
+the named assertion. Protected theorems may be outside the editable set.
+The policy is copied and checked against the verified base when opened.
+
+On the pinned corpus, admit `luklem5` as an extra helper for `minimp-ax1`.
+Replace the latter's proof with its mandatory hypotheses in order followed by
+`luklem5`. Local checking accepts the candidate. Committing raises
+`skfd.proof.dependency_policy.ForbiddenDependency`, whose `path` is
+`("minimp-pm2.43", "minimp-ax1", "luklem5")`. The original proof and
+dependency graph remain available. This policy applies to in-memory L3
+commits; the final artifact's independent axiom and public-frame checks run
+separately during verification.

@@ -294,9 +294,7 @@ class Attempt:
                     raise ValueError(
                         Diagnostic("dependency_cycle", self._proof.index(cycle), cycle)
                     )
-                if workspace._edges[target] != self._dependencies:
-                    workspace._edges[target] = self._dependencies
-                    workspace._graph_version += 1
+                workspace._commit_edges(target, self._dependencies)
             # A local acceptance implies every step is a closed label reference.
             self._session._proof = cast(tuple[str, ...], self._proof)
             self._session._version += 1

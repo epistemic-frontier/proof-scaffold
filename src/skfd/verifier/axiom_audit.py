@@ -28,7 +28,7 @@ class Frame:
     disjoint: frozenset[tuple[int, int]]
 
 
-def _tokens(source: str) -> Iterator[str]:
+def iter_mm_tokens(source: str) -> Iterator[str]:
     comment = False
     for match in re.finditer(r"[^ \t\r\n\f]+", source):
         token = match.group()
@@ -85,7 +85,7 @@ def _canonical_frame(
 def _frames(source: str, *, policy: bool) -> dict[str, Frame]:
     if "DEV_STUBBED" in source:
         raise AuditError("development artifact")
-    tokens = _tokens(source)
+    tokens = iter_mm_tokens(source)
     scopes = [Scope()]
     constants: set[str] = set()
     variable_names: set[str] = set()

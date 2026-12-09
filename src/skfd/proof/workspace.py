@@ -16,6 +16,7 @@ from skfd.verifier import VerificationFailure
 from skfd.verifier.aggregate import run_all, summarize
 from skfd.verifier.axiom_audit import audit_release
 
+from .dependency_policy import DependencyPolicy
 from .integration import _statements, compress_committed, emit_committed
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
@@ -44,7 +45,12 @@ def _normal_source(data: bytes, target: str) -> ReplaySource:
 
 class ProofWorkspace:
     def __init__(
-        self, data: bytes, *, verified_sha256: str, helpers: Mapping[str, Set[str]]
+        self,
+        data: bytes,
+        *,
+        verified_sha256: str,
+        helpers: Mapping[str, Set[str]],
+        forbidden_dependencies: Mapping[str, Set[str]] | None = None,
     ):
         """Keys select editable theorems. Values explicitly admit extra assertions."""
         digest = hashlib.sha256(data).hexdigest()
@@ -62,6 +68,11 @@ class ProofWorkspace:
                 data, set(helpers), digest, None, contracts, self._edges
             )
         }
+        self._policy = (
+            DependencyPolicy(forbidden_dependencies, contracts.keys(), self._edges)
+            if forbidden_dependencies
+            else None
+        )
         self._sessions: dict[str, ProofSession] = {}
         for target, extra in helpers.items():
             if target not in slices or not set(extra).issubset(contracts):
@@ -132,6 +143,14 @@ class ProofWorkspace:
                 )
                 raise WorkspaceVerificationFailure(message, first.name, report)
         return data
+
+    def _commit_edges(self, target: str, dependencies: frozenset[str]) -> None:
+        if self._edges[target] == dependencies:
+            return
+        if self._policy is not None:
+            self._policy.update(target, dependencies, self._edges)
+        self._edges[target] = dependencies
+        self._graph_version += 1
 
     def _cycle_edge(self, target: str, dependencies: frozenset[str]) -> str | None:
         # Existing committed edges are acyclic. Only added edges can close a cycle.

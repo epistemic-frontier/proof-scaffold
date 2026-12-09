@@ -90,3 +90,82 @@ def test_simultaneous_opposite_edges_commit_only_one() -> None:
         (("B",), ("ax",)),
         (("ax",), ("A",)),
     ]
+
+
+def test_reaudit_unchanged_export_before_publishing_helper() -> None:
+    from skfd.proof.dependency_policy import ForbiddenDependency
+
+    source = DATA + b" D $p t $= C $."
+    rules = {"D": {"A"}}
+    ws = ProofWorkspace(
+        source,
+        verified_sha256=hashlib.sha256(source).hexdigest(),
+        helpers={"B": {"A"}, "C": {"ax"}},
+        forbidden_dependencies=rules,
+    )
+    rules["D"].clear()
+    change = ws.session("B").start_attempt()
+    change.replace_steps(0, 1, ("A",), revision=0)
+    assert change.check().status == "accepted_locally"
+    with pytest.raises(ForbiddenDependency) as failure:
+        change.commit(revision=1)
+    assert failure.value.path == ("D", "C", "B", "A")
+    assert ws.emit_full() == source
+    detach = ws.session("C").start_attempt()
+    detach.replace_steps(0, 1, ("ax",), revision=0)
+    assert detach.check().status == "accepted_locally"
+    detach.commit(revision=1)
+    change.commit(revision=1)
+    assert ws.session("B").proof_tokens == ("A",)
+    attach = ws.session("C").start_attempt()
+    attach.replace_steps(0, 1, ("B",), revision=0)
+    assert attach.check().status == "accepted_locally"
+    with pytest.raises(ForbiddenDependency) as failure:
+        attach.commit(revision=1)
+    assert failure.value.path == ("D", "C", "B", "A")
+
+
+@pytest.mark.parametrize(
+    ("rules", "reason"),
+    [
+        ({"C": {"ax"}}, "C -> B -> ax"),
+        ({"C": {"missing"}}, "unknown forbidden assertion"),
+        ({"ax": {"B"}}, "unknown policy theorem"),
+    ],
+)
+def test_policy_validates_the_verified_base(
+    rules: dict[str, set[str]], reason: str
+) -> None:
+    with pytest.raises(ValueError, match=reason):
+        ProofWorkspace(
+            DATA,
+            verified_sha256=hashlib.sha256(DATA).hexdigest(),
+            helpers={},
+            forbidden_dependencies=rules,
+        )
+
+
+def test_merged_graph_enforces_policy_after_other_attempt_commits() -> None:
+    from skfd.proof.dependency_policy import ForbiddenDependency
+
+    ws = ProofWorkspace(
+        DATA,
+        verified_sha256=hashlib.sha256(DATA).hexdigest(),
+        helpers={"A": {"B"}, "B": {"C"}, "C": {"ax"}},
+        forbidden_dependencies={"A": {"C"}},
+    )
+    # Detach C from B so both candidate edges are acyclic.
+    detach = ws.session("C").start_attempt()
+    detach.replace_steps(0, 1, ("ax",), revision=0)
+    assert detach.check().status == "accepted_locally"
+    detach.commit(revision=1)
+    a = ws.session("A").start_attempt()
+    b = ws.session("B").start_attempt()
+    for attempt, helper in [(a, "B"), (b, "C")]:
+        attempt.replace_steps(0, 1, (helper,), revision=0)
+        assert attempt.check().status == "accepted_locally"
+    a.commit(revision=1)
+    with pytest.raises(ForbiddenDependency) as failure:
+        b.commit(revision=1)
+    assert failure.value.path == ("A", "B", "C")
+    assert ws.session("B").proof_tokens == ("ax",)

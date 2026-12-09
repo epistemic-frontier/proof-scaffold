@@ -248,3 +248,40 @@ produced the following measurements. RSS is in KiB.
 | 37 | project-normal | 0.66 s | 22,616 | 0.04 s | 12,000 |
 | 37 | project-compressed | 0.75 s | 22,520 | 0.03 s | 10,300 |
 | 37 | iset | 13.32 s | 68,708 | 0.49 s | 57,512 |
+
+## Linker RSS and live proof formulas
+
+Add `--memory-profile` to the cold-control command on Linux with CPython 3.12+
+and writable `/proc/self/clear_refs`. It runs compressed and normal builds
+in separate worker processes, loading the same pinned package sources in each.
+Each worker checks its output digest. The worker resets the Linux RSS high-water
+mark at entry to `LinkerV1.link`, records the resident baseline and reads
+`VmHWM` at return. The delta includes the stages and generated text and source
+map in memory. The report also records the high-water mark through the
+driver's artifact and sidecar writes. Allocator reuse can affect the delta.
+
+Separate verifier workers count token slots in formula tuples reachable from
+the proof stack and saved-result table after every completed instruction. One
+tuple shared by stack and saved references counts once. Distinct tuples with
+equal contents each count. The unit is a token slot; this excludes parser
+state, temporary substitutions, Python object overhead and the text storage
+of the tokens. The benchmark observes the packaged mmverify execution frame.
+The ordinary verifier and its resource-budget runs execute without the probe.
+Combining `--memory-profile` with `--budget-iset PATH` also profiles the pinned
+iset.mm. The operation index in each theorem is one-based and includes Z and
+recalls in compressed mode.
+
+Linux x86-64, Python 3.12.13, RSS in KiB:
+
+| Hash seed | Mode | Link entry | Link peak | Peak above entry | Peak through file writes |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 7 | normal | 49,592 | 58,740 | 9,148 | 58,740 |
+| 7 | compressed | 49,500 | 57,704 | 8,204 | 57,704 |
+| 37 | normal | 49,428 | 58,712 | 9,284 | 58,712 |
+| 37 | compressed | 49,496 | 57,488 | 7,992 | 57,488 |
+
+| Input | Theorems | Completed instructions | Peak token slots | Theorem at peak | Stack refs | Saved refs | Distinct tuples |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| normal | 2,682 | 119,698 | 4,730 | minimp-syllsimp | 15 | 0 | 15 |
+| compressed | 2,682 | 68,756 | 7,306 | minimp-syllsimp | 15 | 25 | 33 |
+| iset | 16,274 | 2,261,446 | 17,092 | prdsex | 38 | 219 | 237 |

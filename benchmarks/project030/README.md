@@ -202,3 +202,49 @@ The original verifier rejection always counts as a failed check.
 The cold control's `--compressed` run also checks this path on the damaged
 5,117-step target with both verifiers and reports failure-handling time in
 `seconds.replay_mmverify` and `seconds.replay_knife`.
+
+## Verifier resource budgets on Linux
+
+Run the cold control with `--budget-iset PATH` to include compressed emission,
+the axiom audit, failure replay and a separate resource check. This requires
+GNU time at `/usr/bin/time`, GNU timeout, and util-linux prlimit. Extract the
+pinned database from a local metamath/set.mm checkout:
+
+```sh
+mkdir -p build/030
+git -C /path/to/set.mm show cf7f961faff0f17b72f05daf986daed963184da4:iset.mm > build/030/iset.mm
+PYTHONHASHSEED=7 uv run --frozen python benchmarks/project030/baseline.py /path/to/clones \
+  --knife /path/to/metamath-knife --budget-iset build/030/iset.mm
+```
+
+The budget phase gives each verifier a fresh process and the same private,
+SHA-256-checked input for each workload. The project normal and compressed
+monoliths each have a 10 s wall-time budget, a 96 MiB peak-RSS budget and a
+512 MiB hard address-space limit. For the 11,742,539-byte iset.mm database
+(16,274 compressed proofs), the provisional benchmark limits are 90 s,
+256 MiB peak RSS and 1 GiB address space. These limits apply to each verifier
+invocation in the budget phase. timeout enforces the wall limit, prlimit bounds
+virtual memory during execution, and GNU time supplies the peak resident size
+checked at exit. The process must also produce the expected verifier verdict.
+Both verifiers must specifically diagnose a stack with an extra entry on a
+small negative control.
+
+The command exits unsuccessfully if any required check fails. The
+`verifier_budgets` report records limits, return codes, measurements, tool and
+input digests, platform and Python version. iset.mm exercises verifier scaling
+on externally authored compressed proofs. The paired project monoliths exercise
+ProofScaffold emission on identical declarations. These are workload-specific
+budgets; the verifier measurements do not measure linker memory or live
+formula payload sizes.
+
+Two cold builds on Linux x86-64 with two available CPUs and Python 3.12.13
+produced the following measurements. RSS is in KiB.
+
+| Hash seed | Workload | mmverify time | mmverify peak RSS | knife time | knife peak RSS |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 7 | project-normal | 0.80 s | 22,652 | 0.05 s | 11,944 |
+| 7 | project-compressed | 0.70 s | 22,332 | 0.04 s | 10,412 |
+| 7 | iset | 14.60 s | 68,640 | 0.58 s | 57,744 |
+| 37 | project-normal | 0.66 s | 22,616 | 0.04 s | 12,000 |
+| 37 | project-compressed | 0.75 s | 22,520 | 0.03 s | 10,300 |
+| 37 | iset | 13.32 s | 68,708 | 0.49 s | 57,512 |

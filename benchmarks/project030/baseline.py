@@ -51,6 +51,7 @@ def replay(
     repositories: Path,
     knife: Path,
     *,
+    budget_iset: Path | None = None,
     compressed: bool = False,
     resident: bool = False,
     candidates: bool = False,
@@ -130,7 +131,7 @@ def replay(
                     f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
                 )
     comparison: dict[str, object] = {}
-    if compressed:
+    if compressed or budget_iset is not None:
         measure(times, "compressed_link_emit_write", driver.verify_package)(
             "metamath-logic", 1, compressed=True
         )
@@ -186,6 +187,15 @@ def replay(
             "sha256": hashlib.sha256(packed_bytes).hexdigest(),
             "theorems": len(bodies),
         }
+        if budget_iset is not None:
+            from verifier_budget import check_budgets
+
+            budget_report = check_budgets(artifact, DIGEST, packed, budget_iset, knife)
+            comparison["verifier_budgets"] = budget_report
+            if not budget_report["passed"]:
+                raise RuntimeError(
+                    f"verifier budget check failed: {json.dumps(budget_report)}"
+                )
     if resident:
         from resident import compare
 
@@ -288,12 +298,19 @@ if __name__ == "__main__":
         action="store_true",
         help="also audit and verify compressed output",
     )
+    parser.add_argument(
+        "--budget-iset",
+        type=Path,
+        metavar="ISET.MM",
+        help="also run the pinned Linux verifier resource checks (implies --compressed)",
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         replay(
             Path(tmp),
             args.repositories.resolve(),
             args.knife.resolve(),
+            budget_iset=args.budget_iset,
             compressed=args.compressed,
             resident=args.resident,
             candidates=args.candidates,

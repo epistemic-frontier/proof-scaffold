@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import sys
 from collections.abc import Mapping, Set
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import RLock
 from types import MappingProxyType
 
+from skfd.verifier.aggregate import run_all, summarize
+from skfd.verifier.axiom_audit import audit_release
+
+from .integration import emit_committed
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
 
@@ -20,6 +27,8 @@ class ProofWorkspace:
         digest = hashlib.sha256(data).hexdigest()
         if digest != verified_sha256:
             raise ValueError("verified artifact digest mismatch")
+        self._data = data
+        self._digest = digest
         contracts: dict[str, Contract] = {}
         self._edges: dict[str, frozenset[str]] = {}
         self._lock = RLock()
@@ -43,6 +52,48 @@ class ProofWorkspace:
 
     def session(self, target: str) -> ProofSession:
         return self._sessions[target]
+
+    def emit_full(self) -> bytes:
+        """Return one consistent, deterministic snapshot of all committed proofs."""
+        with self._lock:
+            edits = {
+                label: session._proof
+                for label, session in self._sessions.items()
+                if session._proof != session._env.proof
+            }
+            edges = self._edges.copy()
+        return emit_committed(self._data, self._digest, edits, edges)
+
+    def verify_full(
+        self,
+        *,
+        knife: Path,
+        approved_axioms: str,
+        expected_exports: str,
+        timeout_sec: int = 60,
+    ) -> bytes:
+        """Return the exact bytes audited and accepted by both verifiers."""
+        data = self.emit_full()
+        audit_release(
+            data.decode("utf-8"), approved_axioms, expected_exports=expected_exports
+        )
+        with TemporaryDirectory() as directory:
+            artifact = Path(directory) / "workspace.mm"
+            artifact.write_bytes(data)
+            results = run_all(
+                artifact,
+                [
+                    ("mmverify", [sys.executable, "-m", "skfd.verifier.mmverify"]),
+                    ("knife", [str(knife), "--verify"]),
+                ],
+                timeout_sec,
+            )
+        if not all(result.passed for result in results):
+            failures = "\n".join(
+                result.output for result in results if not result.passed
+            )
+            raise ValueError(f"{summarize(results)}\n{failures}")
+        return data
 
     def _cycle_edge(self, target: str, dependencies: frozenset[str]) -> str | None:
         # Existing committed edges are acyclic. Only added edges can close a cycle.

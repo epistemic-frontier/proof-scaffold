@@ -1,0 +1,94 @@
+"""Reintegrate committed normal proofs into a complete Metamath database."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from graphlib import TopologicalSorter
+
+from skfd.verifier.axiom_audit import iter_mm_tokens
+
+from .slice import TheoremSlice
+
+
+def _statements(text: str) -> Iterator[list[str]]:
+    tokens = iter_mm_tokens(text)
+    for first in tokens:
+        statement = [first]
+        if first not in {"${", "$}"}:
+            for token in tokens:
+                statement.append(token)
+                if token == "$.":
+                    break
+        yield statement
+
+
+def emit_committed(
+    data: bytes,
+    digest: str,
+    edits: Mapping[str, tuple[str, ...]],
+    edges: Mapping[str, frozenset[str]],
+) -> bytes:
+    if not edits:
+        return data
+    text = data.decode("utf-8")
+    header: list[str] = []
+    body: list[str] = []
+    available: set[str] = set()
+    delayed: dict[str, tuple[str, ...]] = {}
+    reserved: set[str] = set()
+
+    for statement in _statements(text):
+        label = statement[0]
+        reserved.add(label)
+        if label in {"$v", "$c"}:
+            reserved.update(statement[1:-1])
+        if label == "$c":
+            header.append(" ".join(statement))
+            continue
+        if statement[1:2] == ["$p"]:
+            start = statement.index("$=") + 1
+            proof = edits.get(label)
+            if not edges[label].issubset(available):
+                delayed[label] = (
+                    proof if proof is not None else tuple(statement[start:-1])
+                )
+                continue
+            if proof is not None:
+                statement[start:-1] = proof
+            available.add(label)
+        elif statement[1:2] == ["$a"]:
+            available.add(label)
+        body.append(" ".join(statement))
+
+    if delayed:
+        # Close even the base's top-level hypotheses before restoring a delayed
+        # theorem's original frame. A later global DV must not strengthen it.
+        body = ["${", *body, "$}"]
+        frames = {
+            env.target: env
+            for env in TheoremSlice._scan(data, set(delayed), digest, None, {}, None)
+        }
+        graph = TopologicalSorter(
+            {
+                label: sorted(dep for dep in edges[label] if dep in delayed)
+                for label in delayed
+            }
+        )
+        next_id = 0
+        for label in graph.static_order():
+            env = frames[label]
+            body.append("${")
+            if env.variables:
+                body.append("$v " + " ".join(sorted(env.variables)) + " $.")
+            body.extend(f"$d {x} {y} $." for x, y in sorted(env.disjoint))
+            aliases: dict[str, str] = {}
+            for hyp in env.hypotheses.values():
+                while f"ws.h{next_id}" in reserved:
+                    next_id += 1
+                alias = f"ws.h{next_id}"
+                next_id += 1
+                aliases[hyp.label] = alias
+                body.append(f"{alias} {hyp.kind} {' '.join(hyp.formula)} $.")
+            rpn = " ".join(aliases.get(step, step) for step in delayed[label])
+            body.extend([f"{label} $p {' '.join(env.conclusion)} $= {rpn} $.", "$}"])
+    return ("\n".join([*header, *body]) + "\n").encode("ascii")

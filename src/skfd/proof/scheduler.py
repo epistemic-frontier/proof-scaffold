@@ -38,6 +38,7 @@ class CandidateQueue:
         self._revision = revision
         self._max_pending = max_pending
         self._cache_size = cache_size
+        self._graph_version = -1
         self._next_ticket = 0
         self._pending: OrderedDict[int, tuple[int, int, tuple[Step, ...]]] = (
             OrderedDict()
@@ -71,6 +72,13 @@ class CandidateQueue:
                 child.replace_steps(*patch, revision=0)
                 # Distinct descriptions of the same edit have the same complete
                 # RPN tuple. Hole tag, revision and formula participate in equality.
+                workspace = self._parent._session._workspace
+                if (
+                    workspace is not None
+                    and self._graph_version != workspace._graph_version
+                ):
+                    self._results.clear()
+                    self._graph_version = workspace._graph_version
                 key = child._proof
                 previous = self._results.get(key) if self._cache_size else None
                 if previous is not None:

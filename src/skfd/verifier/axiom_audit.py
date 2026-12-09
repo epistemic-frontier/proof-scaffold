@@ -1,10 +1,11 @@
-"""Audit axiom frames and expected public theorem frames in a self-contained database."""
+"""Audit axiom frames, public theorem frames and proof dependencies in a monolith."""
 
 from __future__ import annotations
 
 import argparse
 import re
-from collections.abc import Collection, Iterator
+from collections import deque
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -16,6 +17,7 @@ class AuditError(ValueError):
 
 @dataclass
 class Scope:
+    hypothesis_labels: list[str] = field(default_factory=list)
     variables: set[str] = field(default_factory=set)
     hypotheses: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     disjoint: set[tuple[str, str]] = field(default_factory=set)
@@ -88,8 +90,81 @@ class _Frames:
     exports: dict[str, Frame] = field(default_factory=dict)
 
 
+def _used_labels(proof: tuple[str, ...], mandatory: int) -> Iterator[str]:
+    """Read explicit label calls. Saved-formula recalls introduce no new edges."""
+    if proof[0] != "(":
+        yield from proof
+        return
+    try:
+        end = proof.index(")")
+    except ValueError:
+        raise AuditError("unterminated compressed table") from None
+    slots = mandatory + end - 1
+    limit = slots
+    prefix = 0
+    can_save = False
+    if end + 1 == len(proof):
+        raise AuditError("empty compressed stream")
+    for chunk in proof[end + 1 :]:
+        for char in chunk:
+            if "U" <= char <= "Y":
+                prefix = 5 * prefix + ord(char) - ord("U") + 1
+                if 20 * prefix >= limit:
+                    raise AuditError("compressed reference out of range")
+                can_save = False
+            elif "A" <= char <= "T":
+                index = 20 * prefix + ord(char) - ord("A")
+                if index >= limit:
+                    raise AuditError("compressed reference out of range")
+                if mandatory <= index < slots:
+                    yield proof[1 + index - mandatory]
+                prefix = 0
+                can_save = True
+            elif char == "Z" and can_save:
+                limit += 1
+                can_save = False
+            else:
+                raise AuditError("invalid compressed instruction")
+    if prefix:
+        raise AuditError("incomplete compressed reference")
+
+
+def _audit_paths(
+    edges: dict[str, frozenset[str]],
+    axioms: Collection[str],
+    forbidden: Mapping[str, Collection[str]],
+) -> None:
+    assertions = edges.keys() | set(axioms)
+    for root, labels in sorted(forbidden.items()):
+        if root not in edges:
+            raise AuditError(f"unknown policy theorem: {root}")
+        blocked = frozenset(labels)
+        unknown = blocked - assertions
+        if unknown:
+            raise AuditError(f"unknown forbidden assertion: {min(unknown)}")
+        pending = deque([root])
+        parents = {root: root}
+        while pending:
+            caller = pending.popleft()
+            for dep in sorted(edges.get(caller, ())):
+                if dep in blocked:
+                    path = [dep, caller]
+                    while path[-1] != root:
+                        path.append(parents[path[-1]])
+                    raise AuditError(
+                        "forbidden dependency: " + " -> ".join(reversed(path))
+                    )
+                if dep not in parents:
+                    parents[dep] = caller
+                    pending.append(dep)
+
+
 def _frames(
-    source: str, *, policy: bool, export_labels: Collection[str] = ()
+    source: str,
+    *,
+    policy: bool,
+    export_labels: Collection[str] = (),
+    edges: dict[str, frozenset[str]] | None = None,
 ) -> _Frames:
     if "DEV_STUBBED" in source:
         raise AuditError("development artifact")
@@ -172,6 +247,8 @@ def _frames(
             raise AuditError(f"{word}: missing active floating hypothesis")
         if kind in {"$f", "$e"}:
             scope.hypotheses.append((kind, expr))
+            if edges is not None:
+                scope.hypothesis_labels.append(word)
         elif kind == "$p":
             proof = read_until("$.")
             if (
@@ -180,10 +257,20 @@ def _frames(
                 or (proof[0] == "(" and any("?" in p for p in proof))
             ):
                 raise AuditError(f"{word}: incomplete proof")
-            if word in export_labels:
-                frames.exports[word] = _canonical_frame(
-                    scopes, hypotheses, expr, active
-                )
+            if word in export_labels or (edges is not None and proof[0] == "("):
+                frame = _canonical_frame(scopes, hypotheses, expr, active)
+                if word in export_labels:
+                    frames.exports[word] = frame
+                mandatory_count = len(frame.hypotheses)
+            else:
+                mandatory_count = 0
+            if edges is not None:
+                active_hyps = {label for s in scopes for label in s.hypothesis_labels}
+                calls = set(_used_labels(proof, mandatory_count)) - active_hyps
+                for label in calls:
+                    if label not in edges and label not in frames.axioms:
+                        raise AuditError(f"{word}: unknown proof reference {label}")
+                edges[word] = frozenset(calls)
         else:
             frames.axioms[word] = _canonical_frame(scopes, hypotheses, expr, active)
     if len(scopes) != 1:
@@ -198,16 +285,21 @@ class AuditCounts:
 
 
 def audit_release(
-    source: str, approved: str, *, expected_exports: str | None = None
+    source: str,
+    approved: str,
+    *,
+    expected_exports: str | None = None,
+    forbidden_dependencies: Mapping[str, Collection[str]] | None = None,
 ) -> AuditCounts:
-    """Check the exact axiom set and every explicitly pinned public theorem."""
+    """Check approved axioms, required theorem frames and optional dependency rules."""
     expected = _frames(approved, policy=True).axioms
     exports = (
         _frames(expected_exports, policy=True).axioms
         if expected_exports is not None
         else {}
     )
-    actual = _frames(source, policy=False, export_labels=exports)
+    edges: dict[str, frozenset[str]] | None = {} if forbidden_dependencies else None
+    actual = _frames(source, policy=False, export_labels=exports, edges=edges)
     for label in sorted(actual.axioms.keys() | expected.keys()):
         if label not in expected:
             raise AuditError(f"unapproved axiom: {label}")
@@ -220,6 +312,8 @@ def audit_release(
             raise AuditError(f"missing theorem export: {label}")
         if exports[label] != actual.exports[label]:
             raise AuditError(f"changed theorem export frame: {label}")
+    if edges is not None and forbidden_dependencies:
+        _audit_paths(edges, actual.axioms, forbidden_dependencies)
     return AuditCounts(len(actual.axioms), len(actual.exports))
 
 
@@ -237,7 +331,18 @@ def main() -> None:
         type=Path,
         help="Declaration-only file of required public theorem frames",
     )
+    parser.add_argument(
+        "--forbid",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("THEOREM", "ASSERTION"),
+        help="Reject a transitive proof dependency (repeatable)",
+    )
     args = parser.parse_args()
+    forbidden: dict[str, set[str]] = {}
+    for theorem, assertion in args.forbid:
+        forbidden.setdefault(theorem, set()).add(assertion)
     try:
         counts = audit_release(
             args.database.read_text(encoding="utf-8"),
@@ -245,11 +350,18 @@ def main() -> None:
             expected_exports=args.expected_exports.read_text(encoding="utf-8")
             if args.expected_exports is not None
             else None,
+            forbidden_dependencies=forbidden,
         )
     except (AuditError, OSError, UnicodeError) as error:
-        check = "release frame" if args.expected_exports is not None else "axiom"
+        check = (
+            "release"
+            if forbidden
+            else ("release frame" if args.expected_exports is not None else "axiom")
+        )
         parser.exit(1, f"{check} audit failed: {error}\n")
     print(f"Audited {counts.axioms} axiom frames")
+    if forbidden:
+        print(f"Audited forbidden dependencies for {len(forbidden)} theorems")
     if args.expected_exports is not None:
         print(f"Audited {counts.exports} public theorem frames")
 

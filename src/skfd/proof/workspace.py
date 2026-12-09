@@ -68,8 +68,12 @@ class ProofWorkspace:
                 data, set(helpers), digest, None, contracts, self._edges
             )
         }
+        self._forbidden = {
+            root: frozenset(labels)
+            for root, labels in (forbidden_dependencies or {}).items()
+        }
         self._policy = (
-            DependencyPolicy(forbidden_dependencies, contracts.keys(), self._edges)
+            DependencyPolicy(self._forbidden, contracts.keys(), self._edges)
             if forbidden_dependencies
             else None
         )
@@ -113,7 +117,10 @@ class ProofWorkspace:
         normal = self.emit_full()
         data = compress_committed(normal) if compressed else normal
         audit_release(
-            data.decode("utf-8"), approved_axioms, expected_exports=expected_exports
+            data.decode("utf-8"),
+            approved_axioms,
+            expected_exports=expected_exports,
+            forbidden_dependencies=self._forbidden,
         )
         with TemporaryDirectory() as directory:
             artifact = Path(directory) / "workspace.mm"

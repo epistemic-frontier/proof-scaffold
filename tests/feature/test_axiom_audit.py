@@ -176,3 +176,114 @@ def test_cli_checks_export_manifest(tmp_path: Path) -> None:
     missing = subprocess.run(cmd, capture_output=True, text=True)
     assert missing.returncode == 1
     assert "missing theorem export: public" in missing.stderr
+
+
+@pytest.mark.parametrize(
+    ("used", "unused"),
+    [
+        ("bad", "good"),
+        ("( bad good ) A", "( bad good ) B"),
+    ],
+)
+def test_artifact_audits_executed_proof_edges(used: str, unused: str) -> None:
+    policy = "$c t $. bad $a t $. good $a t $."
+    source = policy + " helper $p t $= PROOF $. result $p t $= helper $."
+    forbidden = {"result": {"bad"}}
+    audit_release(
+        source.replace("PROOF", unused), policy, forbidden_dependencies=forbidden
+    )
+    with pytest.raises(AuditError, match="result -> helper -> bad"):
+        audit_release(
+            source.replace("PROOF", used), policy, forbidden_dependencies=forbidden
+        )
+
+
+def test_artifact_distinguishes_optional_hypotheses_and_saved_formula_calls() -> None:
+    policy = "$c t $. $v x y $. fx $f t x $. fy $f t y $. a $a t x $. join $a t x y $. bad $a t $."
+    # Mandatory fx, then a, join, unused optional fy and unused bad. Slot 6 recalls the saved formula.
+    db = policy + " th $p t x x $= ( a join fy bad ) ABZFC $."
+    audit_release(db, policy, forbidden_dependencies={"th": {"bad"}})
+    with pytest.raises(AuditError, match="th -> a"):
+        audit_release(db, policy, forbidden_dependencies={"th": {"a"}})
+
+
+def test_artifact_multichar_index_split_over_lines() -> None:
+    labels = [f"a{i}" for i in range(21)]
+    policy = "$c t $. " + " ".join(f"{name} $a t $." for name in labels)
+    db = policy + " th $p t $= ( " + " ".join(labels) + " ) U\nA $."
+    with pytest.raises(AuditError, match="th -> a20"):
+        audit_release(db, policy, forbidden_dependencies={"th": {"a20"}})
+    audit_release(db, policy, forbidden_dependencies={"th": {"a0"}})
+
+
+@pytest.mark.parametrize(
+    "stream", ["( ax", "( ax )", "( ax ) Z", "( ax ) AAX", "( ax ) B"]
+)
+def test_artifact_dependency_audit_rejects_invalid_stream(stream: str) -> None:
+    policy = "$c t $. ax $a t $."
+    with pytest.raises(AuditError):
+        audit_release(
+            policy + f" th $p t $= {stream} $.",
+            policy,
+            forbidden_dependencies={"th": set()},
+        )
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_workspace_checks_policy_on_actual_emitted_artifact(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, compressed: bool
+) -> None:
+    import hashlib
+
+    from skfd.proof import workspace
+
+    policy = "$c t $. good $a t $. bad $a t $."
+    base = (policy + " h $p t $= good $. T $p t $= h $.").encode()
+    ws = workspace.ProofWorkspace(
+        base,
+        verified_sha256=hashlib.sha256(base).hexdigest(),
+        helpers={},
+        forbidden_dependencies={"T": {"bad"}},
+    )
+    if compressed:
+        packed = ws.emit_full(compressed=True)
+        monkeypatch.setattr(
+            workspace,
+            "compress_committed",
+            lambda _: packed.replace(b"( good )", b"( bad )"),
+        )
+    else:
+        monkeypatch.setattr(
+            ws, "emit_full", lambda: base.replace(b"$= good", b"$= bad")
+        )
+    with pytest.raises(AuditError, match="T -> h -> bad"):
+        ws.verify_full(
+            knife=tmp_path / "missing",
+            approved_axioms=policy,
+            expected_exports="",
+            compressed=compressed,
+        )
+
+
+def test_standalone_forbid_flag(tmp_path: Path) -> None:
+    policy = "$c t $. ax $a t $. other $a t $."
+    approved = tmp_path / "axioms.mm"
+    approved.write_text(policy)
+    database = tmp_path / "full.mm"
+    database.write_text(policy + " T $p t $= ( ax other ) A $.")
+    cmd = [
+        sys.executable,
+        "-m",
+        "skfd.verifier.axiom_audit",
+        str(database),
+        "--approved",
+        str(approved),
+        "--forbid",
+        "T",
+        "other",
+    ]
+    subprocess.run(cmd, check=True)
+    refused = subprocess.run(
+        cmd + ["--forbid", "T", "ax"], capture_output=True, text=True
+    )
+    assert refused.returncode == 1 and "T -> ax" in refused.stderr

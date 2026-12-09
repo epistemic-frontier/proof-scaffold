@@ -1,0 +1,161 @@
+"""Replay Project 030's pinned cold control in a fresh Python process."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from time import perf_counter
+from typing import ParamSpec, TypeVar
+from unittest.mock import patch
+
+from skfd.driver import runner
+from skfd.linker import api
+from skfd.verifier.axiom_audit import audit
+
+HERE = Path(__file__).resolve().parent
+PINS = {
+    "metamath-logic": "334e54b745ba54dab89e76ec1a59f8530cd923cc",
+    "metamath-prelude": "9af1b7edf3a359f29e3d4bf33731f24ff1319057",
+}
+TARGET = "minimp-syllsimp"
+HELPER = "mp2b"
+DIGEST = "659ac5579e79b4897d97df583cdab323ebe9ff08ead1958353ca8aead033d21c"
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def measure(times: dict[str, float], name: str, fn: Callable[P, T]) -> Callable[P, T]:
+    def measured(*args: P.args, **kwargs: P.kwargs) -> T:
+        start = perf_counter()
+        result = fn(*args, **kwargs)
+        times[name] = times.get(name, 0.0) + perf_counter() - start
+        return result
+
+    return measured
+
+
+def replay(root: Path, repositories: Path, knife: Path) -> None:
+    for name, revision in PINS.items():
+        archive = root / f"{name}.tar"
+        subprocess.run(
+            ["git", "-C", repositories / name, "archive", "-o", archive, revision],
+            check=True,
+        )
+        with tarfile.open(archive) as source:
+            source.extractall(root / name, filter="data")
+        sys.path.insert(0, str(root / name / "src"))
+
+    times: dict[str, float] = {}
+    driver = runner.DriverRunner(root, root / "output")
+    with patch.object(
+        runner,
+        "load_build_module",
+        measure(times, "load_build_modules", runner.load_build_module),
+    ):
+        measure(times, "discover_load_compile", driver.execute_all)()
+    with patch.object(api, "emit_mm", measure(times, "emit_text", api.emit_mm)):
+        measure(times, "link_emit_write", driver.verify_package)("metamath-logic", 1)
+
+    artifact = driver.target_dir / "metamath-logic_full.mm"
+    data = artifact.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
+    if digest != DIGEST:
+        raise ValueError(f"unexpected cold-build digest: {digest}")
+    text = data.decode("ascii")
+    target = re.search(rf"^{TARGET} \$p (.*?) \$=\s+(.*?)\s+\$\.", text, re.M | re.S)
+    if target is None:
+        raise ValueError(f"missing target {TARGET}")
+    proof = target[2].split()
+    assertions = set(re.findall(r"^([\w.-]+) \$[ap] ", text, re.M))
+    dependencies = sorted(assertions.intersection(proof))
+    if len(proof) != 5117 or HELPER not in dependencies:
+        raise ValueError("target proof or helper dependency changed")
+    report = driver.coverage_report("metamath-logic")
+    if (
+        report is None
+        or not report.has_declarations
+        or report.declared_but_unemitted
+        or not report.ok
+    ):
+        raise ValueError("incomplete proof coverage")
+    frames = measure(times, "audit", audit)(text, (HERE / "axioms.policy").read_text())
+    # Keep the statement and every axiom intact; drop only the final helper call.
+    if proof[-1] != HELPER:
+        raise ValueError("candidate trace expects a final mp2b application")
+    bad = artifact.with_name("missing-final-helper.mm")
+    bad.write_text(
+        text[: target.start(2)] + target[2].rsplit(None, 1)[0] + text[target.end(2) :]
+    )
+    checks = {
+        "mmverify": [sys.executable, "-m", "skfd.verifier.mmverify"],
+        "knife": [str(knife), "--verify"],
+    }
+    for candidate, accepted in [(bad, False), (artifact, True)]:
+        for name, command in checks.items():
+            key = name if accepted else f"{name}_missing_final_helper"
+            result = measure(times, key, subprocess.run)(
+                [*command, str(candidate)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                timeout=120,
+            )
+            if (result.returncode == 0) != accepted or (
+                not accepted and (result.returncode < 0 or TARGET not in result.stdout)
+            ):
+                raise RuntimeError(
+                    f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
+                )
+    print(
+        json.dumps(
+            {
+                "target": TARGET,
+                "helper": HELPER,
+                "proof_steps": len(proof),
+                "statement": target[1],
+                "direct_assertions": dependencies,
+                "sha256": digest,
+                "bytes": len(data),
+                "axiom_frames": frames,
+                "declared": len(report.declared_labels),
+                "coverage_emitted_labels": len(report.emitted_labels),
+                "theorems": len(re.findall(r"^\S+ \$p ", text, re.M)),
+                "source_revisions": PINS,
+                "python": sys.version.split()[0],
+                "system": platform.platform(),
+                "cpu_count": os.cpu_count(),
+                "knife_sha256": hashlib.sha256(knife.read_bytes()).hexdigest(),
+                "mmverify_sha256": hashlib.sha256(
+                    Path(api.__file__)
+                    .parents[1]
+                    .joinpath("verifier/mmverify.py")
+                    .read_bytes()
+                ).hexdigest(),
+                "seconds": times,
+            },
+            indent=2,
+        )
+    )
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "repositories",
+        type=Path,
+        help="directory containing both pinned Git repositories",
+    )
+    parser.add_argument("--knife", type=Path, required=True)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as tmp:
+        replay(Path(tmp), args.repositories.resolve(), args.knife.resolve())

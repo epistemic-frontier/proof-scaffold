@@ -44,7 +44,9 @@ def measure(times: dict[str, float], name: str, fn: Callable[P, T]) -> Callable[
     return measured
 
 
-def replay(root: Path, repositories: Path, knife: Path) -> None:
+def replay(
+    root: Path, repositories: Path, knife: Path, *, resident: bool = False
+) -> None:
     for name, revision in PINS.items():
         archive = root / f"{name}.tar"
         subprocess.run(
@@ -116,9 +118,15 @@ def replay(root: Path, repositories: Path, knife: Path) -> None:
                 raise RuntimeError(
                     f"{key}: unexpected result {result.returncode}: {result.stdout[-4000:]}"
                 )
+    comparison = {}
+    if resident:
+        from resident import compare
+
+        comparison["resident"] = compare(data, digest, TARGET, knife, root)
     print(
         json.dumps(
             {
+                **comparison,
                 "target": TARGET,
                 "helper": HELPER,
                 "proof_steps": len(proof),
@@ -156,6 +164,14 @@ if __name__ == "__main__":
         help="directory containing both pinned Git repositories",
     )
     parser.add_argument("--knife", type=Path, required=True)
+    parser.add_argument(
+        "--resident", action="store_true", help="also replay the B/C candidate trace"
+    )
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        replay(Path(tmp), args.repositories.resolve(), args.knife.resolve())
+        replay(
+            Path(tmp),
+            args.repositories.resolve(),
+            args.knife.resolve(),
+            resident=args.resident,
+        )

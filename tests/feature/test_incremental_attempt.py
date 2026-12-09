@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import hashlib
+import subprocess
+import sys
+
+import pytest
+
+from skfd.proof.session import Hole, ProofSession
+from skfd.proof.slice import TheoremSlice
+
+
+SOURCE = """
+$c wff |- pair $.
+$v x y z $.
+fx $f wff x $. fy $f wff y $.
+${ fz $f wff z $. $d x z $. join $a wff x pair z $. $}
+${ hh $e wff x $. widen $a |- x $. $}
+${ $d x y $. theorem $p |- x pair y $= fx fy join fx fy join widen $. $}
+later $a wff y $.
+"""
+
+
+def environment(source: str = SOURCE) -> TheoremSlice:
+    data = source.encode()
+    return TheoremSlice.from_verified(
+        data, "theorem", verified_sha256=hashlib.sha256(data).hexdigest()
+    )
+
+
+@pytest.mark.parametrize("reuse", [True, False])
+def test_suffix_repair_and_attempt_isolation(reuse: bool) -> None:
+    env = environment()
+    session = ProofSession(env)
+    attempt = session.start_attempt(reuse_prefix=reuse)
+    stale = session.start_attempt()
+    assert attempt.check().status == "accepted_locally"
+    rev = attempt.replace_steps(6, 7, (), revision=0)
+    result = attempt.check()
+    assert result.diagnostic.code == "final_stack_size"
+    with pytest.raises(ValueError):
+        attempt.commit(revision=rev)
+    rev = attempt.replace_steps(6, 6, ("widen",), revision=rev)
+    result = attempt.check()
+    assert result.status == "accepted_locally"
+    assert result.checked_steps == (1 if reuse else 7)
+    with pytest.raises(ValueError):
+        attempt.commit(revision=0)
+    attempt.commit(revision=rev)
+    with pytest.raises(ValueError, match="stale"):
+        stale.check()
+    assert session.start_attempt().check().status == "accepted_locally"
+
+
+def test_hole_checkpoint_cannot_certify_closed_proof() -> None:
+    env = environment()
+    attempt = ProofSession(env).start_attempt()
+    grounded = Hole("h", 1, env.conclusion)
+    rev = attempt.replace_steps(0, 7, (grounded,), revision=0)
+    assert attempt.check().status == "open"
+    assert attempt.check().reused_steps == 1
+    with pytest.raises(ValueError):
+        attempt.commit(revision=rev)
+    rev = attempt.replace_steps(0, 1, (Hole("h", 2, None),), revision=rev)
+    result = attempt.check()
+    assert result.reused_steps == 0 and result.diagnostic.code == "unresolved_hole"
+    rev = attempt.replace_steps(0, 1, (grounded,), revision=rev)
+    with pytest.raises(ValueError, match="goal"):
+        attempt.fill_hole(0, ("fx",), revision=rev)
+    attempt.fill_hole(0, env.proof, revision=rev)
+    assert attempt.check().status == "accepted_locally"
+    attempt.rollback()
+    with pytest.raises(ValueError):
+        attempt.check()
+
+
+@pytest.mark.parametrize(
+    "proof,code",
+    [
+        (("theorem",), "invisible_reference"),
+        (("later",), "invisible_reference"),
+        (("fz",), "invisible_reference"),
+        (("join",), "stack_underflow"),
+        (("fx", "fx", "join"), "disjoint_violation"),
+        (("fx", "fy", "widen"), "essential_mismatch"),
+        (("fx",), "conclusion_mismatch"),
+    ],
+)
+def test_negative_candidates(proof: tuple[str, ...], code: str) -> None:
+    attempt = ProofSession(environment()).start_attempt()
+    attempt.replace_steps(0, 7, proof, revision=0)
+    result = attempt.check()
+    assert result.status == "rejected" and result.diagnostic.code == code
+
+
+def test_stub_replays_with_external_reference_and_dummy_variables(tmp_path) -> None:
+    env = environment()
+    p = tmp_path / "theorem.dev.mm"
+    for proof, valid in [(env.proof, True), (("fx", "fx", "join"), False)]:
+        p.write_text(env.dev_text(proof))
+        assert "DEV_STUBBED" in p.read_text()
+        run = subprocess.run(
+            [sys.executable, "-m", "skfd.verifier.mmverify", str(p)],
+            capture_output=True,
+        )
+        assert (run.returncode == 0) == valid
+
+
+def test_snapshot_binding_and_open_failure() -> None:
+    with pytest.raises(ValueError, match="digest"):
+        TheoremSlice.from_verified(SOURCE.encode(), "theorem", verified_sha256="other")
+    attempt = ProofSession(environment()).start_attempt()
+    attempt.replace_steps(0, 7, (Hole("h", 0, ("bad",)),), revision=0)
+    assert attempt.check().diagnostic.code == "invalid_hole_formula"
+
+
+def test_first_middle_edit_invalidates_all_later_checkpoints() -> None:
+    # The same hypothesis occurs on both sides of a checkpoint.
+    env = environment()
+    attempt = ProofSession(env).start_attempt()
+    prefix = ("fx",) * 130
+    rev = attempt.replace_steps(0, 7, prefix, revision=0)
+    assert attempt.check().diagnostic.code == "final_stack_size"
+    attempt.replace_steps(90, 91, ("later",), revision=rev)
+    result = attempt.check()
+    assert (result.reused_steps, result.checked_steps) == (64, 27)
+    assert (result.diagnostic.offset, result.diagnostic.code) == (
+        90,
+        "invisible_reference",
+    )
+
+
+def test_equal_formula_in_real_step_and_hole_does_not_reuse_open_state() -> None:
+    env = environment()
+    attempt = ProofSession(env).start_attempt()
+    rev = attempt.replace_steps(0, 1, (Hole("h", 0, ("wff", "x")),), revision=0)
+    assert attempt.check().status == "open"
+    attempt.replace_steps(0, 1, ("fx",), revision=rev)
+    result = attempt.check()
+    assert result.status == "accepted_locally"
+    assert result.reused_steps == 0
+    assert (result.snapshot_digest, result.target) == (env.digest, env.target)
+
+
+def test_sessions_do_not_share_signatures_or_prefixes() -> None:
+    left = ProofSession(environment()).start_attempt()
+    other = SOURCE.replace("join $a wff x pair z", "join $a wff z pair x").replace(
+        "theorem $p |- x pair y", "theorem $p |- y pair x"
+    )
+    right = ProofSession(environment(other)).start_attempt()
+    assert left.check().status == right.check().status == "accepted_locally"
+    assert left.check().snapshot_digest != right.check().snapshot_digest

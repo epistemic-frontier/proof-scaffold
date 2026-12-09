@@ -36,3 +36,40 @@ Two fresh Python 3.12.13 processes on Linux x86-64 with two Intel Xeon Platinum 
 | knife on the damaged proof | 0.036 | 0.036 |
 
 Input extraction is outside these timings. The JSON report includes tool hashes, input revisions, coverage, direct assertion dependencies and unrounded timings. The reference knife binary was built from revision `76fc9f7f39f46f4c43499a0c2bd1402eb8b1cf9a` and has SHA-256 `74c4b7dc2fa48ed34640217fab7224fbe9eb9f1239bfbf6609357bf24a67bc3a`. This measures control A. Subsequent session and prefix-cache experiments can replay the same final-step edit for B and C.
+
+## Resident single-target experiment
+
+Append `--resident` to the control command. The experiment first runs the full independent checks and matches the pinned digest. It then opens a read-only environment at the target's declaration in that verified normal monolith. Both verifiers separately replay the broken and repaired proof in an isolated development file with scoped axiom stubs. Only the full original carries release evidence.
+
+The experimental Python entry point accepts the bytes and the digest obtained from independent verification:
+
+```python
+from skfd.proof.session import ProofSession
+from skfd.proof.slice import TheoremSlice
+
+env = TheoremSlice.from_verified(data, "minimp-syllsimp", verified_sha256=verified_digest)
+session = ProofSession(env)
+attempt = session.start_attempt()
+attempt.check()                         # establish prefix checkpoints
+end = len(env.proof)
+revision = attempt.replace_steps(end - 1, end, (), revision=0)
+failure = attempt.check()               # final_stack_size at end of proof
+revision = attempt.replace_steps(end - 1, end - 1, env.proof[-1:], revision=revision)
+result = attempt.check()
+if result.status == "accepted_locally":
+    attempt.commit(revision=revision)
+    assert session.proof_tokens == env.proof
+```
+
+Offsets address a specific RPN revision. A session allows the target's original direct assertion imports and its active hypotheses, including proof-only variables. This bounds the first experiment to edits within the verified dependency graph. Attempt-private checkpoints store the stack and open-goal state at 64-step boundaries and the end of a replayed prefix. Edits discard checkpoints after the first differing step. A grounded hole can advance a provisional stack; an unresolved hole stops it. Both block local commit. A stale attempt must restart against the new session revision.
+
+B replays the complete target on each edit. C enables prefix checkpoints. The table measures patch plus local check in one Python process after the initial check. Each action was repeated 25 times on the same trace. Extraction, external verifier startup and full-chain validation are outside the hot timings. Different-candidate throughput, author-DAG editing and multi-target integration require separate experiments.
+
+| Mode | Edit | p50 ms | p95 ms | Steps checked, first / median |
+|---|---|---:|---:|---:|
+| B | remove | 11.058 | 13.058 | 5116 / 5116 |
+| B | restore | 11.077 | 13.265 | 5117 / 5117 |
+| C | remove | 0.025 | 0.046 | 60 / 0 |
+| C | restore | 0.040 | 0.056 | 1 / 1 |
+
+One-time environment extraction took 87.3 ms. The first C deletion replays from step 5,056. Subsequent deletions reuse the terminal checkpoint at step 5,116 and still check final stack shape. Restoration executes the single helper step. The committed repaired token tuple equals the cold control.

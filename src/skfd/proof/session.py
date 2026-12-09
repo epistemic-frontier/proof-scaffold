@@ -1,0 +1,261 @@
+"""Experimental single-target normal-RPN edits. All verdicts are provisional."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from threading import RLock
+from typing import Literal, cast
+
+from .slice import Formula, TheoremSlice
+
+
+@dataclass(frozen=True)
+class Hole:
+    tag: str
+    revision: int
+    expected: Formula | None
+
+    def __post_init__(self) -> None:
+        if not self.tag or self.revision < 0:
+            raise ValueError("invalid hole identity")
+        if self.expected is not None and not isinstance(self.expected, tuple):
+            raise TypeError("expected an immutable formula")
+
+
+Step = str | Hole
+
+
+@dataclass(frozen=True)
+class Diagnostic:
+    code: str
+    offset: int
+    rule: str
+    expected: Formula = ()
+    actual: Formula = ()
+
+
+@dataclass(frozen=True)
+class LocalResult:
+    status: Literal["accepted_locally", "rejected", "open"]
+    snapshot_digest: str
+    target: str
+    base_version: int
+    revision: int
+    reused_steps: int
+    checked_steps: int
+    diagnostic: Diagnostic | None = None
+
+
+def _advance(
+    env: TheoremSlice, label: str, stack: list[Formula], offset: int
+) -> Diagnostic | None:
+    hyp = env.hypotheses.get(label)
+    if hyp is not None:
+        stack.append(hyp.formula)
+        return None
+    rule = env.imports.get(label)
+    if rule is None:
+        return Diagnostic("invisible_reference", offset, label)
+    start = len(stack) - len(rule.hypotheses)
+    if start < 0:
+        return Diagnostic("stack_underflow", offset, label)
+    subst: dict[str, Formula] = {}
+    for i, h in enumerate(rule.hypotheses, start):
+        if h.kind == "$f":
+            typecode, variable = h.formula
+            if stack[i][0] != typecode:
+                return Diagnostic(
+                    "floating_type", offset, label, (typecode,), stack[i][:1]
+                )
+            subst[variable] = stack[i][1:]
+
+    def substitute(expr: Formula) -> Formula:
+        return tuple(t for token in expr for t in subst.get(token, (token,)))
+
+    for i, h in enumerate(rule.hypotheses, start):
+        if h.kind == "$e":
+            expected = substitute(h.formula)
+            if stack[i] != expected:
+                return Diagnostic(
+                    "essential_mismatch", offset, label, expected, stack[i]
+                )
+    for x, y in sorted(rule.disjoint):
+        for a in sorted(env.variables.intersection(subst[x])):
+            for b in sorted(env.variables.intersection(subst[y])):
+                if (min(a, b), max(a, b)) not in env.disjoint:
+                    return Diagnostic(
+                        "disjoint_violation", offset, label, (x, y), (a, b)
+                    )
+    del stack[start:]
+    stack.append(substitute(rule.conclusion))
+    return None
+
+
+class ProofSession:
+    """In-memory workspace for edits to one target in a verified artifact."""
+
+    def __init__(self, env: TheoremSlice):
+        self._env = env
+        self._proof: tuple[str, ...] = env.proof
+        self._version = 0
+        self._lock = RLock()
+
+    @property
+    def proof_tokens(self) -> tuple[str, ...]:
+        """Read the immutable committed normal proof for downstream integration."""
+        with self._lock:
+            return self._proof
+
+    def start_attempt(self, *, reuse_prefix: bool = True) -> Attempt:
+        with self._lock:
+            return Attempt(self, self._proof, self._version, reuse_prefix)
+
+
+class Attempt:
+    def __init__(
+        self, session: ProofSession, proof: tuple[Step, ...], version: int, reuse: bool
+    ):
+        self._session = session
+        self._proof = proof
+        self._base = version
+        self._reuse = reuse
+        self._revision = 0
+        self._closed = False
+        self._result: LocalResult | None = None
+        # Attempt-local storage. A checkpoint denotes exactly proof[:position],
+        # including each hole's identity, revision and expected formula.
+        self._points: dict[int, tuple[tuple[Formula, ...], bool]] = {0: ((), False)}
+
+    def _require_current(self, revision: int) -> None:
+        if (
+            self._closed
+            or revision != self._revision
+            or self._base != self._session._version
+        ):
+            raise ValueError("closed or stale attempt revision")
+
+    def replace_steps(
+        self, start: int, stop: int, steps: tuple[Step, ...], *, revision: int
+    ) -> int:
+        """Replace a half-open interval of the indicated RPN revision."""
+        with self._session._lock:
+            self._require_current(revision)
+            if not 0 <= start <= stop <= len(self._proof):
+                raise ValueError("invalid patch range")
+            updated = self._proof[:start] + steps + self._proof[stop:]
+            keep = start
+            while (
+                keep < min(len(updated), len(self._proof))
+                and updated[keep] == self._proof[keep]
+            ):
+                keep += 1
+            self._points = {i: cp for i, cp in self._points.items() if i <= keep}
+            self._proof = updated
+            self._revision += 1
+            self._result = None
+            return self._revision
+
+    def fill_hole(
+        self, offset: int, replacement: tuple[str, ...], *, revision: int
+    ) -> int:
+        """Fill one hole with a self-contained RPN derivation of its goal."""
+        with self._session._lock:
+            self._require_current(revision)
+            if not 0 <= offset < len(self._proof):
+                raise ValueError("unknown hole")
+            hole = self._proof[offset]
+            if not isinstance(hole, Hole):
+                raise ValueError("expected a hole")
+            stack: list[Formula] = []
+            for i, label in enumerate(replacement):
+                error = _advance(self._session._env, label, stack, i)
+                if error:
+                    raise ValueError(error)
+            if len(stack) != 1 or (
+                hole.expected is not None and stack[0] != hole.expected
+            ):
+                raise ValueError("replacement does not establish the hole goal")
+            return self.replace_steps(
+                offset, offset + 1, replacement, revision=revision
+            )
+
+    def check(self) -> LocalResult:
+        with self._session._lock:
+            self._require_current(self._revision)
+            env = self._session._env
+            start = max(self._points)
+            values, opened = self._points[start]
+            stack = list(values)
+            status: Literal["accepted_locally", "rejected", "open"] = "accepted_locally"
+            error = None
+            count = 0
+            for i in range(start, len(self._proof)):
+                step = self._proof[i]
+                count += 1
+                if isinstance(step, Hole):
+                    opened = True
+                    expr = step.expected
+                    if expr is None:
+                        status = "open"
+                        error = Diagnostic("unresolved_hole", i, step.tag)
+                        break
+                    typed = {
+                        h.formula[1] for h in env.hypotheses.values() if h.kind == "$f"
+                    }
+                    if (
+                        not expr
+                        or expr[0] not in env.constants
+                        or any(t not in typed and t not in env.constants for t in expr)
+                    ):
+                        error = Diagnostic("invalid_hole_formula", i, step.tag)
+                    else:
+                        stack.append(expr)
+                else:
+                    error = _advance(env, step, stack, i)
+                if error:
+                    status = "rejected"
+                    break
+                if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
+                    self._points[i + 1] = (tuple(stack), opened)
+            else:
+                if stack != [env.conclusion]:
+                    status = "rejected"
+                    code = (
+                        "final_stack_size" if len(stack) != 1 else "conclusion_mismatch"
+                    )
+                    error = Diagnostic(
+                        code,
+                        len(self._proof),
+                        env.target,
+                        env.conclusion,
+                        stack[-1] if stack else (),
+                    )
+                elif opened:
+                    status = "open"
+            self._result = LocalResult(
+                status,
+                env.digest,
+                env.target,
+                self._base,
+                self._revision,
+                start,
+                count,
+                error,
+            )
+            return self._result
+
+    def commit(self, *, revision: int) -> None:
+        """Publish only to this local session, never to a release artifact."""
+        with self._session._lock:
+            self._require_current(revision)
+            if self._result is None or self._result.status != "accepted_locally":
+                raise ValueError("current revision needs a closed local proof")
+            # A local acceptance implies every step is a closed label reference.
+            self._session._proof = cast(tuple[str, ...], self._proof)
+            self._session._version += 1
+            self._closed = True
+
+    def rollback(self) -> None:
+        with self._session._lock:
+            self._closed = True
+            self._points.clear()

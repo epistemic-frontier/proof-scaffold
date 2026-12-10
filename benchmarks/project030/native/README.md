@@ -95,3 +95,11 @@ current-proof coordinates. A complete restoration allows the following
 edit to start directly from the seed. Checkpoint invalidation uses the
 submitted edit bounds, and early acceptance still requires exact stack
 convergence. The default leaves the composed interval intact.
+
+Use `trim_restored_prefix=True` to omit matching leading labels from the
+packed replacement as well. With both options enabled, the worker trims the
+suffix first, then compares the remaining replacement against the corresponding
+seed prefix. It advances the splice start by exactly the number of matches
+and preserves the seed stop and the current proof length. The edit supplied
+by the caller still determines checkpoint invalidation and dependency updates.
+Both options default to false.

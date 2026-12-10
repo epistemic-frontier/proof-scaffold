@@ -88,6 +88,28 @@ class _ProofSplice:
             return self
         return _ProofSplice(self.base, self.start, stop, self.steps[:count])
 
+    def trim_seed_prefix(self) -> _ProofSplice:
+        """Move the exact common leading labels into the implicit seed prefix."""
+        limit = min(self.stop - self.start, len(self.steps))
+        if not limit or self.base[self.start] != self.steps[0]:
+            return self
+
+        # Tuple comparisons handle long restored runs without a Python loop per label.
+        matched = 0
+        block = 128
+        while matched + block <= limit:
+            seed = self.start + matched
+            if self.base[seed : seed + block] != self.steps[matched : matched + block]:
+                break
+            matched += block
+        while (
+            matched < limit and self.base[self.start + matched] == self.steps[matched]
+        ):
+            matched += 1
+        return _ProofSplice(
+            self.base, self.start + matched, self.stop, self.steps[matched:]
+        )
+
     def replaced(self, start: int, stop: int, steps: tuple[Step, ...]) -> _ProofSplice:
         """Compose a new edit, whose offsets refer to the current revision."""
         left = min(start, self.start)

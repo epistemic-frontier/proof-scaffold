@@ -409,3 +409,43 @@ def test_shared_cache_hashes_each_resumed_proof_revision_once(
     parent.replace_steps(0, 1, ("unknown",), revision=0)
     assert parent.check(cache=shared).status == "rejected"
     assert hashes[-1] != hashes[0]
+
+
+def test_compact_suspension_restores_partial_edit_and_releases_without_rebuild(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skfd.proof.scheduler import CandidateStepLimit
+    from skfd.proof.session import _ProofSplice
+
+    env = environment()
+    parent = ProofSession(env).start_attempt()
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=1,
+        max_suspended=2,
+        compact_suspended=True,
+        cache_size=1,
+    )
+    materialized = []
+    original = _ProofSplice.materialize
+
+    def track(splice: _ProofSplice) -> tuple[str | Hole, ...]:
+        result = original(splice)
+        materialized.append(result)
+        return result
+
+    monkeypatch.setattr(_ProofSplice, "materialize", track)
+    for _ in range(2):
+        ticket = queue.submit(6, 7, (), max_checked_steps=1)
+        with pytest.raises(CandidateStepLimit):
+            queue.run_next()
+    assert queue.cancel(ticket)
+    assert not materialized
+    with pytest.raises(CandidateStepLimit):
+        queue.resume(0, max_checked_steps=1)
+    result = queue.resume(0).result
+    assert result.status == "rejected" and result.checked_steps == 4
+    assert materialized == [env.proof[:-1]] * 2
+    queue.submit(6, 7, ())
+    assert queue.run_next().cache_hit

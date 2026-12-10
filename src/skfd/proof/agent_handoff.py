@@ -297,6 +297,7 @@ class Handoff:
         reuse_suffix: bool = False,
         max_checked_steps: int | None = None,
         max_suspended: int = 0,
+        compact_suspended: bool = False,
         resume_steps: int | None = None,
     ) -> None:
         _validate_step_limit(max_checked_steps)
@@ -317,7 +318,12 @@ class Handoff:
         template = self.packet(target)["response_template"]
         assert isinstance(template, dict)
         queue = CandidateQueue(
-            parent, revision=0, max_pending=1, cache_size=0, max_suspended=max_suspended
+            parent,
+            revision=0,
+            max_pending=1,
+            cache_size=0,
+            max_suspended=max_suspended,
+            compact_suspended=compact_suspended,
         )
         tickets: dict[str, int] = {}
         try:
@@ -395,6 +401,7 @@ def run(args: argparse.Namespace) -> None:
             reuse_suffix=args.reuse_suffix,
             max_checked_steps=args.max_checked_steps,
             max_suspended=args.max_suspended,
+            compact_suspended=args.compact_suspended,
             resume_steps=args.resume_steps,
         )
         return
@@ -471,6 +478,11 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--compact-suspended",
+                action="store_true",
+                help="store partial edits against the shared parent while suspended; rebuild their tuple on resume",
+            )
             sub.add_argument(
                 "--resume-steps",
                 type=int,

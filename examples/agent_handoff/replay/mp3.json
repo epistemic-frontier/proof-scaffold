@@ -1,0 +1,19 @@
+{
+  "base_sha256": "b1576795a7739715d56a32a8551e2c6cb47bbbcc24270de139afb5dca33cb3f5",
+  "packet_sha256": "0f30c074d5c9744dbe620215333610154555f6c5c6a338f139dd9d8d2e2c4fca",
+  "proof": [
+    "wr",
+    "ws",
+    "wp",
+    "wq",
+    "wr",
+    "three.p",
+    "three.pq",
+    "three.qr",
+    "mp2",
+    "three.rs",
+    "mp"
+  ],
+  "schema": "skfd.agent-response.v1",
+  "target": "mp3"
+}

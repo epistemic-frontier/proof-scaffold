@@ -1,0 +1,34 @@
+{
+  "artifact_bytes": 544,
+  "artifact_sha256": "c6d093d20f107a307ed791cc8e0ef0cf7a2dd704f943e6fc8913f2ff457e847c",
+  "audit": {
+    "approved_axioms_sha256": "51752ca7f6affce31a561c575ed2dcd926c1c55dbc1b2e51f10e245a2583c5d0",
+    "axiom_frames": 2,
+    "expected_exports_sha256": "9512e4eafa2a6f4a3c5ed1bc5ae08171bf768f37e0feedef9cd5fb1a4a7338ca",
+    "export_frames": 2,
+    "forbidden_dependencies": {
+      "mp2": [
+        "old-mp"
+      ],
+      "mp3": [
+        "old-mp"
+      ]
+    }
+  },
+  "base_sha256": "b1576795a7739715d56a32a8551e2c6cb47bbbcc24270de139afb5dca33cb3f5",
+  "cold_rebuild_sha256": "c6d093d20f107a307ed791cc8e0ef0cf7a2dd704f943e6fc8913f2ff457e847c",
+  "committed_edits_sha256": "f46a447ae9c7bad8911ad478f08537b1d91497beacf87c01dcad10df9136e2d4",
+  "encoding": "normal",
+  "python_version": "3.12.13",
+  "schema": "proof-scaffold.workspace-verification.v1",
+  "verifiers": {
+    "knife": {
+      "returncode": 0,
+      "sha256": "74c4b7dc2fa48ed34640217fab7224fbe9eb9f1239bfbf6609357bf24a67bc3a"
+    },
+    "mmverify": {
+      "returncode": 0,
+      "sha256": "6a6512f3c0a043c9507510e13b87e517e431eab4f7c76587ce5efe5b35636911"
+    }
+  }
+}

@@ -201,3 +201,51 @@ def test_simultaneous_substitution_with_empty_and_repeated_arguments() -> None:
         ("T", "pair", "y", "y"),
         ("T", "pair", "y", "x", "y"),
     )
+
+
+def test_budgeted_check_can_resume_but_cannot_publish_partial_proof() -> None:
+    from skfd.proof.session import ProofStepLimit
+
+    env = environment()
+    attempt = ProofSession(env).start_attempt()
+    for budget, offset in [(0, 0), (2, 2), (3, 5)]:
+        with pytest.raises(ProofStepLimit) as failure:
+            attempt.check(max_checked_steps=budget)
+        assert (failure.value.checked_steps, failure.value.next_offset) == (
+            budget,
+            offset,
+        )
+        with pytest.raises(ValueError, match="closed local proof"):
+            attempt.commit(revision=0)
+    result = attempt.check(max_checked_steps=2)
+    assert (
+        result.status == "accepted_locally"
+        and result.reused_steps == 5
+        and result.checked_steps == 2
+    )
+    attempt.commit(revision=0)
+
+
+def test_zero_step_recheck_cannot_reuse_prior_verdict_without_checkpoint() -> None:
+    from skfd.proof.session import ProofStepLimit
+
+    attempt = ProofSession(environment()).start_attempt(reuse_prefix=False)
+    assert attempt.check().status == "accepted_locally"
+    with pytest.raises(ProofStepLimit):
+        attempt.check(max_checked_steps=0)
+    with pytest.raises(ValueError, match="closed local proof"):
+        attempt.commit(revision=0)
+
+
+def test_partial_checkpoint_keeps_open_hole_and_invalidates_after_edit() -> None:
+    from skfd.proof.session import ProofStepLimit
+
+    attempt = ProofSession(environment()).start_attempt()
+    attempt.replace_steps(0, 1, (Hole("h", 0, ("wff", "x")),), revision=0)
+    with pytest.raises(ProofStepLimit):
+        attempt.check(max_checked_steps=2)
+    assert attempt.check(max_checked_steps=5).status == "open"
+    attempt.fill_hole(0, ("fx",), revision=1)
+    with pytest.raises(ProofStepLimit) as failure:
+        attempt.check(max_checked_steps=2)
+    assert failure.value.next_offset == 2

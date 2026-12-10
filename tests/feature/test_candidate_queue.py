@@ -233,3 +233,49 @@ def test_wait_budget_stops_at_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert queue.run_next().result.status == "accepted_locally"
     queue.submit(0, 0, ())
     assert queue.run_next().result.status == "accepted_locally"
+
+
+def test_step_limit_is_ticket_local_and_does_not_cache_partial_results() -> None:
+    from skfd.proof.scheduler import CandidateStepLimit
+    from skfd.proof.session import LocalProofCache
+
+    parent = ProofSession(environment()).start_attempt()
+    shared = LocalProofCache(2)
+    q = CandidateQueue(
+        parent, revision=0, max_pending=2, cache_size=2, shared_cache=shared
+    )
+    with pytest.raises(ValueError, match="step budget"):
+        q.submit(0, 0, (), max_checked_steps=-1)
+    first = q.submit(0, 0, (), max_checked_steps=6)
+    second = q.submit(0, 0, (), max_checked_steps=7)
+    with pytest.raises(CandidateStepLimit) as failure:
+        q.run_next()
+    assert (
+        failure.value.ticket,
+        failure.value.parent_revision,
+        failure.value.checked_steps,
+        failure.value.next_offset,
+    ) == (first, 0, 6, 6)
+    normal = q.run_next()
+    assert normal.ticket == second and normal.result.checked_steps == 7
+    assert not normal.cache_hit and not normal.shared_cache_hit
+    q.submit(0, 0, (), max_checked_steps=0)
+    assert q.run_next().cache_hit
+    q2 = CandidateQueue(
+        parent, revision=0, max_pending=1, cache_size=0, shared_cache=shared
+    )
+    q2.submit(0, 0, (), max_checked_steps=0)
+    assert q2.run_next().shared_cache_hit
+
+
+def test_last_budgeted_step_can_return_a_real_diagnostic() -> None:
+    q = CandidateQueue(
+        ProofSession(environment()).start_attempt(),
+        revision=0,
+        max_pending=1,
+        cache_size=0,
+    )
+    q.submit(1, 2, ("unknown",), max_checked_steps=2)
+    result = q.run_next().result
+    assert result.status == "rejected" and result.checked_steps == 2
+    assert result.diagnostic and result.diagnostic.offset == 1

@@ -25,6 +25,10 @@ class ScheduledResult:
     shared_cache_hit: bool = False
 
 
+class CandidateSubmissionLimit(OverflowError):
+    """All tickets allowed over this queue's lifetime have been issued."""
+
+
 class QueueWaitExpired(TimeoutError):
     """The ticket was consumed before its proof check began."""
 
@@ -60,7 +64,7 @@ class CandidateQueue:
 
     Cancel removes a waiting ticket. Dispatch, parent revision validation and
     result delivery use the session lock. The queue never commits an attempt.
-    Limits count live tickets and cached candidates, respectively.
+    max_pending bounds waiting tickets. max_submissions bounds all issued tickets.
     """
 
     def __init__(
@@ -71,11 +75,17 @@ class CandidateQueue:
         max_pending: int,
         cache_size: int,
         shared_cache: LocalProofCache | None = None,
+        max_submissions: int | None = None,
     ):
         if max_pending < 1 or cache_size < 0:
             raise ValueError(
                 "expected a positive pending limit and nonnegative cache size"
             )
+        if max_submissions is not None and (
+            type(max_submissions) is not int or max_submissions < 0
+        ):
+            raise ValueError("expected a nonnegative integer submission budget")
+        self._max_submissions = max_submissions
         self._parent = parent
         self._lock = parent._session._lock
         with self._lock:
@@ -109,6 +119,13 @@ class CandidateQueue:
             self._parent._require_current(self._revision)
             if not 0 <= start <= stop <= len(self._parent._proof):
                 raise ValueError("invalid patch range")
+            if (
+                self._max_submissions is not None
+                and self._next_ticket >= self._max_submissions
+            ):
+                raise CandidateSubmissionLimit(
+                    f"queue has issued all {self._max_submissions} allowed tickets"
+                )
             if len(self._pending) >= self._max_pending:
                 raise OverflowError("candidate queue is full")
             ticket = self._next_ticket

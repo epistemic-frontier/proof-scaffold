@@ -279,3 +279,49 @@ def test_last_budgeted_step_can_return_a_real_diagnostic() -> None:
     result = q.run_next().result
     assert result.status == "rejected" and result.checked_steps == 2
     assert result.diagnostic and result.diagnostic.offset == 1
+
+
+def test_submission_budget_counts_issued_tickets_even_after_cancel_or_delivery() -> (
+    None
+):
+    from skfd.proof.scheduler import CandidateSubmissionLimit
+
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(
+        parent, revision=0, max_pending=1, cache_size=1, max_submissions=3
+    )
+    with pytest.raises(ValueError, match="invalid patch"):
+        queue.submit(-1, 0, ())
+    assert queue.submit(0, 0, ()) == 0
+    with pytest.raises(OverflowError, match="queue is full"):
+        queue.submit(0, 0, ())
+    assert queue.cancel(0)
+    assert queue.submit(0, 0, ()) == 1
+    assert queue.run_next().result.status == "accepted_locally"
+    assert queue.submit(0, 0, ()) == 2
+    with pytest.raises(CandidateSubmissionLimit):
+        queue.submit(0, 0, ())
+    assert queue.run_next().cache_hit
+    with pytest.raises(CandidateSubmissionLimit):
+        queue.submit(0, 0, ())
+    assert queue.run_next() is None
+
+
+@pytest.mark.parametrize("budget", [-1, True, 0.5])
+def test_invalid_submission_budget(budget: object) -> None:
+    parent = ProofSession(environment()).start_attempt()
+    with pytest.raises(ValueError, match="submission budget"):
+        CandidateQueue(
+            parent, revision=0, max_pending=1, cache_size=0, max_submissions=budget
+        )
+
+
+def test_zero_submission_budget() -> None:
+    from skfd.proof.scheduler import CandidateSubmissionLimit
+
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(
+        parent, revision=0, max_pending=1, cache_size=0, max_submissions=0
+    )
+    with pytest.raises(CandidateSubmissionLimit):
+        queue.submit(0, 0, ())

@@ -1,6 +1,6 @@
 # Project 030：增量证明检查与独立发布验收
 
-> 状态：设计于 2026-12-09 冻结。2026-12-10 实施验收见第 9 节。
+> 状态：已于 2026-12-10 按第 7 节的固定工作负载完成验收。设计冻结于 2026-12-09。第 9 节记录阶段结论与九项首批回归。
 
 [English version](030-incremental-proof-checking.en.md)
 
@@ -105,3 +105,9 @@ Stage 7a 逐定理读取 RPN，按断言元数检查栈，以（标签、有序�
 | 压缩反向引用损坏 | 将第二个保存结果的引用改指第一个有效槽位，两个验证器均拒绝；单定理普通重放通过，诊断为编码故障，失败字节完整保留。[组合回归](../tests/feature/test_workspace_integration.py) [test_compressed_replay](../tests/driver/test_compressed_replay.py) · [test_mmverify](../tests/feature/test_mmverify.py) |
 
 来源定位按入口验收。Task 04 的作者源码修复保留 Python 位置；仅有发射字节的重放使用定理标签和 RPN 偏移。[Task 04 源码修复](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_04_hats/reports/project030-source-repair.md)
+
+### 结项复核
+
+结项基线为 ProofScaffold `2f500cc` 与 Proof Lab `4adf631`。按仓库的完成条件，第 4–6 节给出各检查阶段的输入、输出和不变量，上表列出正常、对抗、确定性和诊断回归。Python 增量流程通过固定语料验收；可选 PyO3 原型触发第 7 节的性能停止条件。[仓库完成条件](../references/003_roadmap-methodology_v2.md#8-definition-of-done-dod)
+
+在新目录中使用固定底座、独立策略和归档的两个 Task 06 修复重新执行 `integrate`。交付的单体为 993,150 字节，SHA-256 为 `25254758059b41ea591dd6e2b7b122b02f22440c3ee74eb114e3113abe18eb7b`。冷重建复现相同摘要，审计核对了 58 个公理帧和 6 个导出帧，mmverify 和 knife 均通过。验证记录与归档一致。[机器可读验收记录](https://github.com/epistemic-frontier/proof-lab/blob/4adf631bc18a8f9a8b4ded700698f2acce2bafa4/artifacts/task_06/project030-middle/native-comparison.json)

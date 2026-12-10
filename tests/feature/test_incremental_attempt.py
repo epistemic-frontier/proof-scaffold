@@ -8,6 +8,7 @@ import pytest
 
 from skfd.proof.session import Hole, ProofSession
 from skfd.proof.slice import TheoremSlice
+from skfd.proof.workspace import ProofWorkspace
 
 
 SOURCE = """
@@ -298,7 +299,13 @@ def test_matching_stack_top_alone_cannot_reuse_suffix() -> None:
         "${ first $e T a $. second $e T a $. pair $a T a $. $} "
         "theorem $p T a $= seed seed " + "id " * 126 + "pair $."
     )
-    parent = ProofSession(environment(source)).start_attempt(reuse_suffix=True)
+    data = source.encode()
+    workspace = ProofWorkspace(
+        data,
+        verified_sha256=hashlib.sha256(data).hexdigest(),
+        helpers={"theorem": {"other"}},
+    )
+    parent = workspace.session("theorem").start_attempt(reuse_suffix=True)
     assert parent.check().status == "accepted_locally"
     parent.replace_steps(0, 1, ("other",), revision=0)
     diagnostic = parent.check().diagnostic

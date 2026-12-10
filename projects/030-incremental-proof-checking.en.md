@@ -1,6 +1,6 @@
 # Project 030: Incremental Proof Checking and Independent Release Acceptance
 
-> Status: Design frozen, ready for Step 1 implementation, 2026-12-09. Review covers the workflow, contract boundary and initial experiment. Interfaces, performance targets and gates below are proposed.
+> Status: Design frozen on 2026-12-09. Section 9 records implementation evidence as of 2026-12-10.
 
 [中文版](030-incremental-proof-checking.zh.md)
 
@@ -76,3 +76,32 @@ Preserve the original compressed bytes on failure. For a localized theorem, rest
 ## 8. Review and compatibility
 
 Review the canonical contract representation, prerequisites for L2 equivalence, authority for approving axiom frames, and a replayable benchmark corpus. Preserve script and project verification entry points. Expose experiments explicitly and version initial formats. Each implementation PR describes inputs and outputs, invariants, sanity and adversarial tests, determinism and diagnostic evidence. Formal releases follow the existing tag and CI process. [Contributing](../CONTRIBUTING.md) · [Engineering standards](../AGENT.md) · [Release policy](../RELEASE.md)
+
+## 9. Implementation acceptance record (2026-12-10)
+
+The reviewed revisions are ProofScaffold `c3f3387` and Proof Lab `5c568f4`. Findings apply to the pinned inputs and cases below.
+
+| Section 7 phase | Assessment and evidence |
+| --- | --- |
+| 1 · Baseline and release checks | Accepted. The 5,117-step `minimp-syllsimp` and helper `mp2b` have pinned inputs, export and axiom policies, a monolith digest, stage timings and both verifier outcomes. [Reproduction and results](../benchmarks/project030/README.md) |
+| 2 · Minimal Python slice | Accepted. A cold build, B resident full-target recheck and C prefix reuse use fixed candidates. B/C hot checks run inside an existing session. A separate cold rebuild compares the committed artifact digest. [Benchmark](../benchmarks/project030/README.md) · [Cold rebuild tests](../tests/feature/test_workspace_integration.py) |
+| 3 · Extensions and measurements | Measured, with two exact fault scenarios open below. Results cover deduplication, parallelism, cancellation, budgets, feedback latency, throughput, rechecked steps, memory and normal/compressed releases. The 24-slot comparison covers 576 terminal replies. Its PSS samples measure suspension. Transient peaks during editing and resumption remain unknown. [Task 06 report](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_06_dining_cryptographers/reports/project030-window.md) |
+| 4 · Optional PyO3 | Deferred. Revisit when a pinned workload identifies a hotspot accounting for a substantial share of end-to-end feedback time, then compare Python and a batched native implementation on that workload. [Hot-path measurements](../benchmarks/project030/hot_path.py) |
+
+Across 25 operand replacements, C replayed 714 steps before the edit and executed 19,139 from the edit through diagnosis. [Work accounting](../benchmarks/project030/README.md#work-before-and-after-the-first-changed-instruction)
+
+### Initial regression evidence and gaps
+
+| RFC input | Observable outcome and evidence |
+| --- | --- |
+| Suffix repair and same-name signatures | Prefix reuse and signature isolation across sessions. [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| N4 scope and N6 operand order | Reject invisible references and locate the first observable premise mismatch. [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| Interleaved hypotheses, DV and dummy variables | Separate fixtures cover interleaved frames, cross-unit DV and target stub replay. [test_compressed_emit](../tests/linker/test_compressed_emit.py) · [test_module_disjoint_contract](../tests/linker/test_module_disjoint_contract.py) · [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| Damaged helper or forbidden dependency | Transitive policy checks cover unchanged exports. A combined trace should show a caller cache hit and full rejection of a damaged helper. [test_dependency_workspace](../tests/feature/test_dependency_workspace.py) |
+| Cancellation, stale results and both hole kinds | Cancelled or stale candidates cannot commit. Open holes cannot certify a closed proof. [test_candidate_queue](../tests/feature/test_candidate_queue.py) · [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| Frame renaming, tampering and extra axioms | The independent audit accepts consistent renaming and rejects changed or unapproved frames. [test_axiom_audit](../tests/feature/test_axiom_audit.py) |
+| Deep proofs, sharing, stable order and 20/21 | Assertions cover a 6,000-deep chain, two symbol allocations, nested sharing and mixed-radix boundaries. [test_compressed_emit](../tests/linker/test_compressed_emit.py) |
+| Candidate and concurrent commit cycles | Checks cycle witnesses and permits only one commit of concurrent opposite edges. [test_dependency_workspace](../tests/feature/test_dependency_workspace.py) |
+| Corrupted compressed back-reference | Encoding classification and byte preservation are covered. Task 06 appends instruction A. Exercise the same replay with a corrupted saved-result index. [test_compressed_replay](../tests/driver/test_compressed_replay.py) · [test_mmverify](../tests/feature/test_mmverify.py) |
+
+Source attribution depends on the entry point. Task 04 preserves Python locations for authored repairs. Replays from emitted bytes use theorem labels and RPN offsets. [Task 04 source repair](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_04_hats/reports/project030-source-repair.md)

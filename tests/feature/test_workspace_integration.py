@@ -398,3 +398,110 @@ def test_record_rejects_inconsistent_evidence(
             record_path=record_path,
         )
     assert not record_path.exists()
+
+
+@pytest.fixture
+def native_knife() -> Path:
+    executable = os.environ.get("METAMATH_KNIFE") or shutil.which("metamath-knife")
+    if not executable:
+        pytest.skip("native verifier required for dual-verifier fault regression")
+    return Path(executable)
+
+
+def test_cached_caller_does_not_certify_a_damaged_helper(
+    tmp_path: Path, native_knife: Path
+) -> None:
+    from skfd.proof.session import LocalProofCache
+
+    axioms = "$c t u $. good $a t $. wrong $a u $."
+    exports = "$c t $. H $a t $. T $a t $."
+    seed = (axioms + " H $p t $= good $. T $p t $= H $.").encode()
+
+    def open_workspace(data: bytes) -> ProofWorkspace:
+        return ProofWorkspace(
+            data,
+            verified_sha256=hashlib.sha256(data).hexdigest(),
+            helpers={"H": set(), "T": set()},
+        )
+
+    original = open_workspace(seed)
+    assert (
+        original.verify_full(
+            knife=native_knife, approved_axioms=axioms, expected_exports=exports
+        )
+        == seed
+    )
+    cache = LocalProofCache(1)
+    warm = original.session("T").start_attempt().check(cache=cache)
+    assert (warm.status, warm.checked_steps) == ("accepted_locally", 1)
+
+    # Inject a faulty helper body at the snapshot boundary. Its digest identifies
+    # the new bytes; the digest alone provides no verification evidence.
+    damaged = open_workspace(seed.replace(b"$= good", b"$= wrong"))
+    assert damaged.session("H").anchors == original.session("H").anchors
+    assert damaged.session("H").proof_hash != original.session("H").proof_hash
+    hit = damaged.session("T").start_attempt().check(cache=cache, max_checked_steps=0)
+    assert (hit.status, hit.checked_steps, hit.reused_steps) == (
+        "accepted_locally",
+        0,
+        1,
+    )
+    assert hit.snapshot_digest != warm.snapshot_digest
+    record = tmp_path / "release.json"
+    with pytest.raises(ValueError) as failure:
+        damaged.verify_full(
+            knife=native_knife,
+            approved_axioms=axioms,
+            expected_exports=exports,
+            record_path=record,
+        )
+    for verifier in ("mmverify", "knife"):
+        assert re.search(rf"^{verifier}\s+FAIL  rc=1$", str(failure.value), re.M)
+    assert not record.exists()
+
+
+def test_wrong_saved_formula_is_replayed_as_an_encoding_failure(
+    tmp_path: Path, native_knife: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skfd.proof import workspace
+
+    axioms = (
+        "$c t u $. a $a t $. b $a u $. "
+        "${ ft $e t $. f $a t $. $} ${ gu $e u $. g $a u $. $} "
+        "${ h1 $e t $. h2 $e t $. h3 $e u $. h4 $e u $. join $a t $. $}"
+    )
+    source = (axioms + " th $p t $= a f a f b g b g join $.").encode()
+    ws = ProofWorkspace(
+        source, verified_sha256=hashlib.sha256(source).hexdigest(), helpers={}
+    )
+    exports = "$c t $. th $a t $."
+    clean = ws.verify_full(
+        knife=native_knife,
+        approved_axioms=axioms,
+        expected_exports=exports,
+        compressed=True,
+    )
+    # Five explicit labels, then saved results F (t) and G (u). Change only
+    # the second recall to the other existing slot: join now consumes t for u.
+    assert clean.count(b"ACZFBDZGE") == 1
+    damaged = clean.replace(b"ACZFBDZGE", b"ACZFBDZFE")
+    monkeypatch.setattr(workspace, "compress_committed", lambda _: damaged)
+    record = tmp_path / "release.json"
+    with pytest.raises(workspace.WorkspaceVerificationFailure) as failure:
+        ws.verify_full(
+            knife=native_knife,
+            approved_axioms=axioms,
+            expected_exports=exports,
+            compressed=True,
+            evidence_dir=tmp_path,
+            record_path=record,
+        )
+    for verifier in ("mmverify", "knife"):
+        assert re.search(rf"^{verifier}\s+FAIL  rc=1$", str(failure.value), re.M)
+    report = failure.value.report
+    assert (report.theorem, report.kind) == ("th", "encoding")
+    assert report.sha256 == hashlib.sha256(damaged).hexdigest()
+    assert Path(report.evidence).read_bytes() == damaged
+    replay = Path(report.evidence).with_name("normal.dev.mm").read_text()
+    assert replay.count("$p") == 1 and "th $p t $= a f a f b g b g join $." in replay
+    assert not record.exists()

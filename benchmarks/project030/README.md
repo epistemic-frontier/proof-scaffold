@@ -488,3 +488,35 @@ On the pinned database, admit `ax3` as an extra helper for `con4`. Replace
 the target's proof with its mandatory hypotheses in order followed by `ax3`.
 Local checking rejects offset 2 and reports
 `con4 → ax3 → luklem1 → luk-1 → meredith → con4`.
+
+### Queue latency from submission to first feedback
+
+Run `queue_latency.py EDITED_MM EDITED_SHA minimp-syllsimp` on the same
+verified forward-reference artifact used by `scheduled.py`. Add
+`--prime-from BASE_MM BASE_SHA` to populate a fresh shared proof cache
+from the other snapshot before each timed window. The parent prefix checkpoints
+are seeded in both modes. Queue-local verdict caching is disabled.
+
+Each window receives the same 32 distinct candidates in FIFO order. Window 1
+waits for each result before submitting the next candidate; window 32 submits
+the whole batch before dispatch. The clock starts immediately before each
+submission and stops when its local verdict or diagnostic is returned.
+The JSON also reports submission-to-dispatch and dispatch-to-return times.
+Parsing, prefix setup, optional priming, model generation and release checks
+are outside these measurements. Window order alternates across rounds; p50
+is the median, and p95 is nearest rank over all deliveries in that window.
+
+Measured on the two-vCPU Xeon Platinum 8259CL host with Python 3.12.13.
+Five rounds gave 160 deliveries per row, with identical ordered feedback in
+all four configurations.
+
+| In-flight window | Shared proof cache | Submission to feedback p50 / p95 (ms) | Dispatch only p50 / p95 (ms) |
+| --- | --- | ---: | ---: |
+| 1 | Disabled | 1.25 / 7.38 | 1.24 / 7.38 |
+| 32 | Disabled | 28.54 / 62.54 | 1.23 / 7.15 |
+| 1 | Primed | 1.35 / 4.14 | 1.35 / 4.13 |
+| 32 | Primed | 39.69 / 58.80 | 1.43 / 4.09 |
+
+The primed cache had 35 hits per 160 deliveries. In the primed burst run,
+submission-to-dispatch p95 was 58.08 ms on the serial queue. These timings
+characterize this candidate order and host; they are not a release threshold.

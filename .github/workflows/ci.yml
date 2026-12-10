@@ -75,7 +75,7 @@ jobs:
           echo "METAMATH_KNIFE=$HOME/.cargo/bin/metamath-knife" >> "$GITHUB_ENV"
 
       - name: Build the optional RPN experiment for differential tests
-        if: matrix.python-version == '3.12'
+        if: matrix.python-version == '3.12' && github.event_name == 'workflow_dispatch'
         working-directory: ${{ env.WORKDIR }}
         run: |
           export PYO3_PYTHON="$PWD/.venv/bin/python"

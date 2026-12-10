@@ -1,6 +1,6 @@
 # Project 030：增量证明检查与独立发布验收
 
-> 状态：设计已冻结，可进入 Step 1 实现，2026-12-09。评审对象为工作流、契约边界和首轮实验。下文的接口、性能目标及门禁均为提议。
+> 状态：设计于 2026-12-09 冻结。2026-12-10 实施验收见第 9 节。
 
 [English version](030-incremental-proof-checking.en.md)
 
@@ -76,3 +76,32 @@ Stage 7a 逐定理读取 RPN，按断言元数检查栈，以（标签、有序�
 ## 8. 评审与兼容
 
 评审优先确认契约规范表示、L2 等价的前提、发布允许的公理帧来源，以及可重放的基准语料。沿用现有脚本和项目验证入口，实验能力通过显式选项接入；首轮格式带版本号。各实现 PR 说明输入／输出、不变量、正常与对抗测试、确定性及诊断证据。正式发布按既有标签与 CI 流程办理。[贡献指南](../CONTRIBUTING.md) · [工程约定](../AGENT.md) · [发布政策](../RELEASE.md)
+
+## 9. 实施验收记录（2026-12-10）
+
+核查基线为 ProofScaffold `c3f3387` 和 Proof Lab `5c568f4`。以下结论适用于固定输入及所列用例。
+
+| 第 7 节阶段 | 验收判断与依据 |
+| --- | --- |
+| 1 · 基线与发布裁判 | 已验收。5,117 步的 `minimp-syllsimp` 和 helper `mp2b` 有固定输入、导出、公理策略、单体摘要、分段计时及双验证记录。[复现命令和结果](../benchmarks/project030/README.md) |
+| 2 · 最小 Python 切片 | 已验收。A 冷构建、B 常驻重查、C 前缀复用使用固定候选。B/C 热检查在已有会话内运行；提交后的冷重建另行比对摘要。[基准](../benchmarks/project030/README.md) · [冷重建测试](../tests/feature/test_workspace_integration.py) |
+| 3 · 扩展与实测 | 已有实测，保留两项精确故障用例待补。已记录去重、并行、取消、预算、诊断延迟、吞吐、重查步数、内存和普通／压缩发布。24 个挂起槽位的对照覆盖 576 个终态；采样衡量挂起时 PSS，编辑与恢复时的瞬时峰值仍未知。[Task 06 报告](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_06_dining_cryptographers/reports/project030-window.md) |
+| 4 · 可选 PyO3 | 暂缓。重启条件是在固定负载上找到占据端到端诊断时间的热点，随后以同负载比较 Python 和批量原生实现。[热点测量](../benchmarks/project030/hot_path.py) |
+
+在 25 个操作数替换候选上，C 在编辑点前重查 714 步，编辑点至诊断执行 19,139 步。[前后缀工作量](../benchmarks/project030/README.md#work-before-and-after-the-first-changed-instruction)
+
+### 首批回归的证据与缺口
+
+| RFC 输入 | 可观察结果与证据 |
+| --- | --- |
+| 后缀修复、同名签名隔离 | 前缀复用，两个会话的签名隔离。 [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| N4 作用域、N6 输入次序 | 失效引用被拒绝，首次可观察的前提不匹配定位到规则。 [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| 假设交错、DV、辅助变量 | 分别覆盖交错帧、跨模块 DV 和目标桩重放。 [test_compressed_emit](../tests/linker/test_compressed_emit.py) · [test_module_disjoint_contract](../tests/linker/test_module_disjoint_contract.py) · [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| helper 证明变坏或引入禁止依赖 | 已覆盖未改导出的传递依赖复审。仍需一条组合用例同时观察调用方缓存复用与损坏 helper 被全量验证拒绝。 [test_dependency_workspace](../tests/feature/test_dependency_workspace.py) |
+| 取消、迟到结果、两种 hole | 撤销或过期的候选不能提交，开放 hole 不能形成闭合证明。 [test_candidate_queue](../tests/feature/test_candidate_queue.py) · [test_incremental_attempt](../tests/feature/test_incremental_attempt.py) |
+| 帧改名、篡改、额外公理 | 独立审计接受一致改名，拒绝未获批或改变的帧。 [test_axiom_audit](../tests/feature/test_axiom_audit.py) |
+| 深证明、共享、稳定排序、20/21 | 6,000 层链、两组符号 ID、共享子树与混合进制边界均有断言。 [test_compressed_emit](../tests/linker/test_compressed_emit.py) |
+| 候选或并发提交成环 | 检查环路径，合并相反方向的边时只允许一次提交。 [test_dependency_workspace](../tests/feature/test_dependency_workspace.py) |
+| 压缩反向引用损坏 | 已覆盖编码故障分类和失败字节保留。Task 06 注入的是额外指令 A；仍需用损坏的 Z 反向索引贯通同一重放路径。 [test_compressed_replay](../tests/driver/test_compressed_replay.py) · [test_mmverify](../tests/feature/test_mmverify.py) |
+
+来源定位按入口验收。Task 04 的作者源码修复保留 Python 位置；仅有发射字节的重放使用定理标签和 RPN 偏移。[Task 04 源码修复](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_04_hats/reports/project030-source-repair.md)

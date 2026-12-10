@@ -550,9 +550,9 @@ Set `max_checked_steps` on `CandidateQueue.submit` to cap the number of RPN
 steps actually checked for that ticket. The queue wait budget is independent.
 Prefix reuse and valid cache hits cost zero RPN steps. A check can return a
 valid diagnostic or completed verdict on its last allowed step. If more
-steps are required, dispatch consumes the ticket and raises
+steps are required, dispatch raises
 `CandidateStepLimit` with `ticket`, `parent_revision`, `checked_steps` and
-the zero-based `next_offset`. The child is rolled back; retry by resubmitting.
+the zero-based `next_offset`. By default the child is rolled back; retry by resubmitting.
 The limit counts steps, so the time spent in an individual substitution,
 hashing, or dependency graph check can vary.
 
@@ -626,3 +626,25 @@ and its 40,472 checked steps. PSS measures resident pages and can reuse pages
 already allocated during setup. The traced and PSS readings come from separate
 processes. This experiment retains direct attempts in one process and measures
 the memory cost of that scheduling choice.
+
+### Resuming queued candidates by ticket
+
+Set `CandidateQueue(..., max_suspended=N)` to retain up to N exhausted
+children from a parent with prefix reuse enabled. The default is zero.
+When `run_next()` raises `CandidateStepLimit`, its `resumable` flag tells
+the caller whether the queue retained this ticket. A full suspension window
+leaves earlier checkpoints intact and rolls back the newly exhausted child.
+
+Call `queue.resume(ticket, max_checked_steps=n)` to check that child
+immediately under a fresh RPN step budget. Omit the budget to finish it.
+Resume keeps the ticket and its submission charge, validates the parent
+revision and uses the same cache and dependency checks as dispatch.
+Each result reports steps for that call. Pending tickets keep their FIFO
+order. Use `cancel(ticket)` to release a suspended child, including after
+its parent becomes stale. Resuming an unknown or consumed ticket on a
+current queue raises `KeyError`.
+
+On the pinned 32-edit trace, a 256-step budget and 28 suspension slots held
+all 28 exhausted candidates. Resuming in reverse ticket order recovered
+all control verdicts and diagnostics in 40,472 total steps, using exactly
+32 submissions and no verdict cache.

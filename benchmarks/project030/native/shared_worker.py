@@ -11,6 +11,7 @@ import os
 import sys
 from array import array
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterator, Literal, Protocol
 
@@ -96,10 +97,41 @@ def checkpoint_image(session: ProofSession) -> Iterator[tuple[int, str]]:
         os.close(fd)
 
 
+@dataclass(frozen=True)
+class SeedTail:
+    # At (begin, seed_begin) both stacks are identical. The subsequent RPN
+    # tokens agree through end (exclusive). Earlier edits invalidate this range.
+    begin: int
+    seed_begin: int
+    end: int
+
+    def before_edit(self, start: int) -> SeedTail | None:
+        if start < self.begin:
+            return None
+        return SeedTail(self.begin, self.seed_begin, min(self.end, start))
+
+    def last_checkpoint(self) -> tuple[int, int]:
+        distance = (self.end - self.begin) // 64 * 64
+        return self.begin + distance, self.seed_begin + distance
+
+
+Fault = tuple[str, int, list[int], list[int]]
+
+
 class Kernel(Protocol):
     def check(
         self, start: int, stop: int, steps: list[int], warm: bool, suffix: bool
-    ) -> tuple[int, int, tuple[str, int, list[int], list[int]] | None]: ...
+    ) -> tuple[int, int, Fault | None]: ...
+
+    def check_revision(
+        self,
+        start: int,
+        stop: int,
+        steps: list[int],
+        warm: bool,
+        suffix: bool,
+        resume: tuple[int, int] | None,
+    ) -> tuple[int, int, Fault | None, int | None]: ...
 
 
 def attach(
@@ -158,11 +190,15 @@ def shared_replay(
     private: bool = False,
     *,
     eager: bool = False,
+    revisions: Literal["seed", "resume"] | None = None,
 ) -> Iterator[None]:
+    if eager and revisions is not None:
+        raise ValueError("eager control only supports independent candidates")
     kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
 
     class PackedAttempt(Attempt):
         warm = False
+        verified_tail: SeedTail | None = None
         edit: _ProofSplice | None = None
 
         def fork(self, *, revision: int) -> Attempt:
@@ -178,12 +214,22 @@ def shared_replay(
         ) -> int:
             with self._session._lock:
                 self._require_current(revision)
-                if revision or any(not isinstance(step, str) for step in steps):
-                    raise ValueError("prototype supports one closed patch per attempt")
-                base = self._proof
+                if (revision and revisions is None) or any(
+                    not isinstance(step, str) for step in steps
+                ):
+                    raise ValueError(
+                        "expected closed edits in the configured revision mode"
+                    )
+                base = self.edit if self.edit is not None else self._proof
                 if not 0 <= start <= stop <= len(base):
                     raise ValueError("invalid patch range")
-                edit = _ProofSplice(base, start, stop, steps)
+                edit = (
+                    base.replaced(start, stop, steps)
+                    if isinstance(base, _ProofSplice)
+                    else _ProofSplice(base, start, stop, steps)
+                )
+                if self.verified_tail is not None:
+                    self.verified_tail = self.verified_tail.before_edit(start)
                 if eager:
                     super().replace_steps(start, stop, steps, revision=revision)
                 else:
@@ -210,9 +256,29 @@ def shared_replay(
             if self.edit is not None:
                 edit = self.edit
                 encoded = [labels.get(str(step), len(labels)) for step in edit.steps]
-                checked, reused, fault = kernel.check(
-                    edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
-                )
+                if revisions is None:
+                    checked, reused, fault = kernel.check(
+                        edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
+                    )
+                else:
+                    resume = (
+                        self.verified_tail.last_checkpoint()
+                        if self.verified_tail
+                        else None
+                    )
+                    checked, reused, fault, matched = kernel.check_revision(
+                        edit.start,
+                        edit.stop,
+                        encoded,
+                        self.warm,
+                        self._reuse_suffix,
+                        resume,
+                    )
+                    if revisions == "resume" and matched is not None:
+                        delta = len(edit) - len(edit.base)
+                        self.verified_tail = SeedTail(
+                            matched + delta, matched, len(edit)
+                        )
                 if fault:
                     code, offset, expected, actual = fault
                     label = (

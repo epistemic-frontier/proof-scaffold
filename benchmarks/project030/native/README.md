@@ -57,3 +57,23 @@ Build the same extension as above. The Proof Lab `shared_checkpoints.py`
 runner creates and passes the descriptors. Its private-image control maps
 the same sealed file copy-on-write and dirties one byte on every page
 before timing, preserving all bytes while preventing physical page sharing.
+
+### Consecutive revisions on one attempt
+
+The Python experiment API accepts `shared_replay(..., revisions="resume")`.
+Start one attempt with suffix reuse, check the seed, then pass each returned
+revision to the next `replace_steps`. Offsets refer to the current proof,
+including earlier insertions and deletions. A commit publishes the accumulated
+edits once. The `"seed"` control checks the same accumulated edits against
+the original image on every call.
+
+When replay reaches an unchanged suffix and its full stack matches a mapped
+64-step seed checkpoint, the attempt remembers the corresponding current and
+seed offsets and the end of that verified suffix. Each edit truncates or
+discards this range before the next check. This also applies to edits made
+without an intervening check. Replay can then restore a seed stack inside
+the surviving range. An edit before it falls back to the common seed prefix.
+The range belongs to a single attempt. Python still assembles and encodes
+the interval spanning the earliest and latest edits, which costs more for
+widely separated changes. The API supports closed, unbudgeted edits on an
+uncommitted seed attempt with DV-free imports.

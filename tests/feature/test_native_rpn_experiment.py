@@ -195,3 +195,72 @@ def test_shared_worker_only_materializes_at_commit(
             with pytest.raises(ValueError, match="stale"):
                 parent.commit(revision=0)
     assert type(session.start_attempt()) is Attempt
+
+
+def test_revision_replay_uses_only_unchanged_certified_prefixes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skfd.proof.session import LocalResult, Step
+
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    seed = " ".join(["fx"] + ["a", "b"] * 256)
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= "
+        + seed
+        + " $."
+    )
+    # Forward edits, a rejected revision, its repair, an edit before the
+    # certificate, and two changes with no intervening check.
+    batches = [
+        [(63, 64, ("b", "b"))],
+        [(385, 386, ("missing",))],
+        [(385, 386, ("a",))],
+        [(1, 2, ("missing",))],
+        [(450, 451, ("a",))],
+        [(1, 2, ("b",)), (100, 102, ())],
+        [(88, 88, ("a",)), (88, 89, ())],
+        [(0, 1, ())],
+        [(0, 0, ("fx",))],
+    ]
+
+    def run(session: ProofSession, *, reuse: bool) -> list[LocalResult]:
+        proof: tuple[Step, ...] = env.proof
+        attempt = session.start_attempt(reuse_prefix=reuse, reuse_suffix=reuse)
+        assert attempt.check().status == "accepted_locally"
+        revision = 0
+        results = []
+        for edits in batches:
+            for start, stop, steps in edits:
+                revision = attempt.replace_steps(start, stop, steps, revision=revision)
+                proof = proof[:start] + steps + proof[stop:]
+            results.append(attempt.check())
+            assert tuple(attempt._proof_data) == proof
+        with pytest.raises(ValueError, match="stale"):
+            attempt.replace_steps(0, 1, (), revision=revision - 1)
+        attempt.commit(revision=revision)
+        assert session.proof_tokens == proof
+        return results
+
+    expected = run(ProofSession(env), reuse=False)
+    with adapter.checkpoint_image(ProofSession(env)) as image:
+        rows = []
+        for mode in ("seed", "resume"):
+            with adapter.shared_replay(
+                Path(extension), {env.target: image}, revisions=mode
+            ):
+                rows.append(run(ProofSession(env), reuse=True))
+        for results in rows:
+            assert [(r.status, r.diagnostic, r.revision) for r in results] == [
+                (r.status, r.diagnostic, r.revision) for r in expected
+            ]
+        assert rows[1][1].checked_steps < rows[0][1].checked_steps
+        assert rows[1][2].checked_steps < rows[0][2].checked_steps
+        # A backward edit invalidated the certificate. The later edit still
+        # reports the earlier missing label.
+        assert rows[1][4].diagnostic == rows[1][3].diagnostic

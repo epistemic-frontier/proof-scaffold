@@ -685,3 +685,27 @@ five-batch medians after one warmup were 484.4 and 472.9 ms for the control
 at `d8917e8`, and 96.1 and 94.5 ms with a lazily retained proof hash.
 All runs executed 40,472 RPN steps with 620 resumes per batch. The comparison
 measures repeated budgeted checking with a shared cache on this workload.
+
+### Proof Lab Task 06 windowed handoff
+
+Run `task06_handoff.py LOCKED_LAB_MM KNIFE NEW_DIRECTORY` with the normal
+monolith from Proof Lab revision `4033108` (SHA-256
+`c9b13c9a44c1b15219d3f79cccd949906652960363d72d0a420d69dd7b211756`).
+For each target the script alternates deleting the last rule and replacing
+it with the admitted helper `pm3.2i0`. One resident checker per target
+seeds prefix checkpoints. Eleven feedback messages per checker include one
+initial response and ten warm responses. The measured interval starts before
+writing the request and ends after reading its JSON result. Initial response
+includes outstanding process setup. The final integration receives both
+selected patches in reverse order and verifies one artifact.
+
+| Target | Full / window packet bytes | Full / patch reply bytes | Steps for deletion / replacement | Warm median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| dc_parity_table | 329684 / 19126 | 310986 / 371 | 62 / 63 | 4.59 |
+| dc_payer_bijection_table | 327784 / 24824 | 303397 / 380 | 22 / 23 | 5.25 |
+
+Sizes use compact sorted JSON. The packet retains the complete target
+statement, including the large table conclusion. The local run's first
+feedback took 530 and 521 ms respectively. This is a scripted suffix-edit
+experiment. The regression policies preserve the locked control's axioms and
+six exported frames; formal policy approval remains with Proof Lab.

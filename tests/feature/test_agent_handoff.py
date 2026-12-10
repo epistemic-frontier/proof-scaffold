@@ -225,3 +225,103 @@ def test_replay_and_handoff_evidence(tmp_path: Path, knife: str) -> None:
         data = (final / f"responses/{name}.json").read_bytes()
         assert data == (EXAMPLE / f"replay/{name}.json").read_bytes()
         assert sha(data) == entry["response_sha256"]
+
+
+def test_windowed_handoff_replays_mixed_responses(tmp_path: Path, knife: str) -> None:
+    for name in ("chain.source", "exports.policy", "axioms.policy"):
+        shutil.copy(EXAMPLE / name, tmp_path / name)
+    manifest = json.loads((EXAMPLE / "task.json").read_bytes())
+    original = (
+        agent.Handoff.load(EXAMPLE / "task.json").workspace.session("mp2").proof_tokens
+    )
+    updated = json.loads((EXAMPLE / "replay/mp2.json").read_bytes())["proof"]
+    manifest["proof_windows"] = {"mp2": [2, len(original)]}
+    task = write(tmp_path / "task.json", manifest)
+    h = agent.Handoff.load(task)
+    packet = h.packet("mp2")
+    assert (
+        "current_proof" not in packet
+        and packet["proof_window"]["steps"] == original[2:]
+    )
+    patch = packet["response_template"] | {
+        "replace_steps": {"start": 2, "stop": len(original), "steps": updated[2:]}
+    }
+    other = h.packet("mp3")["response_template"] | {
+        "proof": json.loads((EXAMPLE / "replay/mp3.json").read_bytes())["proof"]
+    }
+    args = [
+        "integrate",
+        str(task),
+        str(write(tmp_path / "mp3.json", other)),
+        str(write(tmp_path / "mp2.json", patch)),
+    ]
+    agent.main([*args, "--knife", knife, "--out", str(tmp_path / "final")])
+    artifact = (tmp_path / "final/artifact.mm").read_bytes()
+    assert (
+        sha(artifact)
+        == json.loads((EXAMPLE / "replay/verification.json").read_bytes())[
+            "artifact_sha256"
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "error"),
+    [
+        ({"proof_hash": "wrong"}, "proof_hash"),
+        ({"replace_steps": {"start": False, "stop": 1, "steps": []}}, "range"),
+        ({"replace_steps": {"start": 0, "stop": 1, "steps": []}}, "outside"),
+        ({"replace_steps": {"start": 1, "stop": 1, "steps": ["step"]}}, "forbidden"),
+    ],
+)
+def test_window_checks_bind_seed_and_policies(
+    task: Path, change: dict, error: str
+) -> None:
+    manifest = json.loads(task.read_bytes())
+    write(task, manifest | {"proof_windows": {"A": [1, 1]}})
+    h = agent.Handoff.load(task)
+    response = h.packet("A")["response_template"] | change
+    with pytest.raises(ValueError, match=error):
+        h.apply(response, commit=False)
+
+
+def test_stream_recovers_after_invalid_input(task: Path) -> None:
+    import subprocess
+    import sys
+
+    write(task, json.loads(task.read_bytes()) | {"proof_windows": {"A": [0, 1]}})
+    template = agent.Handoff.load(task).packet("A")["response_template"]
+    response = template | {
+        "replace_steps": {"start": 0, "stop": 1, "steps": ["new", "step"]}
+    }
+    lines = [
+        "bad json",
+        json.dumps(response | {"proof_hash": "stale"}),
+        json.dumps(
+            template | {"replace_steps": {"start": 0, "stop": 1, "steps": ["step"]}}
+        ),
+        json.dumps(response),
+    ]
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "skfd.proof.agent_handoff",
+            "check-stream",
+            str(task),
+            "A",
+        ],
+        input="\n".join(lines),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    feedback = [json.loads(line) for line in result.stdout.splitlines()]
+    assert [item["status"] for item in feedback] == [
+        "invalid_response",
+        "invalid_response",
+        "rejected",
+        "accepted_locally",
+    ]
+    assert feedback[2]["diagnostic"]["code"] == "stack_underflow"

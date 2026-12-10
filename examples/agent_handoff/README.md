@@ -61,7 +61,26 @@ the original file bytes. Packet hashes cover the sorted, compact JSON payload
 before adding the response template. Archive the manifest, seed, policy files
 and exact tool revision alongside the directory for redispatch.
 
-This interface handles complete RPN replacements for existing theorems. It
-rejects unchanged submissions. Each command opens a fresh workspace. The
-example measures handoff correctness; source-level repair and resident
-incremental checking have separate workloads.
+### Windowed edits and resident workers
+
+For a long proof, add an optional entry such as
+`"proof_windows": {"mp2": [2, 9]}` to the task. Offsets are zero-based and
+half-open in the pinned seed's normal RPN stream. Dispatch then includes the
+full conclusion, hypotheses, imports, proof length and only that range of
+proof labels. Other targets continue to receive their original v1 packets.
+
+Keep the v2 template's target, base digest, packet digest and original
+`proof_hash`. Fill `replace_steps` with `start`, `stop` and an array of
+normal RPN `steps`. Both endpoints must lie in the assigned window.
+Equal endpoints insert; an empty replacement deletes. Reference constraints
+apply to the entire edited proof. An unchanged submission is rejected.
+
+For repeated checks, run `python -m skfd.proof.agent_handoff check-stream TASK TARGET`.
+Write one complete response as compact JSON per line to stdin. The process
+seeds the target's checkpoints once, forks the same seed revision for each
+candidate and flushes one JSON result per line. Invalid bindings or malformed
+responses return `invalid_response`; checked proofs report their status,
+first diagnostic and checked/reused counts. EOF closes the process. Each
+candidate independently replaces a range in the original proof. To accumulate
+several edits, submit their combined contiguous replacement. Integrate the
+selected response file through the ordinary L4 path.

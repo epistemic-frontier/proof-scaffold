@@ -65,6 +65,26 @@ class _ProofSplice:
                 return offset
         raise ValueError(f"missing proof label: {label}")
 
+    def segment(self, start: int, stop: int) -> tuple[Step, ...]:
+        """Read a range in edited coordinates without assembling the entire proof."""
+        tail = self.start + len(self.steps)
+        prefix = self.base[start : min(stop, self.start)]
+        middle = self.steps[max(0, start - self.start) : max(0, stop - self.start)]
+        suffix = self.base[
+            self.stop + max(0, start - tail) : self.stop + max(0, stop - tail)
+        ]
+        return prefix + middle + suffix
+
+    def replaced(self, start: int, stop: int, steps: tuple[Step, ...]) -> _ProofSplice:
+        """Compose a new edit, whose offsets refer to the current revision."""
+        left = min(start, self.start)
+        tail = self.start + len(self.steps)
+        end = self.stop + max(0, stop - tail)
+        replacement = (
+            self.segment(left, start) + steps + self.segment(stop, max(stop, tail))
+        )
+        return _ProofSplice(self.base, left, end, replacement)
+
     def materialize(self) -> tuple[Step, ...]:
         return self.base[: self.start] + self.steps + self.base[self.stop :]
 
@@ -425,7 +445,7 @@ class Attempt:
 
     def _update_import_counts(
         self,
-        base: tuple[Step, ...],
+        base: tuple[Step, ...] | _ProofSplice,
         start: int,
         stop: int,
         steps: tuple[Step, ...],
@@ -437,7 +457,12 @@ class Attempt:
                 self._dependency_counts = None
             else:
                 counts = self._dependency_counts.copy()
-                for old in base[start:stop]:
+                removed = (
+                    base.segment(start, stop)
+                    if isinstance(base, _ProofSplice)
+                    else base[start:stop]
+                )
+                for old in removed:
                     if isinstance(old, str) and old in counts:
                         counts[old] -= 1
                         if counts[old] == 0:

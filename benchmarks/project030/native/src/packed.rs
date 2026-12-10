@@ -6,6 +6,8 @@ use pyo3::prelude::*;
 type Words = Vec<u32>;
 type Rule = (Vec<(bool, Words)>, Words);
 type Fault = (&'static str, usize, Words, Words);
+type Verdict = (usize, usize, Option<Fault>);
+type RevisionVerdict = (usize, usize, Option<Fault>, Option<usize>);
 type Cells<'a> = &'a [ReadOnlyCell<u32>];
 
 struct Rows<'a> {
@@ -124,7 +126,25 @@ impl PackedKernel {
         patch: Words,
         warm: bool,
         suffix: bool,
-    ) -> PyResult<(usize, usize, Option<Fault>)> {
+    ) -> PyResult<Verdict> {
+        let (checked, reused, fault, _) =
+            self.check_revision(py, begin, end, patch, warm, suffix, None)?;
+        Ok((checked, reused, fault))
+    }
+
+    // The adapter binds a seed stack to a current prefix only after exact
+    // convergence on this image and truncates its validity on every edit.
+    #[pyo3(signature = (begin, end, patch, warm, suffix, resume=None))]
+    fn check_revision(
+        &self,
+        py: Python<'_>,
+        begin: usize,
+        end: usize,
+        patch: Words,
+        warm: bool,
+        suffix: bool,
+        resume: Option<(usize, usize)>,
+    ) -> PyResult<RevisionVerdict> {
         let image = Image::open(
             self.image
                 .as_slice(py)
@@ -158,8 +178,17 @@ impl PackedKernel {
         } else {
             keep / 64 * 64
         };
+        let (start, seed_stack) = match resume {
+            Some((pos, seed))
+                if !warm || pos > length || seed > original.len() || !seed.is_multiple_of(64) =>
+            {
+                return Err(PyValueError::new_err("invalid revision checkpoint"));
+            }
+            Some((pos, seed)) if pos > start => (pos, seed),
+            _ => (start, start),
+        };
         let mut stack = Vec::new();
-        for id in image.checkpoint(start)? {
+        for id in image.checkpoint(seed_stack)? {
             stack.push(
                 image
                     .formulas
@@ -172,7 +201,12 @@ impl PackedKernel {
         for pos in start..length {
             let id = label_at(pos) as usize;
             let fail = |code, expected, actual| {
-                Ok((pos + 1 - start, start, Some((code, pos, expected, actual))))
+                Ok((
+                    pos + 1 - start,
+                    start,
+                    Some((code, pos, expected, actual)),
+                    None,
+                ))
             };
             if let Some(hyp) = self.hypotheses.get(id).and_then(Option::as_ref) {
                 stack.push(hyp.clone());
@@ -223,7 +257,7 @@ impl PackedKernel {
                 let old = end + (next - tail);
                 if old.is_multiple_of(64) && image.matches(old, &stack)? {
                     let checked = next - start;
-                    return Ok((checked, length - checked, None));
+                    return Ok((checked, length - checked, None, Some(old)));
                 }
             }
         }
@@ -241,6 +275,6 @@ impl PackedKernel {
         } else {
             None
         };
-        Ok((length - start, start, fault))
+        Ok((length - start, start, fault, None))
     }
 }

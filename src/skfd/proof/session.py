@@ -234,7 +234,7 @@ class ProofSession:
     ) -> Attempt:
         """Check caller pins and open an isolated candidate.
 
-        With reuse_suffix enabled, an equal-width edit may reuse the unchanged
+        With reuse_suffix enabled, a splice may reuse the unchanged
         tail of a closed proof once the full RPN checkpoint state matches.
         """
         with self._lock:
@@ -354,17 +354,20 @@ class Attempt:
                 and updated[keep] == self._proof[keep]
             ):
                 keep += 1
-            # An equal-width splice preserves all tokens and offsets from stop on.
+            # Reindex only checkpoints in the untouched tail of the old proof.
             # Keep the detached index only for a proof with a closed final stack.
             self._suffix = None
             if (
                 self._reuse_suffix
-                and stop - start == len(steps)
-                and stop < len(updated)
-                and self._points.get(len(updated))
+                and stop < len(self._proof)
+                and self._points.get(len(self._proof))
                 == ((self._session._env.conclusion,), False)
             ):
-                self._suffix = (stop, self._points)
+                delta = len(updated) - len(self._proof)
+                points = self._points
+                if delta:
+                    points = {j + delta: cp for j, cp in points.items() if j >= stop}
+                self._suffix = (stop + delta, points)
             self._points = {i: cp for i, cp in self._points.items() if i <= keep}
             if self._dependency_counts is not None:
                 if stop - start + len(steps) >= len(updated):
@@ -422,6 +425,7 @@ class Attempt:
         stop = len(self._proof)
         if max_checked_steps is not None:
             stop = min(stop, start + max_checked_steps)
+        suffix = self._suffix
         for i in range(start, stop):
             step = self._proof[i]
             count += 1
@@ -448,27 +452,38 @@ class Attempt:
             if error:
                 status = "rejected"
                 break
-            if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
-                position = i + 1
+            position = i + 1
+            previous = (
+                suffix[1].get(position)
+                if suffix is not None and suffix[0] <= position
+                else None
+            )
+            if self._reuse and (
+                position % 64 == 0
+                or position == len(self._proof)
+                or previous is not None
+            ):
                 point = (tuple(stack), opened)
                 self._points[position] = point
-                suffix = self._suffix
-                if suffix is not None and suffix[0] <= position < len(self._proof):
+                if (
+                    suffix is not None
+                    and previous == point
+                    and position < len(self._proof)
+                ):
                     old_points = suffix[1]
-                    if old_points.get(position) == point:
-                        self._points.update(
-                            (j, cp) for j, cp in old_points.items() if j > position
-                        )
-                        self._suffix = None
-                        return LocalResult(
-                            "accepted_locally",
-                            env.digest,
-                            env.target,
-                            self._base,
-                            self._revision,
-                            len(self._proof) - count,
-                            count,
-                        )
+                    self._points.update(
+                        (j, cp) for j, cp in old_points.items() if j > position
+                    )
+                    self._suffix = None
+                    return LocalResult(
+                        "accepted_locally",
+                        env.digest,
+                        env.target,
+                        self._base,
+                        self._revision,
+                        len(self._proof) - count,
+                        count,
+                    )
         else:
             if stop < len(self._proof):
                 if self._reuse and count:

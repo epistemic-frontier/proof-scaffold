@@ -26,6 +26,18 @@ class Edit:
     accepted: bool
 
 
+def changed_span(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[int, int]:
+    """Return common prefix length and the larger trimmed replacement width."""
+    limit = min(len(old), len(new))
+    prefix = 0
+    while prefix < limit and old[prefix] == new[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < limit - prefix and old[-1 - suffix] == new[-1 - suffix]:
+        suffix += 1
+    return prefix, max(len(old), len(new)) - prefix - suffix
+
+
 def workload(env: TheoremSlice, data: bytes) -> list[Edit]:
     proof = env.proof
     edits = []
@@ -88,6 +100,7 @@ def compare_candidates(
     fingerprints: set[str] = set()
     records: list[dict[str, object]] = []
     artifact = directory / "candidate.mm"
+    widths = []
     for edit in edits:
         proof = env.proof[: edit.start] + edit.replacement + env.proof[edit.stop :]
         encoded = " ".join(proof).encode("ascii")
@@ -111,8 +124,16 @@ def compare_candidates(
                 raise ValueError(
                     f"{edit.name} differential failure: {command}: {(r.stdout+r.stderr)[-1500:]}"
                 )
-        first = next(i for i, (x, y) in enumerate(zip(proof, env.proof)) if x != y)
-        records.append({"name": edit.name, "sha256": key, "first_difference": first})
+        first, width = changed_span(env.proof, proof)
+        widths.append(width)
+        records.append(
+            {
+                "name": edit.name,
+                "sha256": key,
+                "first_difference": first,
+                "edited_steps": width,
+            }
+        )
 
     # Pin candidate content and execution order independently of timing.
     corpus_digest = hashlib.sha256(
@@ -133,6 +154,7 @@ def compare_candidates(
         setup_ms = (perf_counter_ns() - start) / 1e6
         times = []
         results = []
+        checked_steps = []
         batch_start = perf_counter_ns()
         for idx, edit in enumerate(edits):
             start = perf_counter_ns()
@@ -144,10 +166,12 @@ def compare_candidates(
             if result.status != ("accepted_locally" if edit.accepted else "rejected"):
                 raise ValueError(f"{mode} disagrees with full verifiers on {edit.name}")
             results.append((result.status, result.diagnostic))
+            checked_steps.append(result.checked_steps)
             records[idx][mode] = {
                 "ms": times[-1],
                 "reused": result.reused_steps,
                 "checked": result.checked_steps,
+                "checked_per_edited_step": result.checked_steps / widths[idx],
                 "error": result.diagnostic.code if result.diagnostic else None,
                 "offset": result.diagnostic.offset if result.diagnostic else None,
             }
@@ -156,7 +180,26 @@ def compare_candidates(
             reference = results
         elif results != reference:
             raise ValueError("first local diagnostics differ between B and C")
+        work = {}
+        for group, indices in {
+            "all": list(range(len(edits))),
+            "operand": [
+                i for i, edit in enumerate(edits) if edit.name.startswith("operand-")
+            ],
+            "inline": [
+                i for i, edit in enumerate(edits) if edit.name.startswith("expand-")
+            ],
+        }.items():
+            edited = sum(widths[i] for i in indices)
+            checked = sum(checked_steps[i] for i in indices)
+            work[group] = {
+                "candidates": len(indices),
+                "edited_steps": edited,
+                "checked_steps": checked,
+                "checked_per_edited_step": checked / edited,
+            }
         metrics[mode] = {
+            "recheck_work": work,
             "seed_check_ms": setup_ms,
             "distinct_per_second": len(times) / batch_seconds,
             "p50_ms": median(times),

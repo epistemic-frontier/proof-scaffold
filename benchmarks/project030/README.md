@@ -107,6 +107,27 @@ A middle edit at zero-based offset 2,562 first fails an essential hypothesis at 
 
 Both fresh-process runs used the Step 1 host and verifier binaries. The 25 operand changes were rejected and all seven inlinings were accepted. Verdicts, first local diagnostics and step counts agreed across seeds.
 
+### RPN steps rechecked per edited step
+
+The same `--candidates` report includes `edited_steps` for each edit and
+`recheck_work` for each mode. To count a contiguous edit, trim the common
+prefix and the nonoverlapping common suffix from the old and new RPN streams,
+then take the larger remaining length. A one-token substitution counts once.
+Matching interior tokens remain inside the span. Each group divides its total
+executed RPN steps by its total edited steps; a rejected candidate contributes
+only work through its first diagnostic.
+
+| Edits | Candidates | Edited steps | B checked | C checked | B checked / edited | C checked / edited |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Operand replacement | 25 | 25 | 83,149 | 19,853 | 3,325.96 | 794.12 |
+| Helper inlining | 7 | 14,144 | 36,747 | 20,619 | 2.60 | 1.46 |
+| All edits | 32 | 14,169 | 119,896 | 40,472 | 8.46 | 2.86 |
+
+The seven inlinings account for almost the entire denominator. For a search
+that mainly replaces single operands, the first row gives the relevant cost
+on this trace. Each operand substitution still takes an average of 794.12
+steps with prefix reuse, including the work to reach its first diagnostic.
+
 ## Scheduled duplicate candidates
 
 Pass `--schedule` to the cold-control command. It runs the pinned 32-candidate comparison, including both full verifiers, then starts a fresh Python worker for each result-cache capacity. The serial trace submits each edit twice consecutively and revisits the whole corpus once (96 tickets). Four additional tickets are cancelled before dispatch. A final parent edit exercises stale-revision rejection after the cache has been populated.

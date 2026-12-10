@@ -10,10 +10,12 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from uuid import uuid4
 
 from skfd.verifier.axiom_audit import policy_labels
 
-from .session import Attempt, LocalResult, ProofStepLimit, _validate_step_limit
+from .scheduler import CandidateQueue, CandidateStepLimit
+from .session import _validate_step_limit
 from .workspace import ProofWorkspace
 
 
@@ -235,7 +237,9 @@ class Handoff:
         assert isinstance(template, dict)
         session = self.workspace.session(target)
         attempt = session.start_attempt()
-        revision, result = self._check_edit(target, response, template, attempt)
+        patch = self._validated_patch(target, response, template)
+        revision = attempt.replace_steps(*patch, revision=0)
+        result = attempt.check()
         if result.status != "accepted_locally":
             detail = asdict(result.diagnostic) if result.diagnostic else {}
             raise ValueError(f"{target}: {result.status}: {json.dumps(detail)}")
@@ -245,15 +249,12 @@ class Handoff:
             attempt.rollback()
         return _string(response, "packet_sha256")
 
-    def _check_edit(
+    def _validated_patch(
         self,
         target: str,
         response: dict[str, object],
         template: dict[str, object],
-        attempt: Attempt,
-        *,
-        max_checked_steps: int | None = None,
-    ) -> tuple[int, LocalResult]:
+    ) -> tuple[int, int, tuple[str, ...]]:
         if response.keys() != template.keys():
             raise ValueError(f"{target}: wrong response fields")
         for field in template.keys() - {"proof", "replace_steps"}:
@@ -287,8 +288,7 @@ class Handoff:
                 raise ValueError(
                     f"{target}: missing {sorted(missing)}, forbidden {sorted(banned)}"
                 )
-        revision = attempt.replace_steps(start, stop, steps, revision=0)
-        return revision, attempt.check(max_checked_steps=max_checked_steps)
+        return start, stop, steps
 
     def check_stream(
         self,
@@ -296,8 +296,11 @@ class Handoff:
         *,
         reuse_suffix: bool = False,
         max_checked_steps: int | None = None,
+        max_suspended: int = 0,
     ) -> None:
         _validate_step_limit(max_checked_steps)
+        if max_suspended and not max_checked_steps:
+            raise ValueError("resumable checking needs a positive step budget")
         if target not in self.order:
             raise ValueError(f"unassigned target: {target}")
         parent = self.workspace.session(target).start_attempt(reuse_suffix=reuse_suffix)
@@ -305,36 +308,66 @@ class Handoff:
             raise ValueError(f"{target}: seed proof rejected")
         template = self.packet(target)["response_template"]
         assert isinstance(template, dict)
-        for line in sys.stdin.buffer:
-            child = parent.fork(revision=0)
-            try:
-                response = _read(
-                    line, "skfd.agent-response.v1", "skfd.agent-response.v2"
-                )
-                _, result = self._check_edit(
-                    target,
-                    response,
-                    template,
-                    child,
-                    max_checked_steps=max_checked_steps,
-                )
-                feedback = asdict(result)
-            except ProofStepLimit as limit:
-                feedback = {
-                    "target": target,
-                    "status": "step_limit",
-                    "checked_steps": limit.checked_steps,
-                    "next_offset": limit.next_offset,
-                }
-            except ValueError as error:
-                feedback = {
-                    "target": target,
-                    "status": "invalid_response",
-                    "error": str(error),
-                }
-            finally:
-                child.rollback()
-            print(json.dumps(feedback), flush=True)
+        queue = CandidateQueue(
+            parent, revision=0, max_pending=1, cache_size=0, max_suspended=max_suspended
+        )
+        tickets: dict[str, int] = {}
+        try:
+            for line in sys.stdin.buffer:
+                feedback: dict[str, object]
+                try:
+                    response = _read(
+                        line,
+                        "skfd.agent-response.v1",
+                        "skfd.agent-response.v2",
+                        "skfd.stream-control.v1",
+                    )
+                    if response["schema"] == "skfd.stream-control.v1":
+                        if set(response) != {"schema", "action", "token"} or response[
+                            "action"
+                        ] not in ("resume", "cancel"):
+                            raise ValueError("invalid stream control")
+                        token = _string(response, "token")
+                        ticket = tickets.pop(token, None)
+                        if ticket is None:
+                            raise ValueError("unknown or expired continuation")
+                        if response["action"] == "cancel":
+                            queue.cancel(ticket)
+                            feedback = {"target": target, "status": "cancelled"}
+                        else:
+                            feedback = asdict(
+                                queue.resume(
+                                    ticket, max_checked_steps=max_checked_steps
+                                ).result
+                            )
+                    else:
+                        patch = self._validated_patch(target, response, template)
+                        queue.submit(*patch, max_checked_steps=max_checked_steps)
+                        scheduled = queue.run_next()
+                        assert scheduled is not None
+                        feedback = asdict(scheduled.result)
+                except CandidateStepLimit as limit:
+                    feedback = {
+                        "target": target,
+                        "status": "step_limit",
+                        "checked_steps": limit.checked_steps,
+                        "next_offset": limit.next_offset,
+                    }
+                    if limit.resumable:
+                        token = uuid4().hex
+                        tickets[token] = limit.ticket
+                        feedback["token"] = token
+                except ValueError as error:
+                    feedback = {
+                        "target": target,
+                        "status": "invalid_response",
+                        "error": str(error),
+                    }
+                print(json.dumps(feedback), flush=True)
+        finally:
+            for ticket in tickets.values():
+                queue.cancel(ticket)
+            parent.rollback()
 
     def verify(self, knife: Path, record: Path, *, final: bool = False) -> bytes:
         return self.workspace.verify_full(
@@ -353,6 +386,7 @@ def run(args: argparse.Namespace) -> None:
             args.target,
             reuse_suffix=args.reuse_suffix,
             max_checked_steps=args.max_checked_steps,
+            max_suspended=args.max_suspended,
         )
         return
     if args.action == "check":
@@ -428,6 +462,13 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--max-suspended",
+                type=int,
+                default=0,
+                metavar="N",
+                help="retain up to N budget-limited candidates for continuation",
+            )
             sub.add_argument(
                 "--max-checked-steps",
                 type=int,

@@ -648,3 +648,19 @@ On the pinned 32-edit trace, a 256-step budget and 28 suspension slots held
 all 28 exhausted candidates. Resuming in reverse ticket order recovered
 all control verdicts and diagnostics in 40,472 total steps, using exactly
 32 submissions and no verdict cache.
+
+### Shared-cache lookup during repeated resumes
+
+Run `resume_hash.py EDITED_MM EDITED_SHA minimp-syllsimp` with the verified
+artifact above. To compare versions, set `PYTHONPATH` to each checkout's
+`src` directory. Each batch starts a fresh shared cache and checks all 32
+distinct edits with a 64-step budget per call. Each exhausted ticket resumes
+immediately. The timer includes submission, cache lookup, checking and
+recovery. Each batch must match the unlimited control's ordered verdicts,
+diagnostics and executed step count.
+
+In two pairs of fresh processes (control first, then candidate first), the
+five-batch medians after one warmup were 484.4 and 472.9 ms for the control
+at `d8917e8`, and 96.1 and 94.5 ms with a lazily retained proof hash.
+All runs executed 40,472 RPN steps with 620 resumes per batch. The comparison
+measures repeated budgeted checking with a shared cache on this workload.

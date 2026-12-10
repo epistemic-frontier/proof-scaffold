@@ -16,6 +16,13 @@ Formula = tuple[str, ...]
 Pair = tuple[str, str]
 
 
+def fingerprint(fields: list[object]) -> str:
+    """SHA-256 over a domain-tagged compact ASCII JSON array."""
+    return hashlib.sha256(
+        json.dumps(fields, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
 @dataclass(frozen=True)
 class Hypothesis:
     kind: str
@@ -70,12 +77,7 @@ class Contract:
             for x, y in self.disjoint
         )
 
-        def digest(fields: list[object]) -> str:
-            return hashlib.sha256(
-                json.dumps(fields, separators=(",", ":")).encode()
-            ).hexdigest()
-
-        statement = digest(
+        statement = fingerprint(
             [
                 "skfd.statement.v1",
                 label,
@@ -86,7 +88,9 @@ class Contract:
             ]
         )
         ordered = [(h.kind, canonical(h.formula)) for h in self.hypotheses]
-        contract = digest(["skfd.contract.v1", label, ordered, conclusion, disjoint])
+        contract = fingerprint(
+            ["skfd.contract.v1", label, ordered, conclusion, disjoint]
+        )
         return TheoremAnchors(statement, contract)
 
 
@@ -117,6 +121,26 @@ class TheoremSlice:
             self.variables,
             self.disjoint,
         ).anchors(self.target)
+
+    @cached_property
+    def environment_hash(self) -> str:
+        """Identity of the target's local RPN checking context."""
+        return fingerprint(
+            [
+                "skfd.environment.v1",
+                "skfd.local-rpn.v1",
+                self.target,
+                self.conclusion,
+                sorted(self.constants),
+                sorted(self.variables),
+                sorted(self.disjoint),
+                [(h.label, h.kind, h.formula) for h in self.hypotheses.values()],
+                [
+                    (name, self.imports[name].anchors(name).contract_digest)
+                    for name in sorted(self.imports)
+                ],
+            ]
+        )
 
     @classmethod
     def from_verified(

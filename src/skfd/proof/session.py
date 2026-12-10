@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import RLock
 from typing import TYPE_CHECKING, Literal, cast
 
-from .slice import Formula, TheoremAnchors, TheoremSlice
+from .slice import Formula, TheoremAnchors, TheoremSlice, fingerprint
 
 if TYPE_CHECKING:
     from .workspace import ProofWorkspace
@@ -26,6 +26,20 @@ class Hole:
 
 
 Step = str | Hole
+
+
+def _proof_hash(steps: tuple[Step, ...]) -> str:
+    return fingerprint(
+        [
+            "skfd.proof.v1",
+            [
+                step
+                if isinstance(step, str)
+                else ["hole", step.tag, step.revision, step.expected]
+                for step in steps
+            ],
+        ]
+    )
 
 
 @dataclass(frozen=True)
@@ -133,12 +147,22 @@ class ProofSession:
     def anchors(self) -> TheoremAnchors:
         return self._env.anchors
 
+    @property
+    def proof_hash(self) -> str:
+        return _proof_hash(self.proof_tokens)
+
+    @property
+    def environment_hash(self) -> str:
+        return self._env.environment_hash
+
     def start_attempt(
         self,
         *,
         reuse_prefix: bool = True,
         expected_statement_hash: str | None = None,
         expected_contract_digest: str | None = None,
+        expected_proof_hash: str | None = None,
+        expected_environment_hash: str | None = None,
     ) -> Attempt:
         """Check caller-supplied pins against the immutable target before editing."""
         with self._lock:
@@ -162,6 +186,22 @@ class ProofSession:
                     expected_contract_digest,
                     self.anchors.contract_digest,
                 )
+            if expected_proof_hash is not None:
+                actual = self.proof_hash
+                if expected_proof_hash != actual:
+                    raise AnchorMismatch(
+                        self._env.target, "proof_hash", expected_proof_hash, actual
+                    )
+            if (
+                expected_environment_hash is not None
+                and expected_environment_hash != self.environment_hash
+            ):
+                raise AnchorMismatch(
+                    self._env.target,
+                    "environment_hash",
+                    expected_environment_hash,
+                    self.environment_hash,
+                )
             return Attempt(self, self._proof, self._version, reuse_prefix)
 
 
@@ -180,6 +220,13 @@ class Attempt:
         # Attempt-local storage. A checkpoint denotes exactly proof[:position],
         # including each hole's identity, revision and expected formula.
         self._points: dict[int, tuple[tuple[Formula, ...], bool]] = {0: ((), False)}
+
+    @property
+    def proof_hash(self) -> str:
+        """Fingerprint this candidate, including the identity of each open hole."""
+        with self._session._lock:
+            self._require_current(self._revision)
+            return _proof_hash(self._proof)
 
     def _require_current(self, revision: int) -> None:
         if (

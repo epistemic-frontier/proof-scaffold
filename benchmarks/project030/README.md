@@ -412,3 +412,27 @@ optional floats and consistent local renaming preserve both hashes.
 Reordering mandatory floats changes the contract digest. The public name
 belongs to the emitted monolith namespace; use the verified base digest
 separately when a task also pins a particular library snapshot.
+
+### Pinning proof content and the local checking environment
+
+`session.proof_hash` identifies the current committed normal RPN labels.
+`attempt.proof_hash` identifies the candidate revision's content, including
+grounded and unresolved holes. Pass `expected_proof_hash` and/or
+`expected_environment_hash` to `session.start_attempt` to reject a stale
+input before editing. Hashes are computed on request. Forks with identical
+content have the same proof hash.
+
+The proof payload is `["skfd.proof.v1",steps]`; a closed reference is a
+label string and a hole is `["hole",tag,revision,expected_formula_or_null]`.
+The environment payload begins with `"skfd.environment.v1"` and the local
+checker rules version `"skfd.local-rpn.v1"`. It includes the emitted target,
+typed conclusion, sorted active constants, variables and DV pairs, ordered
+active hypotheses (label, kind, formula), and sorted admitted import names
+with their contract digests. Both use the same compact ASCII JSON and SHA-256
+as the statement anchors. A change to a helper's proof alone preserves the
+caller's environment. A change to its contract or to an optional local float
+or DV can invalidate that environment.
+
+These pins describe local proof content and logical scope. Snapshot identity,
+attempt revision, graph cycle checks and release policy still apply. Queue
+results remain scoped to their parent revision and graph version.

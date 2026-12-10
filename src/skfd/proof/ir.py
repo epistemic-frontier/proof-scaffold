@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 from typing import Any, cast
 
 from skfd.authoring.formula import Wff
 from skfd.authoring.parsing import wff
-from skfd.authoring.typing import Hypothesis, HypothesisAny, PreludeTypingError
+from skfd.authoring.typing import (
+    Hypothesis,
+    HypothesisAny,
+    PreludeShapeError,
+    PreludeTypingError,
+)
+from skfd.core.diag import Diagnostic
 from skfd.core.disjoint import DVPair, DVSpec, normalize_dv_pairs
 from skfd.core.symbols import SymbolId
 
@@ -33,6 +40,14 @@ class Proof:
     # This may include proof-only pairs that are not part of the public
     # mandatory-DV contract of the theorem being defined.
     active_dv_pairs: DVSpec = ()
+
+
+class ProofRuleShapeError(PreludeShapeError):
+    """A system rejected the shape of the operands at an authored rule call."""
+
+    def __init__(self, diag: Diagnostic) -> None:
+        super().__init__(diag.message)
+        self.diag = diag
 
 
 class ProofBuilder:
@@ -187,7 +202,28 @@ class ProofBuilder:
             cast(HypothesisAny, Hypothesis(f"h_{label}_{i}", w))
             for i, w in enumerate(args)
         ]
-        res = self.sys.apply(rule, hyps, ctx=label)
+        try:
+            res = self.sys.apply(rule, hyps, ctx=label)
+        except PreludeShapeError as exc:
+            caller = sys._getframe(1)
+            if caller.f_code is ProofBuilder.mp.__code__ and caller.f_back is not None:
+                caller = caller.f_back
+            raise ProofRuleShapeError(
+                Diagnostic(
+                    error_code="E_PROOF_RULE_SHAPE",
+                    message=str(exc),
+                    primary_origin_ref=-1,
+                    origin_chain=(
+                        {"file": caller.f_code.co_filename, "line": caller.f_lineno},
+                    ),
+                    details={
+                        "proof": self.name,
+                        "step": label,
+                        "rule": rule,
+                        "inputs": [self._wff_to_label.get(id(w)) for w in args],
+                    },
+                )
+            ) from exc
         arg_labels: list[str] = []
         for w in args:
             w_label = self._wff_to_label.get(id(w))

@@ -18,7 +18,7 @@ from skfd.core.origin import OriginTable
 from skfd.core.symbols import SymbolInterner
 from skfd.linker.api import LinkerV1
 from skfd.names import NameResolver
-from skfd.proof.ir import ProofBuilder
+from skfd.proof.ir import ProofBuilder, ProofRuleShapeError
 from skfd.proof.signature import SignatureCache
 from skfd.verifier.aggregate import run_all, summarize
 
@@ -91,6 +91,8 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
         spec.loader.exec_module(module)
     except Exception as e:
         print(f"Error executing script {script_path}: {e}", file=sys.stderr)
+        if isinstance(e, ProofRuleShapeError):
+            print(e.diag.to_json(), file=sys.stderr)
         return 1
 
     # Discover proofs
@@ -140,6 +142,8 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
         except Exception as e:
             print("FAIL")
             print(f"Error in {name}: {e}", file=sys.stderr)
+            if isinstance(e, ProofRuleShapeError):
+                print(e.diag.to_json(), file=sys.stderr)
             return 1
 
     if not proofs:
@@ -278,6 +282,8 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
 
     except Exception as e:
         print(f"\nVerification process failed: {e}", file=sys.stderr)
+        if isinstance(e, ProofRuleShapeError):
+            print(e.diag.to_json(), file=sys.stderr)
         import traceback
 
         traceback.print_exc()

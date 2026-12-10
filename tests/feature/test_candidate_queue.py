@@ -325,3 +325,50 @@ def test_zero_submission_budget() -> None:
     )
     with pytest.raises(CandidateSubmissionLimit):
         queue.submit(0, 0, ())
+
+
+def test_bounded_resume_preserves_ticket_and_counts_only_new_work() -> None:
+    from skfd.proof.scheduler import CandidateStepLimit
+
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=2,
+        cache_size=0,
+        max_submissions=2,
+        max_suspended=1,
+    )
+    first, second = [queue.submit(0, 0, (), max_checked_steps=2) for _ in range(2)]
+    for ticket, resumable in [(first, True), (second, False)]:
+        with pytest.raises(CandidateStepLimit) as stopped:
+            queue.run_next()
+        assert (stopped.value.ticket, stopped.value.resumable) == (ticket, resumable)
+    with pytest.raises(KeyError):
+        queue.resume(second)
+    with pytest.raises(ValueError):
+        queue.resume(first, max_checked_steps=-1)
+    with pytest.raises(CandidateStepLimit) as again:
+        queue.resume(first, max_checked_steps=2)
+    assert (again.value.resumable, again.value.next_offset) == (True, 4)
+    done = queue.resume(first)
+    assert done.ticket == first and done.result.status == "accepted_locally"
+    assert done.result.checked_steps == 3
+    assert not queue.cancel(first)
+
+
+def test_can_cancel_suspended_ticket_after_parent_becomes_stale() -> None:
+    from skfd.proof.scheduler import CandidateStepLimit
+
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(
+        parent, revision=0, max_pending=1, cache_size=0, max_suspended=1
+    )
+    ticket = queue.submit(0, 0, (), max_checked_steps=1)
+    with pytest.raises(CandidateStepLimit):
+        queue.run_next()
+    parent.replace_steps(0, 0, (), revision=0)
+    with pytest.raises(ValueError, match="stale"):
+        queue.resume(ticket)
+    assert queue.cancel(ticket)
+    assert not queue.cancel(ticket)

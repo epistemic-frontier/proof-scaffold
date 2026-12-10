@@ -45,7 +45,15 @@ class QueueWaitExpired(TimeoutError):
 
 
 class CandidateStepLimit(ProofStepLimit):
-    def __init__(self, ticket: int, parent_revision: int, limit: ProofStepLimit):
+    def __init__(
+        self,
+        ticket: int,
+        parent_revision: int,
+        limit: ProofStepLimit,
+        *,
+        resumable: bool = False,
+    ):
+        self.resumable = resumable
         super().__init__(limit.checked_steps, limit.next_offset)
         self.ticket = ticket
         self.parent_revision = parent_revision
@@ -76,6 +84,7 @@ class CandidateQueue:
         cache_size: int,
         shared_cache: LocalProofCache | None = None,
         max_submissions: int | None = None,
+        max_suspended: int = 0,
     ):
         if max_pending < 1 or cache_size < 0:
             raise ValueError(
@@ -85,6 +94,10 @@ class CandidateQueue:
             type(max_submissions) is not int or max_submissions < 0
         ):
             raise ValueError("expected a nonnegative integer submission budget")
+        if type(max_suspended) is not int or max_suspended < 0:
+            raise ValueError("expected a nonnegative integer suspended limit")
+        self._max_suspended = max_suspended
+        self._suspended: dict[int, Attempt] = {}
         self._max_submissions = max_submissions
         self._parent = parent
         self._lock = parent._session._lock
@@ -140,7 +153,23 @@ class CandidateQueue:
 
     def cancel(self, ticket: int) -> bool:
         with self._lock:
-            return self._pending.pop(ticket, None) is not None
+            if self._pending.pop(ticket, None) is not None:
+                return True
+            child = self._suspended.pop(ticket, None)
+            if child is None:
+                return False
+            child.rollback()
+            return True
+
+    def resume(
+        self, ticket: int, *, max_checked_steps: int | None = None
+    ) -> ScheduledResult:
+        """Immediately check a suspended ticket under a fresh step budget."""
+        _validate_step_limit(max_checked_steps)
+        with self._lock:
+            self._parent._require_current(self._revision)
+            child = self._suspended.pop(ticket)
+            return self._check(ticket, child, max_checked_steps)
 
     def run_next(self) -> ScheduledResult | None:
         with self._lock:
@@ -155,38 +184,47 @@ class CandidateQueue:
                         ticket, self._revision, candidate.budget_ns, waited
                     )
             child = self._parent.fork(revision=self._revision)
-            try:
-                child.replace_steps(*candidate.patch, revision=0)
-                # Distinct descriptions of the same edit have the same complete
-                # RPN tuple. Hole tag, revision and formula participate in equality.
-                workspace = self._parent._session._workspace
-                if (
-                    workspace is not None
-                    and self._graph_version != workspace._graph_version
-                ):
-                    self._results.clear()
-                    self._graph_version = workspace._graph_version
-                key = child._proof
-                previous = self._results.get(key) if self._cache_size else None
-                if previous is not None:
-                    self._results.move_to_end(key)
-                    return ScheduledResult(
-                        ticket,
-                        self._revision,
-                        replace(previous, checked_steps=0, reused_steps=0),
-                        True,
-                    )
-                result, shared_hit = child._check_with_cache(
-                    self._shared_cache, candidate.max_checked_steps
-                )
-                if self._cache_size:
-                    self._results[key] = result
-                    if len(self._results) > self._cache_size:
-                        self._results.popitem(last=False)
+            child.replace_steps(*candidate.patch, revision=0)
+            return self._check(ticket, child, candidate.max_checked_steps)
+
+    def _check(
+        self, ticket: int, child: Attempt, max_checked_steps: int | None
+    ) -> ScheduledResult:
+        try:
+            # Distinct descriptions of the same edit have the same complete
+            # RPN tuple. Hole tag, revision and formula participate in equality.
+            workspace = self._parent._session._workspace
+            if (
+                workspace is not None
+                and self._graph_version != workspace._graph_version
+            ):
+                self._results.clear()
+                self._graph_version = workspace._graph_version
+            key = child._proof
+            previous = self._results.get(key) if self._cache_size else None
+            if previous is not None:
+                self._results.move_to_end(key)
                 return ScheduledResult(
-                    ticket, self._revision, result, False, shared_hit
+                    ticket,
+                    self._revision,
+                    replace(previous, checked_steps=0, reused_steps=0),
+                    True,
                 )
-            except ProofStepLimit as error:
-                raise CandidateStepLimit(ticket, self._revision, error) from error
-            finally:
+            result, shared_hit = child._check_with_cache(
+                self._shared_cache, max_checked_steps
+            )
+            if self._cache_size:
+                self._results[key] = result
+                if len(self._results) > self._cache_size:
+                    self._results.popitem(last=False)
+            return ScheduledResult(ticket, self._revision, result, False, shared_hit)
+        except ProofStepLimit as error:
+            resumable = child._reuse and len(self._suspended) < self._max_suspended
+            if resumable:
+                self._suspended[ticket] = child
+            raise CandidateStepLimit(
+                ticket, self._revision, error, resumable=resumable
+            ) from error
+        finally:
+            if ticket not in self._suspended:
                 child.rollback()

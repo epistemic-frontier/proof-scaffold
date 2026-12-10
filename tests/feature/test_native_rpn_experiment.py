@@ -227,9 +227,16 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
         [(88, 88, ("a",)), (88, 89, ())],
         [(0, 1, ())],
         [(0, 0, ("fx",))],
+        [
+            (0, len(env.proof) - 1, env.proof)
+        ],  # Return the entire candidate to seed bytes.
+        [(385, 386, ("missing",))],
+        [(385, 386, (env.proof[385],))],
     ]
 
-    def run(session: ProofSession, *, reuse: bool) -> list[LocalResult]:
+    def run(
+        session: ProofSession, *, reuse: bool, trim: bool = False
+    ) -> list[LocalResult]:
         proof: tuple[Step, ...] = env.proof
         attempt = session.start_attempt(reuse_prefix=reuse, reuse_suffix=reuse)
         assert attempt.check().status == "accepted_locally"
@@ -241,6 +248,11 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
                 proof = proof[:start] + steps + proof[stop:]
             results.append(attempt.check())
             assert tuple(attempt._proof_data) == proof
+            if trim and proof == env.proof:
+                assert getattr(attempt, "edit").steps == ()
+            if trim and len(results) == len(batches) - 1:
+                # A fresh edit after full restoration encodes just one label.
+                assert getattr(attempt, "edit").steps == ("missing",)
         with pytest.raises(ValueError, match="stale"):
             attempt.replace_steps(0, 1, (), revision=revision - 1)
         attempt.commit(revision=revision)
@@ -250,11 +262,22 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
     expected = run(ProofSession(env), reuse=False)
     with adapter.checkpoint_image(ProofSession(env)) as image:
         rows = []
-        for mode, size in (("seed", 1), ("resume", 1), ("resume", 4), ("resume", 8)):
+        for mode, size, trim in (
+            ("seed", 1, False),
+            ("resume", 1, False),
+            ("resume", 4, False),
+            ("resume", 8, False),
+            ("seed", 1, True),
+            ("resume", 8, True),
+        ):
             with adapter.shared_replay(
-                Path(extension), {env.target: image}, revisions=mode, history_size=size
+                Path(extension),
+                {env.target: image},
+                revisions=mode,
+                history_size=size,
+                trim_restored_tail=trim,
             ):
-                rows.append(run(ProofSession(env), reuse=True))
+                rows.append(run(ProofSession(env), reuse=True, trim=trim))
         for results in rows:
             assert [(r.status, r.diagnostic, r.revision) for r in results] == [
                 (r.status, r.diagnostic, r.revision) for r in expected
@@ -331,3 +354,24 @@ def test_bounded_history_reuses_older_seed_ranges(
             Path(extension), {}, revisions="resume", history_size=invalid
         ):
             pytest.fail("accepted invalid capacity")
+
+
+def test_trim_seed_tail_preserves_splice_coordinates() -> None:
+    from itertools import product
+
+    from skfd.proof.session import _ProofSplice
+
+    words = [seq for size in range(4) for seq in product(("a", "b"), repeat=size)]
+    for base in words:
+        for start in range(len(base) + 1):
+            for stop in range(start, len(base) + 1):
+                for steps in words:
+                    edit = _ProofSplice(base, start, stop, steps)
+                    trimmed = edit.trim_seed_tail()
+                    assert trimmed.start == start and start <= trimmed.stop <= stop
+                    assert trimmed.materialize() == base[:start] + steps + base[stop:]
+                    assert len(trimmed) == len(edit)
+                    assert len(steps) - len(trimmed.steps) == stop - trimmed.stop
+                    if trimmed.steps and trimmed.stop > start:
+                        assert trimmed.steps[-1] != base[trimmed.stop - 1]
+                    assert trimmed.trim_seed_tail() is trimmed

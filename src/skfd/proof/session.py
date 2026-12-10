@@ -27,6 +27,7 @@ class Hole:
 
 
 Step = str | Hole
+Checkpoint = tuple[tuple[Formula, ...], bool]
 
 
 def _proof_hash(steps: tuple[Step, ...]) -> str:
@@ -225,12 +226,17 @@ class ProofSession:
         self,
         *,
         reuse_prefix: bool = True,
+        reuse_suffix: bool = False,
         expected_statement_hash: str | None = None,
         expected_contract_digest: str | None = None,
         expected_proof_hash: str | None = None,
         expected_environment_hash: str | None = None,
     ) -> Attempt:
-        """Check caller-supplied pins against the immutable target before editing."""
+        """Check caller pins and open an isolated candidate.
+
+        With reuse_suffix enabled, an equal-width edit may reuse the unchanged
+        tail of a closed proof once the full RPN checkpoint state matches.
+        """
         with self._lock:
             if (
                 expected_statement_hash is not None
@@ -268,18 +274,27 @@ class ProofSession:
                     expected_environment_hash,
                     self.environment_hash,
                 )
-            return Attempt(self, self._proof, self._version, reuse_prefix)
+            if reuse_suffix and not reuse_prefix:
+                raise ValueError("suffix reuse requires prefix checkpoints")
+            return Attempt(self, self._proof, self._version, reuse_prefix, reuse_suffix)
 
 
 class Attempt:
     def __init__(
-        self, session: ProofSession, proof: tuple[Step, ...], version: int, reuse: bool
+        self,
+        session: ProofSession,
+        proof: tuple[Step, ...],
+        version: int,
+        reuse: bool,
+        reuse_suffix: bool = False,
     ):
         self._session = session
         self._proof = proof
         self._cached_proof_hash: str | None = None
         self._base = version
         self._reuse = reuse
+        self._reuse_suffix = reuse_suffix
+        self._suffix: tuple[int, dict[int, Checkpoint]] | None = None
         self._revision = 0
         self._closed = False
         self._result: LocalResult | None = None
@@ -288,7 +303,7 @@ class Attempt:
         self._dependency_counts: dict[str, int] | None = None
         # Attempt-local storage. A checkpoint denotes exactly proof[:position],
         # including each hole's identity, revision and expected formula.
-        self._points: dict[int, tuple[tuple[Formula, ...], bool]] = {0: ((), False)}
+        self._points: dict[int, Checkpoint] = {0: ((), False)}
 
     @property
     def proof_hash(self) -> str:
@@ -315,7 +330,10 @@ class Attempt:
         """
         with self._session._lock:
             self._require_current(revision)
-            child = Attempt(self._session, self._proof, self._base, self._reuse)
+            child = Attempt(
+                self._session, self._proof, self._base, self._reuse, self._reuse_suffix
+            )
+            child._suffix = self._suffix
             child._cached_proof_hash = self._cached_proof_hash
             child._dependency_counts = self._dependency_counts
             child._points = self._points.copy()
@@ -336,6 +354,17 @@ class Attempt:
                 and updated[keep] == self._proof[keep]
             ):
                 keep += 1
+            # An equal-width splice preserves all tokens and offsets from stop on.
+            # Keep the detached index only for a proof with a closed final stack.
+            self._suffix = None
+            if (
+                self._reuse_suffix
+                and stop - start == len(steps)
+                and stop < len(updated)
+                and self._points.get(len(updated))
+                == ((self._session._env.conclusion,), False)
+            ):
+                self._suffix = (stop, self._points)
             self._points = {i: cp for i, cp in self._points.items() if i <= keep}
             if self._dependency_counts is not None:
                 if stop - start + len(steps) >= len(updated):
@@ -420,7 +449,26 @@ class Attempt:
                 status = "rejected"
                 break
             if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
-                self._points[i + 1] = (tuple(stack), opened)
+                position = i + 1
+                point = (tuple(stack), opened)
+                self._points[position] = point
+                suffix = self._suffix
+                if suffix is not None and suffix[0] <= position < len(self._proof):
+                    old_points = suffix[1]
+                    if old_points.get(position) == point:
+                        self._points.update(
+                            (j, cp) for j, cp in old_points.items() if j > position
+                        )
+                        self._suffix = None
+                        return LocalResult(
+                            "accepted_locally",
+                            env.digest,
+                            env.target,
+                            self._base,
+                            self._revision,
+                            len(self._proof) - count,
+                            count,
+                        )
         else:
             if stop < len(self._proof):
                 if self._reuse and count:
@@ -520,4 +568,5 @@ class Attempt:
     def rollback(self) -> None:
         with self._session._lock:
             self._closed = True
+            self._suffix = None
             self._points.clear()

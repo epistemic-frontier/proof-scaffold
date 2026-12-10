@@ -100,3 +100,69 @@ def test_queue_limits(pending: int, capacity: int) -> None:
     parent = ProofSession(environment()).start_attempt()
     with pytest.raises(ValueError):
         CandidateQueue(parent, revision=0, max_pending=pending, cache_size=capacity)
+
+
+def test_queue_reports_checkpoint_shared_and_queue_local_hits_separately() -> None:
+    from skfd.proof.session import LocalProofCache
+
+    env = environment()
+    shared = LocalProofCache(4)
+    first_parent = ProofSession(env).start_attempt()
+    assert first_parent.check().status == "accepted_locally"
+    queue = CandidateQueue(
+        first_parent, revision=0, max_pending=1, cache_size=1, shared_cache=shared
+    )
+    queue.submit(0, 0, ())
+    checkpoint = queue.run_next()
+    assert checkpoint and checkpoint.result.checked_steps == 0
+    assert not checkpoint.cache_hit and not checkpoint.shared_cache_hit
+    # The trailing comment changes the artifact digest only.
+    from tests.feature.test_incremental_attempt import SOURCE
+
+    new = environment(SOURCE + " $( another snapshot $)")
+    second = CandidateQueue(
+        ProofSession(new).start_attempt(),
+        revision=0,
+        max_pending=2,
+        cache_size=1,
+        shared_cache=shared,
+    )
+    for _ in range(2):
+        second.submit(0, 0, ())
+    hit = second.run_next()
+    assert hit and hit.shared_cache_hit and not hit.cache_hit
+    assert (
+        hit.result.reused_steps == len(env.proof)
+        and hit.result.snapshot_digest == new.digest
+    )
+    duplicate = second.run_next()
+    assert duplicate and duplicate.cache_hit and not duplicate.shared_cache_hit
+    assert duplicate.result.checked_steps == duplicate.result.reused_steps == 0
+
+
+def test_shared_hit_rechecks_graph_after_queue_verdict_invalidation() -> None:
+    from skfd.proof.session import LocalProofCache
+    from tests.feature.test_dependency_workspace import workspace
+
+    ws = workspace()
+    queue = CandidateQueue(
+        ws.session("A").start_attempt(),
+        revision=0,
+        max_pending=1,
+        cache_size=1,
+        shared_cache=LocalProofCache(2),
+    )
+    queue.submit(0, 1, ("B",))
+    first = queue.run_next()
+    assert first and first.result.status == "accepted_locally"
+    edit = ws.session("B").start_attempt()
+    edit.replace_steps(0, 1, ("A",), revision=0)
+    assert edit.check().status == "accepted_locally"
+    edit.commit(revision=1)
+    queue.submit(0, 1, ("B",))
+    stale = queue.run_next()
+    assert stale and stale.shared_cache_hit and not stale.cache_hit
+    assert stale.result.status == "rejected" and stale.result.checked_steps == 0
+    assert (
+        stale.result.diagnostic and stale.result.diagnostic.code == "dependency_cycle"
+    )

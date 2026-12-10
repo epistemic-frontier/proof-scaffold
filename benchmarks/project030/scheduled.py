@@ -14,7 +14,7 @@ from time import perf_counter
 
 from candidates import workload
 from skfd.proof.scheduler import CandidateQueue
-from skfd.proof.session import ProofSession
+from skfd.proof.session import LocalProofCache, ProofSession
 from skfd.proof.slice import TheoremSlice
 
 
@@ -34,7 +34,11 @@ def memory_kib(pid: int | None = None) -> dict[str, int] | None:
 
 
 def worker(
-    artifact: Path, digest: str, target: str, capacity: int
+    artifact: Path,
+    digest: str,
+    target: str,
+    capacity: int,
+    shared_cache: LocalProofCache | None = None,
 ) -> dict[str, object]:
     data = artifact.read_bytes()
     env = TheoremSlice.from_verified(data, target, verified_sha256=digest)
@@ -42,7 +46,13 @@ def worker(
     parent = ProofSession(env).start_attempt()
     if parent.check().status != "accepted_locally":
         raise ValueError("failed to seed parent checkpoints")
-    queue = CandidateQueue(parent, revision=0, max_pending=100, cache_size=capacity)
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=100,
+        cache_size=capacity,
+        shared_cache=shared_cache,
+    )
     memory = {"seeded": memory_kib()}
     trace = [idx for i in range(len(edits)) for idx in (i, i)] + list(range(len(edits)))
     tickets = {}
@@ -57,6 +67,7 @@ def worker(
     memory["queued"] = memory_kib()
     feedback = []
     hits = 0
+    shared_hits = 0
     steps = 0
     start = perf_counter()
     while (item := queue.run_next()) is not None:
@@ -67,6 +78,7 @@ def worker(
             raise ValueError(f"wrong feedback for ticket {item.ticket}")
         feedback.append((idx, r.status, asdict(r.diagnostic) if r.diagnostic else None))
         hits += int(item.cache_hit)
+        shared_hits += int(item.shared_cache_hit)
         steps += r.checked_steps
     elapsed = submit_seconds + perf_counter() - start
     memory["drained"] = memory_kib()
@@ -89,7 +101,8 @@ def worker(
         "capacity": capacity,
         "delivered": len(feedback),
         "cache_hits": hits,
-        "checks": len(feedback) - hits,
+        "shared_cache_hits": shared_hits,
+        "checks": len(feedback) - hits - shared_hits,
         "checked_steps": steps,
         "cancelled": len(cancelled),
         "outcomes": dict(Counter(r[1] for r in feedback)),
@@ -133,5 +146,21 @@ if __name__ == "__main__":
     parser.add_argument("digest")
     parser.add_argument("target")
     parser.add_argument("capacity", type=int)
+    parser.add_argument(
+        "--prime-from",
+        nargs=2,
+        metavar=("NORMAL_MM", "VERIFIED_SHA256"),
+        help="Seed a 32-entry shared proof cache on another verified snapshot",
+    )
     args = parser.parse_args()
-    print(json.dumps(worker(args.artifact, args.digest, args.target, args.capacity)))
+    shared = None
+    if args.prime_from:
+        shared = LocalProofCache(32)
+        source, digest = args.prime_from
+        worker(Path(source), digest, args.target, 0, shared)
+
+    print(
+        json.dumps(
+            worker(args.artifact, args.digest, args.target, args.capacity, shared)
+        )
+    )

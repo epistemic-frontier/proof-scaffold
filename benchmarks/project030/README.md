@@ -455,3 +455,21 @@ On the pinned database, check `minimp-syllsimp` once, then repeat in a fresh
 session over the normal forward-reference edit described above. The base and
 edited artifact SHA-256 differ; the target's proof and local environment
 match. The first attempt checks 5,117 steps and the second reuses all 5,117.
+
+### Sharing proof checks between candidate queues
+
+Pass the same `LocalProofCache` as `shared_cache` to each `CandidateQueue`.
+The queue first looks for its own verdict for the parent revision and current
+graph version. On a miss, it can reuse a closed RPN check and still checks
+the current graph. `ScheduledResult.cache_hit` counts only queue-local verdict
+hits. `shared_cache_hit` counts a shared RPN hit, including when the graph
+check subsequently rejects the candidate. A parent prefix checkpoint can also
+give zero checked steps; it leaves both hit flags false.
+
+Run `scheduled.py EDITED_MM EDITED_SHA minimp-syllsimp 32 --prime-from BASE_MM BASE_SHA`
+using the verified normal artifacts from the forward-reference workload.
+Omit `--prime-from` for the control. With 32 distinct candidates submitted
+three times, both runs delivered 96 identical verdicts and diagnostics with
+64 queue-local hits. Priming added 7 shared RPN hits and reduced executed RPN
+steps from 40,472 to 19,853. Priming and snapshot setup are outside the
+reported queue throughput.

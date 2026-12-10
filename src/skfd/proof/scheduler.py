@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import OrderedDict
 from dataclasses import dataclass, replace
 
-from .session import Attempt, LocalResult, Step
+from .session import Attempt, LocalProofCache, LocalResult, Step
 
 
 @dataclass(frozen=True)
@@ -14,6 +14,7 @@ class ScheduledResult:
     parent_revision: int
     result: LocalResult
     cache_hit: bool
+    shared_cache_hit: bool = False
 
 
 class CandidateQueue:
@@ -25,7 +26,13 @@ class CandidateQueue:
     """
 
     def __init__(
-        self, parent: Attempt, *, revision: int, max_pending: int, cache_size: int
+        self,
+        parent: Attempt,
+        *,
+        revision: int,
+        max_pending: int,
+        cache_size: int,
+        shared_cache: LocalProofCache | None = None,
     ):
         if max_pending < 1 or cache_size < 0:
             raise ValueError(
@@ -38,6 +45,7 @@ class CandidateQueue:
         self._revision = revision
         self._max_pending = max_pending
         self._cache_size = cache_size
+        self._shared_cache = shared_cache
         self._graph_version = -1
         self._next_ticket = 0
         self._pending: OrderedDict[int, tuple[int, int, tuple[Step, ...]]] = (
@@ -89,11 +97,13 @@ class CandidateQueue:
                         replace(previous, checked_steps=0, reused_steps=0),
                         True,
                     )
-                result = child.check()
+                result, shared_hit = child._check_with_cache(self._shared_cache)
                 if self._cache_size:
                     self._results[key] = result
                     if len(self._results) > self._cache_size:
                         self._results.popitem(last=False)
-                return ScheduledResult(ticket, self._revision, result, False)
+                return ScheduledResult(
+                    ticket, self._revision, result, False, shared_hit
+                )
             finally:
                 child.rollback()

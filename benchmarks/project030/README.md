@@ -566,3 +566,16 @@ with parent checkpoints seeded and both verdict caches disabled, 256 steps
 per ticket completed four checks and stopped 28. The initial pass executed
 7,530 steps including partial checks (40,472 with no cap). Resubmitting the
 28 stopped patches without a cap recovered all control verdicts and diagnostics.
+
+### Limiting submissions across a candidate search
+
+For a search using one queue, set `CandidateQueue(..., max_submissions=N)`
+to allow up to N successful submissions across its lifetime. Each issued
+ticket counts once, including duplicates, cancellations, expired tickets
+and retries. An invalid submission or a temporarily full queue uses no
+ticket. The default is unlimited, and zero closes admission immediately.
+
+Once all N tickets have been issued, the next valid submission raises
+`CandidateSubmissionLimit`. The caller can still drain or cancel waiting
+tickets. With capacity left in the budget, `max_pending` continues to
+limit how many tickets can wait at the same time.

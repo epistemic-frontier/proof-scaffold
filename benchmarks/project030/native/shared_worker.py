@@ -202,13 +202,15 @@ def shared_replay(
     revisions: Literal["seed", "resume"] | None = None,
     history_size: int = 1,
     trim_restored_tail: bool = False,
+    trim_restored_prefix: bool = False,
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
     if history_size != 1 and revisions != "resume":
         raise ValueError("checkpoint history requires resume mode")
-    if trim_restored_tail and revisions is None:
-        raise ValueError("tail trimming requires cumulative revision replay")
+    trim = trim_restored_tail or trim_restored_prefix
+    if trim and revisions is None:
+        raise ValueError("splice trimming requires cumulative revision replay")
     if eager and revisions is not None:
         raise ValueError("eager control only supports independent candidates")
     kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
@@ -239,7 +241,7 @@ def shared_replay(
                     )
                 base = self.edit if self.edit is not None else self._proof
                 if (
-                    trim_restored_tail
+                    trim
                     and isinstance(base, _ProofSplice)
                     and base.start == base.stop
                     and not base.steps
@@ -254,6 +256,8 @@ def shared_replay(
                 )
                 if trim_restored_tail:
                     edit = edit.trim_seed_tail()
+                if trim_restored_prefix:
+                    edit = edit.trim_seed_prefix()
                 if self.verified_tails:
                     self.verified_tails = tuple(
                         prefix

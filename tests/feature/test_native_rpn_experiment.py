@@ -262,22 +262,25 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
     expected = run(ProofSession(env), reuse=False)
     with adapter.checkpoint_image(ProofSession(env)) as image:
         rows = []
-        for mode, size, trim in (
-            ("seed", 1, False),
-            ("resume", 1, False),
-            ("resume", 4, False),
-            ("resume", 8, False),
-            ("seed", 1, True),
-            ("resume", 8, True),
+        for mode, size, tail, prefix in (
+            ("seed", 1, False, False),
+            ("resume", 1, False, False),
+            ("resume", 4, False, False),
+            ("resume", 8, False, False),
+            ("seed", 1, True, False),
+            ("resume", 8, True, False),
+            ("resume", 8, True, True),
+            ("seed", 1, False, True),
         ):
             with adapter.shared_replay(
                 Path(extension),
                 {env.target: image},
                 revisions=mode,
                 history_size=size,
-                trim_restored_tail=trim,
+                trim_restored_tail=tail,
+                trim_restored_prefix=prefix,
             ):
-                rows.append(run(ProofSession(env), reuse=True, trim=trim))
+                rows.append(run(ProofSession(env), reuse=True, trim=tail or prefix))
         for results in rows:
             assert [(r.status, r.diagnostic, r.revision) for r in results] == [
                 (r.status, r.diagnostic, r.revision) for r in expected
@@ -375,3 +378,73 @@ def test_trim_seed_tail_preserves_splice_coordinates() -> None:
                     if trimmed.steps and trimmed.stop > start:
                         assert trimmed.steps[-1] != base[trimmed.stop - 1]
                     assert trimmed.trim_seed_tail() is trimmed
+
+
+def test_trim_seed_prefix_preserves_current_coordinates() -> None:
+    from itertools import product
+
+    from skfd.proof.session import _ProofSplice
+
+    words = [seq for size in range(4) for seq in product(("a", "b"), repeat=size)]
+    for seed in words:
+        for start in range(len(seed) + 1):
+            for stop in range(start, len(seed) + 1):
+                for steps in words:
+                    edit = _ProofSplice(seed, start, stop, steps)
+                    for before in (edit, edit.trim_seed_tail()):
+                        after = before.trim_seed_prefix()
+                        assert before.start <= after.start <= after.stop == before.stop
+                        assert after.materialize() == seed[:start] + steps + seed[stop:]
+                        assert len(after) == len(edit)
+                        assert (
+                            len(before.steps) - len(after.steps)
+                            == after.start - before.start
+                        )
+                        if after.steps and after.start < after.stop:
+                            assert seed[after.start] != after.steps[0]
+                        assert after.trim_seed_prefix() is after
+
+
+def test_long_restored_prefix_is_absent_from_native_payload(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= "
+        + " ".join(["fx"] + ["a"] * 512 + ["b"])
+        + " $."
+    )
+    session = ProofSession(env)
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {env.target: image},
+        revisions="resume",
+        history_size=8,
+        trim_restored_tail=True,
+        trim_restored_prefix=True,
+    ):
+        for width in (127, 128, 129, 255, 256, 257):
+            attempt = session.start_attempt(reuse_suffix=True)
+            attempt.check()
+            revision = attempt.replace_steps(1, 2, ("b",), revision=0)
+            end = width + 1
+            revision = attempt.replace_steps(
+                end, end + 1, ("unknown",), revision=revision
+            )
+            revision = attempt.replace_steps(1, 2, ("a",), revision=revision)
+            edit = getattr(attempt, "edit")
+            assert (edit.start, edit.stop, edit.steps) == (end, end + 1, ("unknown",))
+            diagnostic = attempt.check().diagnostic
+            assert diagnostic and (diagnostic.rule, diagnostic.offset) == (
+                "unknown",
+                end,
+            )
+            attempt.replace_steps(end, end + 1, ("b",), revision=revision)
+            assert attempt.check().status == "accepted_locally"
+            attempt.rollback()

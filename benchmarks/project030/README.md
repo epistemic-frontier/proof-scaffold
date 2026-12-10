@@ -709,3 +709,18 @@ statement, including the large table conclusion. The local run's first
 feedback took 525 and 520 ms respectively. This is a scripted suffix-edit
 experiment. The regression policies preserve the locked control's axioms and
 six exported frames; formal policy approval remains with Proof Lab.
+
+Add `--position middle` to select the occurrence of `pm3.2i` nearest the
+zero-based midpoint of each pinned proof (earliest wins ties). The default
+retains the suffix workload. Both modes compare the resident verdict and
+complete first diagnostic against a fresh check without prefix reuse. Each
+deleted candidate also runs through mmverify and knife as a separate full
+monolith; both must reject and name the target. The report splits warm times
+by outcome, and counts unchanged prefix replay separately from instructions
+executed from the edit through the diagnostic (inclusive).
+
+In the middle trace the edits occur at offsets 27,577 and 26,900. Deletion
+first fails a floating type check at offsets 28,652 and 28,429. An accepted
+replacement rechecks 27,263 and 26,647 instructions through completion. Reply
+sizes match the suffix run on this fixture. The two worker processes run in
+sequence; the experiment measures edit locality within each proof.

@@ -218,3 +218,68 @@ def test_deep_cycle_witness_is_iterative() -> None:
     diag = attempt.check().diagnostic
     assert isinstance(diag, DependencyCycleDiagnostic)
     assert diag.path == ("T", *reversed(names), "T")
+
+
+@pytest.mark.parametrize("shared", [False, True])
+@pytest.mark.parametrize(
+    "initial_cycle", [False, True], ids=["add-cycle", "remove-cycle"]
+)
+def test_resume_checks_current_graph_for_edges_in_retained_prefix(
+    shared: bool, initial_cycle: bool
+) -> None:
+    from skfd.proof.scheduler import CandidateStepLimit
+    from skfd.proof.session import LocalProofCache
+
+    source = (
+        b"$c t $. ax $a t $. ${ h $e t $. identity $a t $. $} "
+        b"A $p t $= ax identity $. B $p t $= "
+        + (b"A" if initial_cycle else b"ax")
+        + b" $."
+    )
+    ws = ProofWorkspace(
+        source,
+        verified_sha256=hashlib.sha256(source).hexdigest(),
+        helpers={"A": {"B"}, "B": {"ax", "A"}},
+    )
+    parent = ws.session("A").start_attempt()
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=2,
+        cache_size=1,
+        max_suspended=1,
+        shared_cache=LocalProofCache(1) if shared else None,
+    )
+    # Suspend just after reading B. A duplicate seeds the old graph verdict.
+    ticket = queue.submit(0, 1, ("B",), max_checked_steps=1)
+    queue.submit(0, 1, ("B",))
+    with pytest.raises(CandidateStepLimit) as stopped:
+        queue.run_next()
+    assert stopped.value.resumable and stopped.value.next_offset == 1
+    before = queue.run_next()
+    assert before and before.result.status == (
+        "rejected" if initial_cycle else "accepted_locally"
+    )
+
+    edit = ws.session("B").start_attempt()
+    edit.replace_steps(0, 1, ("ax" if initial_cycle else "A",), revision=0)
+    assert edit.check().status == "accepted_locally"
+    edit.commit(revision=1)
+
+    resumed = queue.resume(ticket, max_checked_steps=0 if shared else 1)
+    fresh = ws.session("A").start_attempt(reuse_prefix=False)
+    fresh.replace_steps(0, 1, ("B",), revision=0)
+    expected = fresh.check()
+    assert resumed.result.diagnostic == expected.diagnostic
+    assert (
+        resumed.result.status
+        == expected.status
+        == ("accepted_locally" if initial_cycle else "rejected")
+    )
+    assert not resumed.cache_hit and resumed.shared_cache_hit == shared
+    assert resumed.result.checked_steps == (0 if shared else 1)
+    if not initial_cycle:
+        diag = resumed.result.diagnostic
+        assert isinstance(diag, DependencyCycleDiagnostic)
+        assert (diag.path, diag.rule, diag.offset) == (("A", "B", "A"), "B", 0)
+    assert ws.session("A").proof_tokens == ("ax", "identity")

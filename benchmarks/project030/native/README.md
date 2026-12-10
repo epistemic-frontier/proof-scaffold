@@ -86,3 +86,12 @@ records, even when two edits arrive between checks. Replay starts at the
 furthest valid mapped checkpoint. With larger capacities, an already covered
 match consumes no new slot, and the oldest remaining record is evicted when
 the configured count is exceeded.
+
+For cumulative revisions, `trim_restored_tail=True` compares the final
+replacement labels with the corresponding seed labels, working backward
+within both sides of the splice. Each exact match moves one label back
+into the implicit seed suffix before encoding. The next edit still uses
+current-proof coordinates. A complete restoration allows the following
+edit to start directly from the seed. Checkpoint invalidation uses the
+submitted edit bounds, and early acceptance still requires exact stack
+convergence. The default leaves the composed interval intact.

@@ -75,6 +75,19 @@ class _ProofSplice:
         ]
         return prefix + middle + suffix
 
+    def trim_seed_tail(self) -> _ProofSplice:
+        """Return matching trailing steps to the implicit, unchanged seed suffix."""
+        stop = self.stop
+        count = len(self.steps)
+        while (
+            stop > self.start and count and self.base[stop - 1] == self.steps[count - 1]
+        ):
+            stop -= 1
+            count -= 1
+        if stop == self.stop:
+            return self
+        return _ProofSplice(self.base, self.start, stop, self.steps[:count])
+
     def replaced(self, start: int, stop: int, steps: tuple[Step, ...]) -> _ProofSplice:
         """Compose a new edit, whose offsets refer to the current revision."""
         left = min(start, self.start)

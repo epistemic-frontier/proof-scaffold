@@ -101,7 +101,7 @@ class LocalProofCache:
         # The caller holds the session lock. Do not serialize stack checking
         # across unrelated sessions sharing this cache.
         env = attempt._session._env
-        key = (env.environment_hash, _proof_hash(attempt._proof))
+        key = (env.environment_hash, attempt.proof_hash)
         with self._lock:
             if key in self._entries:
                 self._entries.move_to_end(key)
@@ -272,6 +272,7 @@ class Attempt:
     ):
         self._session = session
         self._proof = proof
+        self._cached_proof_hash: str | None = None
         self._base = version
         self._reuse = reuse
         self._revision = 0
@@ -287,7 +288,9 @@ class Attempt:
         """Fingerprint this candidate, including the identity of each open hole."""
         with self._session._lock:
             self._require_current(self._revision)
-            return _proof_hash(self._proof)
+            if self._cached_proof_hash is None:
+                self._cached_proof_hash = _proof_hash(self._proof)
+            return self._cached_proof_hash
 
     def _require_current(self, revision: int) -> None:
         if (
@@ -306,6 +309,7 @@ class Attempt:
         with self._session._lock:
             self._require_current(revision)
             child = Attempt(self._session, self._proof, self._base, self._reuse)
+            child._cached_proof_hash = self._cached_proof_hash
             child._points = self._points.copy()
             return child
 
@@ -326,6 +330,7 @@ class Attempt:
                 keep += 1
             self._points = {i: cp for i, cp in self._points.items() if i <= keep}
             self._proof = updated
+            self._cached_proof_hash = None
             self._revision += 1
             self._result = None
             return self._revision

@@ -372,3 +372,40 @@ def test_can_cancel_suspended_ticket_after_parent_becomes_stale() -> None:
         queue.resume(ticket)
     assert queue.cancel(ticket)
     assert not queue.cancel(ticket)
+
+
+def test_shared_cache_hashes_each_resumed_proof_revision_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skfd.proof import session
+    from skfd.proof.scheduler import CandidateStepLimit
+
+    parent = ProofSession(environment()).start_attempt()
+    shared = session.LocalProofCache(2)
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=1,
+        max_suspended=1,
+        cache_size=0,
+        shared_cache=shared,
+    )
+    hashes = []
+    original = session._proof_hash
+
+    def recording_hash(steps: tuple[session.Step, ...]) -> str:
+        hashes.append(steps)
+        return original(steps)
+
+    monkeypatch.setattr(session, "_proof_hash", recording_hash)
+    ticket = queue.submit(0, 0, (), max_checked_steps=1)
+    with pytest.raises(CandidateStepLimit):
+        queue.run_next()
+    with pytest.raises(CandidateStepLimit):
+        queue.resume(ticket, max_checked_steps=1)
+    assert queue.resume(ticket).result.status == "accepted_locally"
+    assert len(hashes) == 1
+    parent.check(cache=shared)
+    parent.replace_steps(0, 1, ("unknown",), revision=0)
+    assert parent.check(cache=shared).status == "rejected"
+    assert hashes[-1] != hashes[0]

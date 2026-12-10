@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass, replace
 from threading import Lock, RLock
 from typing import TYPE_CHECKING, Literal, cast
@@ -284,6 +284,8 @@ class Attempt:
         self._closed = False
         self._result: LocalResult | None = None
         self._dependencies: frozenset[str] = frozenset()
+        # Forks may share this index. Patches always replace it, never mutate it in place.
+        self._dependency_counts: dict[str, int] | None = None
         # Attempt-local storage. A checkpoint denotes exactly proof[:position],
         # including each hole's identity, revision and expected formula.
         self._points: dict[int, tuple[tuple[Formula, ...], bool]] = {0: ((), False)}
@@ -315,6 +317,7 @@ class Attempt:
             self._require_current(revision)
             child = Attempt(self._session, self._proof, self._base, self._reuse)
             child._cached_proof_hash = self._cached_proof_hash
+            child._dependency_counts = self._dependency_counts
             child._points = self._points.copy()
             return child
 
@@ -334,6 +337,21 @@ class Attempt:
             ):
                 keep += 1
             self._points = {i: cp for i, cp in self._points.items() if i <= keep}
+            if self._dependency_counts is not None:
+                if stop - start + len(steps) >= len(updated):
+                    # Large rewrites are cheaper to index once after local acceptance.
+                    self._dependency_counts = None
+                else:
+                    counts = self._dependency_counts.copy()
+                    for old in self._proof[start:stop]:
+                        if isinstance(old, str) and old in counts:
+                            counts[old] -= 1
+                            if counts[old] == 0:
+                                del counts[old]
+                    for new in steps:
+                        if isinstance(new, str) and new in self._session._env.imports:
+                            counts[new] = counts.get(new, 0) + 1
+                    self._dependency_counts = counts
             self._proof = updated
             self._cached_proof_hash = None
             self._revision += 1
@@ -469,11 +487,12 @@ class Attempt:
             )
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":
-                # A closed proof contains only labels. Collect each distinct call once.
-                labels = set(cast(tuple[str, ...], self._proof))
-                self._dependencies = frozenset(
-                    label for label in labels if label in env.imports
-                )
+                if self._dependency_counts is None:
+                    labels = Counter(cast(tuple[str, ...], self._proof))
+                    self._dependency_counts = {
+                        label: n for label, n in labels.items() if label in env.imports
+                    }
+                self._dependencies = frozenset(self._dependency_counts)
                 cycle = self._cycle_diagnostic(workspace)
                 if cycle is not None:
                     result = replace(result, status="rejected", diagnostic=cycle)

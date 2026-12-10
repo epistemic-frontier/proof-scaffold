@@ -283,3 +283,36 @@ def test_resume_checks_current_graph_for_edges_in_retained_prefix(
         assert isinstance(diag, DependencyCycleDiagnostic)
         assert (diag.path, diag.rule, diag.offset) == (("A", "B", "A"), "B", 0)
     assert ws.session("A").proof_tokens == ("ax", "identity")
+
+
+def test_patch_counts_keep_repeated_edges_and_isolate_sibling_edits() -> None:
+    from skfd.proof.session import Hole
+
+    source = (
+        b"$c t $. old $a t $. new $a t $. "
+        b"${ x $e t $. y $e t $. join $a t $. $} A $p t $= old old join $."
+    )
+    ws = ProofWorkspace(
+        source,
+        verified_sha256=hashlib.sha256(source).hexdigest(),
+        helpers={"A": {"new"}},
+    )
+    parent = ws.session("A").start_attempt()
+    assert parent.check().status == "accepted_locally"
+    child = parent.fork(revision=0)
+    sibling = parent.fork(revision=0)
+    child.replace_steps(0, 1, (Hole("one", 1, ("t",)),), revision=0)
+    assert child.check().status == "open"
+    child.fill_hole(0, ("new",), revision=1)
+    assert child.check().status == "accepted_locally"
+    assert child._dependencies == {"old", "new", "join"}
+    child.replace_steps(1, 2, ("new",), revision=2)
+    assert child.check().status == "accepted_locally"
+    assert child._dependencies == {"new", "join"}
+    assert sibling.check().status == "accepted_locally"
+    assert sibling._dependencies == {"old", "join"}
+    # Full replacement discards any incremental index.
+    child.replace_steps(0, 3, ("old",), revision=3)
+    assert child.check().status == "accepted_locally"
+    child.commit(revision=4)
+    assert ws._edges["A"] == {"old"}

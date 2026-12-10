@@ -1,0 +1,255 @@
+"""Linux experiment: sealed uint32 seed checkpoints shared by independent workers."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import importlib.util
+import mmap
+import os
+import sys
+from array import array
+from contextlib import contextmanager
+from pathlib import Path
+from typing import BinaryIO, Iterator, Literal, Protocol
+from unittest.mock import patch
+from weakref import WeakKeyDictionary
+
+from skfd.proof.agent_handoff import main
+from skfd.proof.session import Attempt, Diagnostic, LocalResult, ProofSession, Step
+
+MAGIC = b"SKFDCP01"
+# Linux UAPI constants, also used by Python builds without the fcntl aliases.
+ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
+GET_SEALS = getattr(fcntl, "F_GET_SEALS", 1034)
+SEALS = 0x0F  # SEAL | SHRINK | GROW | WRITE
+HEADER_SIZE = len(MAGIC) + 3 * 32
+
+
+def binding(session: ProofSession) -> bytes:
+    return MAGIC + bytes.fromhex(
+        session.environment.digest + session.environment_hash + session.proof_hash
+    )
+
+
+def dictionary(entries: list[str]) -> dict[str, int]:
+    return {name: i for i, name in enumerate(sorted(set(entries)))}
+
+
+def _write_seed(session: ProofSession, stream: BinaryIO) -> None:
+    if sys.byteorder != "little" or array("I").itemsize != 4:
+        raise ValueError("expected little-endian uint32")
+    env = session.environment
+    if session.proof_tokens != env.proof or any(
+        r.disjoint for r in env.imports.values()
+    ):
+        raise ValueError("expected an unedited seed with DV-free imports")
+    parent = session.start_attempt()
+    if parent.check().status != "accepted_locally":
+        raise ValueError("seed rejected")
+    labels = dictionary([*env.hypotheses, *env.imports])
+    symbols = dictionary([*env.constants, *env.variables])
+    proof = array("I", (labels[label] for label in env.proof))
+    formula_offsets, tokens = array("I", [0]), array("I")
+    checkpoint_offsets, ids = array("I", [0]), array("I")
+    interned: dict[tuple[str, ...], int] = {}
+    for position in sorted(parent._points):
+        stack, opened = parent._points[position]
+        if opened:
+            raise ValueError("open checkpoint")
+        for formula in stack:
+            if formula not in interned:
+                interned[formula] = len(interned)
+                tokens.extend(symbols[s] for s in formula)
+                formula_offsets.append(len(tokens))
+            ids.append(interned[formula])
+        checkpoint_offsets.append(len(ids))
+    parts = [proof, formula_offsets, tokens, checkpoint_offsets, ids]
+    offsets = array("I", [len(parts) + 1])
+    for part in parts:
+        offsets.append(offsets[-1] + len(part))
+    stream.write(binding(session))
+    for part in [offsets, *parts]:
+        part.tofile(stream)
+
+
+@contextmanager
+def checkpoint_image(session: ProofSession) -> Iterator[tuple[int, str]]:
+    """Prepare once from a checked seed; the last descriptor/mapping owns its lifetime."""
+    fd = os.memfd_create("skfd-030-checkpoints", os.MFD_ALLOW_SEALING | os.MFD_CLOEXEC)
+    try:
+        with os.fdopen(os.dup(fd), "wb") as stream:
+            _write_seed(session, stream)
+        del session
+        fcntl.fcntl(fd, ADD_SEALS, SEALS)
+        with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as image:
+            digest = hashlib.sha256(image).hexdigest()
+        yield fd, digest
+    finally:
+        os.close(fd)
+
+
+class Kernel(Protocol):
+    def check(
+        self, start: int, stop: int, steps: list[int], warm: bool, suffix: bool
+    ) -> tuple[int, int, tuple[str, int, list[int], list[int]] | None]: ...
+
+
+def attach(
+    module_path: Path, fd: int, digest: str, session: ProofSession, private: bool
+) -> tuple[Kernel, dict[str, int], list[str]]:
+    if fcntl.fcntl(fd, GET_SEALS) & SEALS != SEALS:
+        raise ValueError("unsealed checkpoint image")
+    mapping = mmap.mmap(fd, 0, access=mmap.ACCESS_COPY if private else mmap.ACCESS_READ)
+    if hashlib.sha256(mapping).hexdigest() != digest or mapping[
+        :HEADER_SIZE
+    ] != binding(session):
+        mapping.close()
+        raise ValueError("checkpoint image binding mismatch")
+    if private:
+        # Identical bytes and layout, with a physically private copy of each page.
+        for offset in range(0, len(mapping), mmap.PAGESIZE):
+            mapping[offset] = mapping[offset]
+    words = memoryview(mapping)[HEADER_SIZE:].cast("I").toreadonly()
+    env = session.environment
+    symbols = dictionary([*env.constants, *env.variables])
+    labels = dictionary([*env.hypotheses, *env.imports])
+    rules = []
+    hyps = []
+    for label in labels:
+        hyp = env.hypotheses.get(label)
+        hyps.append([symbols[t] for t in hyp.formula] if hyp else None)
+        rule = env.imports.get(label)
+        if rule and rule.disjoint:
+            raise ValueError("prototype requires DV-free imports")
+        rules.append(
+            (
+                [
+                    (h.kind == "$f", [symbols[t] for t in h.formula])
+                    for h in rule.hypotheses
+                ],
+                [symbols[t] for t in rule.conclusion],
+            )
+            if rule
+            else None
+        )
+    spec = importlib.util.spec_from_file_location("skfd_rpn_experiment", module_path)
+    if not spec or not spec.loader:
+        raise ValueError("cannot load packed kernel")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    kernel = module.PackedKernel(
+        words, hyps, rules, [symbols[t] for t in env.conclusion]
+    )
+    return kernel, labels, list(symbols)
+
+
+@contextmanager
+def shared_replay(
+    extension: Path, images: dict[str, tuple[int, str]], private: bool = False
+) -> Iterator[None]:
+    original = Attempt.replace_steps
+    patches: WeakKeyDictionary[Attempt, tuple[int, int, tuple[Step, ...], bool]] = (
+        WeakKeyDictionary()
+    )
+    warm_parents: WeakKeyDictionary[Attempt, bool] = WeakKeyDictionary()
+    fork = Attempt.fork
+    kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
+
+    def fork_seed(attempt: Attempt, *, revision: int) -> Attempt:
+        if revision or attempt._revision:
+            raise ValueError("prototype forks only independent seed attempts")
+        child = fork(attempt, revision=revision)
+        warm_parents[child] = warm_parents.get(attempt, False)
+        return child
+
+    def replace(
+        attempt: Attempt,
+        start: int,
+        stop: int,
+        steps: tuple[Step, ...],
+        *,
+        revision: int,
+    ) -> int:
+        if (
+            revision
+            or attempt._revision
+            or any(not isinstance(step, str) for step in steps)
+        ):
+            raise ValueError("prototype supports one closed patch per attempt")
+        updated = original(attempt, start, stop, steps, revision=revision)
+        patches[attempt] = start, stop, steps, warm_parents.get(attempt, False)
+        return updated
+
+    def check(attempt: Attempt, budget: int | None) -> LocalResult:
+        session = attempt._session
+        env = session.environment
+        if budget is not None or not attempt._reuse or attempt._base:
+            raise ValueError("prototype requires unbudgeted independent seed attempts")
+        if session not in kernels:
+            fd, digest = images[env.target]
+            kernels[session] = attach(extension, fd, digest, session, private)
+        kernel, labels, symbols = kernels[session]
+        error = None
+        if attempt in patches:
+            start, stop, steps, warm = patches[attempt]
+            encoded = [labels.get(str(step), len(labels)) for step in steps]
+            checked, reused, fault = kernel.check(
+                start, stop, encoded, warm, attempt._reuse_suffix
+            )
+            if fault:
+                code, offset, expected, actual = fault
+                label = (
+                    str(attempt._proof[offset])
+                    if offset < len(attempt._proof)
+                    else env.target
+                )
+                error = Diagnostic(
+                    code,
+                    offset,
+                    label,
+                    tuple(symbols[t] for t in expected),
+                    tuple(symbols[t] for t in actual),
+                )
+        else:
+            # The producer checked the seed while constructing the bound image.
+            checked, reused = 0, len(env.proof)
+            warm_parents[attempt] = True
+        status: Literal["accepted_locally", "rejected"] = (
+            "rejected" if error else "accepted_locally"
+        )
+        return LocalResult(
+            status,
+            env.digest,
+            env.target,
+            attempt._base,
+            attempt._revision,
+            reused,
+            checked,
+            error,
+        )
+
+    with patch.object(Attempt, "fork", fork_seed), patch.object(
+        Attempt, "replace_steps", replace
+    ), patch.object(Attempt, "_check_rpn", check):
+        yield
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--extension", type=Path, required=True)
+    parser.add_argument(
+        "--image",
+        nargs=3,
+        action="append",
+        required=True,
+        metavar=("TARGET", "FD", "SHA256"),
+    )
+    parser.add_argument("--private", action="store_true")
+    parser.add_argument("args", nargs=argparse.REMAINDER)
+    opts = parser.parse_args()
+    with shared_replay(
+        opts.extension, {t: (int(fd), sha) for t, fd, sha in opts.image}, opts.private
+    ):
+        main(opts.args)

@@ -25,3 +25,30 @@ the pinned Task 06 trace. Unsupported inputs fail the experiment.
 The Proof Lab comparison runs the standard JSON stream protocol in fresh
 Python and native workers with suffix reuse enabled. It also integrates the
 original archived repairs in each mode for cold rebuild and dual verification.
+
+## Sealed checkpoint image experiment on Linux
+
+`shared_worker.py` prepares a per-target, little-endian uint32 image from a
+checked seed. The header binds the artifact, checking environment and proof
+digests. Section offsets locate the seed RPN, a deduplicated formula arena
+and stacks of formula IDs at the original 64-step checkpoints and seed end.
+The coordinator seals the memfd against writes, shrink and growth, and sends
+the file descriptor and SHA-256 to each independently launched worker. Each
+worker checks the seals, digest and local session bindings before attachment.
+Closing the last descriptor and mapping releases the image.
+
+A candidate submits one independent closed patch. Rust restores one working
+stack from the nearest prefix checkpoint and compares it directly with mapped
+seed formulas at shifted suffix boundaries. Only the patch and terminal
+counts/diagnostic cross the extension boundary. The immutable seed image is
+shared; substituted formulas, mutable stacks and the worker's rule table
+are private. Python still applies the ordinary workspace and dependency
+checks and materializes the candidate's proof tuple. The experiment covers
+unbudgeted, single-edit attempts on the seed with DV-free imports. It relies
+on a trusted coordinator for the provisional snapshot; release verification
+still cold-rebuilds the artifact and runs the independent verifiers.
+
+Build the same extension as above. The Proof Lab `shared_checkpoints.py`
+runner creates and passes the descriptors. Its private-image control maps
+the same sealed file copy-on-write and dirties one byte on every page
+before timing, preserving all bytes while preventing physical page sharing.

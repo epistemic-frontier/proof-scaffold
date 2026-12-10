@@ -701,11 +701,11 @@ selected patches in reverse order and verifies one artifact.
 
 | Target | Full / window packet bytes | Full / patch reply bytes | Steps for deletion / replacement | Warm median (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| dc_parity_table | 329684 / 19126 | 310986 / 371 | 62 / 63 | 4.59 |
+| dc_parity_table | 329684 / 19126 | 310986 / 371 | 62 / 63 | 5.11 |
 | dc_payer_bijection_table | 327784 / 24824 | 303397 / 380 | 22 / 23 | 5.25 |
 
 Sizes use compact sorted JSON. The packet retains the complete target
 statement, including the large table conclusion. The local run's first
-feedback took 530 and 521 ms respectively. This is a scripted suffix-edit
+feedback took 525 and 520 ms respectively. This is a scripted suffix-edit
 experiment. The regression policies preserve the locked control's axioms and
 six exported frames; formal policy approval remains with Proof Lab.

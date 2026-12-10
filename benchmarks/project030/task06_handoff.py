@@ -29,6 +29,7 @@ def run(artifact: Path, knife: Path, out: Path) -> None:
     if hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError("expected the locked Proof Lab control")
     out.mkdir(parents=True, exist_ok=False)
+    (out / "seed.mm").write_bytes(data)
     # Regression policies preserve the pinned control's frames. Governance
     # approval of an axiom set is a separate Proof Lab responsibility.
     axioms, exports = [], []
@@ -51,7 +52,7 @@ def run(artifact: Path, knife: Path, out: Path) -> None:
     (out / "exports.policy").write_text("\n".join(exports))
     manifest = {
         "schema": "skfd.agent-task.v1",
-        "base": str(artifact.resolve()),
+        "base": "seed.mm",
         "base_sha256": DIGEST,
         "approved_axioms": "axioms.policy",
         "expected_exports": "exports.policy",

@@ -543,3 +543,26 @@ each ticket, a 32-ticket window and both verdict caches disabled. In three
 local runs, five tickets started and 27 expired each time. Resubmitting the
 expired patches without a deadline reproduced all 32 control verdicts and
 diagnostics. These counts depend on dispatch timing.
+
+### Bounding RPN work after dispatch
+
+Set `max_checked_steps` on `CandidateQueue.submit` to cap the number of RPN
+steps actually checked for that ticket. The queue wait budget is independent.
+Prefix reuse and valid cache hits cost zero RPN steps. A check can return a
+valid diagnostic or completed verdict on its last allowed step. If more
+steps are required, dispatch consumes the ticket and raises
+`CandidateStepLimit` with `ticket`, `parent_revision`, `checked_steps` and
+the zero-based `next_offset`. The child is rolled back; retry by resubmitting.
+The limit counts steps, so the time spent in an individual substitution,
+hashing, or dependency graph check can vary.
+
+For a retained attempt, `attempt.check(max_checked_steps=n)` raises
+`ProofStepLimit` on exhaustion. With prefix reuse enabled the next call on
+that attempt continues at its checkpoint; edits before that position
+invalidate it. A partial check cannot be committed or fill a verdict cache.
+
+On the 32 distinct `minimp-syllsimp` candidates from the edited snapshot,
+with parent checkpoints seeded and both verdict caches disabled, 256 steps
+per ticket completed four checks and stopped 28. The initial pass executed
+7,530 steps including partial checks (40,472 with no cap). Resubmitting the
+28 stopped patches without a cap recovered all control verdicts and diagnostics.

@@ -6,7 +6,14 @@ from collections import OrderedDict
 from dataclasses import dataclass, replace
 from time import monotonic_ns
 
-from .session import Attempt, LocalProofCache, LocalResult, Step
+from .session import (
+    Attempt,
+    LocalProofCache,
+    LocalResult,
+    ProofStepLimit,
+    Step,
+    _validate_step_limit,
+)
 
 
 @dataclass(frozen=True)
@@ -33,11 +40,19 @@ class QueueWaitExpired(TimeoutError):
         )
 
 
+class CandidateStepLimit(ProofStepLimit):
+    def __init__(self, ticket: int, parent_revision: int, limit: ProofStepLimit):
+        super().__init__(limit.checked_steps, limit.next_offset)
+        self.ticket = ticket
+        self.parent_revision = parent_revision
+
+
 @dataclass(frozen=True)
 class _PendingCandidate:
     patch: tuple[int, int, tuple[Step, ...]]
     submitted_ns: int
     budget_ns: int | None
+    max_checked_steps: int | None
 
 
 class CandidateQueue:
@@ -81,8 +96,10 @@ class CandidateQueue:
         steps: tuple[Step, ...],
         *,
         max_queue_wait_ns: int | None = None,
+        max_checked_steps: int | None = None,
     ) -> int:
         """Optionally limit monotonic time from submission to dispatch, including lock wait."""
+        _validate_step_limit(max_checked_steps)
         if max_queue_wait_ns is not None and (
             type(max_queue_wait_ns) is not int or max_queue_wait_ns < 0
         ):
@@ -96,7 +113,10 @@ class CandidateQueue:
                 raise OverflowError("candidate queue is full")
             ticket = self._next_ticket
             self._pending[ticket] = _PendingCandidate(
-                (start, stop, tuple(steps)), submitted_ns, max_queue_wait_ns
+                (start, stop, tuple(steps)),
+                submitted_ns,
+                max_queue_wait_ns,
+                max_checked_steps,
             )
             self._next_ticket += 1
             return ticket
@@ -139,7 +159,9 @@ class CandidateQueue:
                         replace(previous, checked_steps=0, reused_steps=0),
                         True,
                     )
-                result, shared_hit = child._check_with_cache(self._shared_cache)
+                result, shared_hit = child._check_with_cache(
+                    self._shared_cache, candidate.max_checked_steps
+                )
                 if self._cache_size:
                     self._results[key] = result
                     if len(self._results) > self._cache_size:
@@ -147,5 +169,7 @@ class CandidateQueue:
                 return ScheduledResult(
                     ticket, self._revision, result, False, shared_hit
                 )
+            except ProofStepLimit as error:
+                raise CandidateStepLimit(ticket, self._revision, error) from error
             finally:
                 child.rollback()

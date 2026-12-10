@@ -69,6 +69,22 @@ class LocalResult:
     diagnostic: Diagnostic | None = None
 
 
+class ProofStepLimit(RuntimeError):
+    """Local RPN checking stopped immediately before next_offset."""
+
+    def __init__(self, checked_steps: int, next_offset: int):
+        self.checked_steps = checked_steps
+        self.next_offset = next_offset
+        super().__init__(
+            f"RPN step budget exhausted after {checked_steps} steps at offset {next_offset}"
+        )
+
+
+def _validate_step_limit(limit: int | None) -> None:
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("expected a nonnegative integer RPN step budget")
+
+
 class LocalProofCache:
     """Bounded in-process LRU of closed RPN checks, shareable across snapshots."""
 
@@ -79,7 +95,9 @@ class LocalProofCache:
         self._entries: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._lock = Lock()
 
-    def _check_rpn(self, attempt: Attempt) -> tuple[LocalResult, bool]:
+    def _check_rpn(
+        self, attempt: Attempt, max_checked_steps: int | None
+    ) -> tuple[LocalResult, bool]:
         # The caller holds the session lock. Do not serialize stack checking
         # across unrelated sessions sharing this cache.
         env = attempt._session._env
@@ -96,7 +114,7 @@ class LocalProofCache:
                     len(attempt._proof),
                     0,
                 ), True
-        result = attempt._check_rpn()
+        result = attempt._check_rpn(max_checked_steps)
         if result.status == "accepted_locally":
             with self._lock:
                 self._entries[key] = None
@@ -336,7 +354,7 @@ class Attempt:
                 offset, offset + 1, replacement, revision=revision
             )
 
-    def _check_rpn(self) -> LocalResult:
+    def _check_rpn(self, max_checked_steps: int | None) -> LocalResult:
         env = self._session._env
         start = max(self._points)
         values, opened = self._points[start]
@@ -344,7 +362,10 @@ class Attempt:
         status: Literal["accepted_locally", "rejected", "open"] = "accepted_locally"
         error = None
         count = 0
-        for i in range(start, len(self._proof)):
+        stop = len(self._proof)
+        if max_checked_steps is not None:
+            stop = min(stop, start + max_checked_steps)
+        for i in range(start, stop):
             step = self._proof[i]
             count += 1
             if isinstance(step, Hole):
@@ -373,6 +394,13 @@ class Attempt:
             if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
                 self._points[i + 1] = (tuple(stack), opened)
         else:
+            if stop < len(self._proof):
+                if self._reuse and count:
+                    # Keep regular checkpoints plus the latest budget boundary.
+                    if start % 64:
+                        del self._points[start]
+                    self._points[stop] = (tuple(stack), opened)
+                raise ProofStepLimit(count, stop)
             if stack != [env.conclusion]:
                 status = "rejected"
                 code = "final_stack_size" if len(stack) != 1 else "conclusion_mismatch"
@@ -396,8 +424,14 @@ class Attempt:
             error,
         )
 
-    def check(self, *, cache: LocalProofCache | None = None) -> LocalResult:
-        result, _ = self._check_with_cache(cache)
+    def check(
+        self,
+        *,
+        cache: LocalProofCache | None = None,
+        max_checked_steps: int | None = None,
+    ) -> LocalResult:
+        _validate_step_limit(max_checked_steps)
+        result, _ = self._check_with_cache(cache, max_checked_steps)
         return result
 
     def _cycle_diagnostic(
@@ -412,13 +446,16 @@ class Attempt:
         )
 
     def _check_with_cache(
-        self, cache: LocalProofCache | None
+        self, cache: LocalProofCache | None, max_checked_steps: int | None
     ) -> tuple[LocalResult, bool]:
         with self._session._lock:
             self._require_current(self._revision)
             env = self._session._env
+            self._result = None
             result, shared_hit = (
-                (self._check_rpn(), False) if cache is None else cache._check_rpn(self)
+                (self._check_rpn(max_checked_steps), False)
+                if cache is None
+                else cache._check_rpn(self, max_checked_steps)
             )
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":

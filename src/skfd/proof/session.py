@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from threading import RLock
+from collections import OrderedDict
+from dataclasses import dataclass, replace
+from threading import Lock, RLock
 from typing import TYPE_CHECKING, Literal, cast
 
 from .slice import Formula, TheoremAnchors, TheoremSlice, fingerprint
@@ -61,6 +62,43 @@ class LocalResult:
     reused_steps: int
     checked_steps: int
     diagnostic: Diagnostic | None = None
+
+
+class LocalProofCache:
+    """Bounded in-process LRU of closed RPN checks, shareable across snapshots."""
+
+    def __init__(self, capacity: int):
+        if capacity < 1:
+            raise ValueError("expected positive local proof cache capacity")
+        self._capacity = capacity
+        self._entries: OrderedDict[tuple[str, str], None] = OrderedDict()
+        self._lock = Lock()
+
+    def _check_rpn(self, attempt: Attempt) -> LocalResult:
+        # The caller holds the session lock. Do not serialize stack checking
+        # across unrelated sessions sharing this cache.
+        env = attempt._session._env
+        key = (env.environment_hash, _proof_hash(attempt._proof))
+        with self._lock:
+            if key in self._entries:
+                self._entries.move_to_end(key)
+                return LocalResult(
+                    "accepted_locally",
+                    env.digest,
+                    env.target,
+                    attempt._base,
+                    attempt._revision,
+                    len(attempt._proof),
+                    0,
+                )
+        result = attempt._check_rpn()
+        if result.status == "accepted_locally":
+            with self._lock:
+                self._entries[key] = None
+                self._entries.move_to_end(key)
+                if len(self._entries) > self._capacity:
+                    self._entries.popitem(last=False)
+        return result
 
 
 def _substitute(expr: Formula, subst: dict[str, Formula]) -> Formula:
@@ -293,81 +331,87 @@ class Attempt:
                 offset, offset + 1, replacement, revision=revision
             )
 
-    def check(self) -> LocalResult:
+    def _check_rpn(self) -> LocalResult:
+        env = self._session._env
+        start = max(self._points)
+        values, opened = self._points[start]
+        stack = list(values)
+        status: Literal["accepted_locally", "rejected", "open"] = "accepted_locally"
+        error = None
+        count = 0
+        for i in range(start, len(self._proof)):
+            step = self._proof[i]
+            count += 1
+            if isinstance(step, Hole):
+                opened = True
+                expr = step.expected
+                if expr is None:
+                    status = "open"
+                    error = Diagnostic("unresolved_hole", i, step.tag)
+                    break
+                typed = {
+                    h.formula[1] for h in env.hypotheses.values() if h.kind == "$f"
+                }
+                if (
+                    not expr
+                    or expr[0] not in env.constants
+                    or any(t not in typed and t not in env.constants for t in expr)
+                ):
+                    error = Diagnostic("invalid_hole_formula", i, step.tag)
+                else:
+                    stack.append(expr)
+            else:
+                error = _advance(env, step, stack, i)
+            if error:
+                status = "rejected"
+                break
+            if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
+                self._points[i + 1] = (tuple(stack), opened)
+        else:
+            if stack != [env.conclusion]:
+                status = "rejected"
+                code = "final_stack_size" if len(stack) != 1 else "conclusion_mismatch"
+                error = Diagnostic(
+                    code,
+                    len(self._proof),
+                    env.target,
+                    env.conclusion,
+                    stack[-1] if stack else (),
+                )
+            elif opened:
+                status = "open"
+        return LocalResult(
+            status,
+            env.digest,
+            env.target,
+            self._base,
+            self._revision,
+            start,
+            count,
+            error,
+        )
+
+    def check(self, *, cache: LocalProofCache | None = None) -> LocalResult:
         with self._session._lock:
             self._require_current(self._revision)
             env = self._session._env
-            start = max(self._points)
-            values, opened = self._points[start]
-            stack = list(values)
-            status: Literal["accepted_locally", "rejected", "open"] = "accepted_locally"
-            error = None
-            count = 0
-            for i in range(start, len(self._proof)):
-                step = self._proof[i]
-                count += 1
-                if isinstance(step, Hole):
-                    opened = True
-                    expr = step.expected
-                    if expr is None:
-                        status = "open"
-                        error = Diagnostic("unresolved_hole", i, step.tag)
-                        break
-                    typed = {
-                        h.formula[1] for h in env.hypotheses.values() if h.kind == "$f"
-                    }
-                    if (
-                        not expr
-                        or expr[0] not in env.constants
-                        or any(t not in typed and t not in env.constants for t in expr)
-                    ):
-                        error = Diagnostic("invalid_hole_formula", i, step.tag)
-                    else:
-                        stack.append(expr)
-                else:
-                    error = _advance(env, step, stack, i)
-                if error:
-                    status = "rejected"
-                    break
-                if self._reuse and ((i + 1) % 64 == 0 or i + 1 == len(self._proof)):
-                    self._points[i + 1] = (tuple(stack), opened)
-            else:
-                if stack != [env.conclusion]:
-                    status = "rejected"
-                    code = (
-                        "final_stack_size" if len(stack) != 1 else "conclusion_mismatch"
-                    )
-                    error = Diagnostic(
-                        code,
-                        len(self._proof),
-                        env.target,
-                        env.conclusion,
-                        stack[-1] if stack else (),
-                    )
-                elif opened:
-                    status = "open"
+            result = self._check_rpn() if cache is None else cache._check_rpn(self)
             workspace = self._session._workspace
-            if workspace is not None and status == "accepted_locally":
+            if workspace is not None and result.status == "accepted_locally":
                 self._dependencies = frozenset(
                     s for s in self._proof if isinstance(s, str) and s in env.imports
                 )
                 cycle = workspace._cycle_edge(env.target, self._dependencies)
                 if cycle is not None:
-                    status = "rejected"
-                    error = Diagnostic(
-                        "dependency_cycle", self._proof.index(cycle), cycle
+                    result = replace(
+                        result,
+                        status="rejected",
+                        diagnostic=Diagnostic(
+                            "dependency_cycle", self._proof.index(cycle), cycle
+                        ),
                     )
-            self._result = LocalResult(
-                status,
-                env.digest,
-                env.target,
-                self._base,
-                self._revision,
-                start,
-                count,
-                error,
-            )
-            return self._result
+            self._result = result
+            return result
 
     def commit(self, *, revision: int) -> None:
         """Publish only to this local session, never to a release artifact."""

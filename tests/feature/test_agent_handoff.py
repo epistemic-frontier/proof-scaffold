@@ -285,11 +285,21 @@ def test_window_checks_bind_seed_and_policies(
         h.apply(response, commit=False)
 
 
-def test_stream_recovers_after_invalid_input(task: Path) -> None:
+@pytest.mark.parametrize("reuse_suffix", [False, True])
+def test_stream_recovers_after_invalid_input(task: Path, reuse_suffix: bool) -> None:
     import subprocess
     import sys
 
-    write(task, json.loads(task.read_bytes()) | {"proof_windows": {"A": [0, 1]}})
+    seed = task.parent / "seed"
+    base = seed.read_bytes().replace(
+        b"A $p t $= old $.", b"A $p t $= old " + b"step " * 192 + b"$."
+    )
+    seed.write_bytes(base)
+    write(
+        task,
+        json.loads(task.read_bytes())
+        | {"base_sha256": sha(base), "proof_windows": {"A": [0, 1]}},
+    )
     template = agent.Handoff.load(task).packet("A")["response_template"]
     response = template | {
         "replace_steps": {"start": 0, "stop": 1, "steps": ["new", "step"]}
@@ -310,6 +320,7 @@ def test_stream_recovers_after_invalid_input(task: Path) -> None:
             "check-stream",
             str(task),
             "A",
+            *(["--reuse-suffix"] if reuse_suffix else []),
         ],
         input="\n".join(lines),
         text=True,
@@ -325,3 +336,5 @@ def test_stream_recovers_after_invalid_input(task: Path) -> None:
         "accepted_locally",
     ]
     assert feedback[2]["diagnostic"]["code"] == "stack_underflow"
+    assert feedback[3]["checked_steps"] == (65 if reuse_suffix else 194)
+    assert feedback[3]["reused_steps"] + feedback[3]["checked_steps"] == 194

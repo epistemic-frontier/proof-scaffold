@@ -13,11 +13,17 @@ from array import array
 from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, Iterator, Literal, Protocol
-from unittest.mock import patch
-from weakref import WeakKeyDictionary
 
 from skfd.proof.agent_handoff import main
-from skfd.proof.session import Attempt, Diagnostic, LocalResult, ProofSession, Step
+from skfd.proof.session import (
+    Attempt,
+    Diagnostic,
+    LocalResult,
+    ProofSession,
+    Step,
+    _ProofSplice,
+    attempt_backend,
+)
 
 MAGIC = b"SKFDCP01"
 # Linux UAPI constants, also used by Python builds without the fcntl aliases.
@@ -147,92 +153,97 @@ def attach(
 
 @contextmanager
 def shared_replay(
-    extension: Path, images: dict[str, tuple[int, str]], private: bool = False
+    extension: Path,
+    images: dict[str, tuple[int, str]],
+    private: bool = False,
+    *,
+    eager: bool = False,
 ) -> Iterator[None]:
-    original = Attempt.replace_steps
-    patches: WeakKeyDictionary[Attempt, tuple[int, int, tuple[Step, ...], bool]] = (
-        WeakKeyDictionary()
-    )
-    warm_parents: WeakKeyDictionary[Attempt, bool] = WeakKeyDictionary()
-    fork = Attempt.fork
     kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
 
-    def fork_seed(attempt: Attempt, *, revision: int) -> Attempt:
-        if revision or attempt._revision:
-            raise ValueError("prototype forks only independent seed attempts")
-        child = fork(attempt, revision=revision)
-        warm_parents[child] = warm_parents.get(attempt, False)
-        return child
+    class PackedAttempt(Attempt):
+        warm = False
+        edit: _ProofSplice | None = None
 
-    def replace(
-        attempt: Attempt,
-        start: int,
-        stop: int,
-        steps: tuple[Step, ...],
-        *,
-        revision: int,
-    ) -> int:
-        if (
-            revision
-            or attempt._revision
-            or any(not isinstance(step, str) for step in steps)
-        ):
-            raise ValueError("prototype supports one closed patch per attempt")
-        updated = original(attempt, start, stop, steps, revision=revision)
-        patches[attempt] = start, stop, steps, warm_parents.get(attempt, False)
-        return updated
+        def fork(self, *, revision: int) -> Attempt:
+            if revision or self._revision:
+                raise ValueError("prototype forks only independent seed attempts")
+            child = super().fork(revision=revision)
+            assert isinstance(child, PackedAttempt)
+            child.warm = self.warm
+            return child
 
-    def check(attempt: Attempt, budget: int | None) -> LocalResult:
-        session = attempt._session
-        env = session.environment
-        if budget is not None or not attempt._reuse or attempt._base:
-            raise ValueError("prototype requires unbudgeted independent seed attempts")
-        if session not in kernels:
-            fd, digest = images[env.target]
-            kernels[session] = attach(extension, fd, digest, session, private)
-        kernel, labels, symbols = kernels[session]
-        error = None
-        if attempt in patches:
-            start, stop, steps, warm = patches[attempt]
-            encoded = [labels.get(str(step), len(labels)) for step in steps]
-            checked, reused, fault = kernel.check(
-                start, stop, encoded, warm, attempt._reuse_suffix
+        def replace_steps(
+            self, start: int, stop: int, steps: tuple[Step, ...], *, revision: int
+        ) -> int:
+            with self._session._lock:
+                self._require_current(revision)
+                if revision or any(not isinstance(step, str) for step in steps):
+                    raise ValueError("prototype supports one closed patch per attempt")
+                base = self._proof
+                if not 0 <= start <= stop <= len(base):
+                    raise ValueError("invalid patch range")
+                edit = _ProofSplice(base, start, stop, steps)
+                if eager:
+                    super().replace_steps(start, stop, steps, revision=revision)
+                else:
+                    self._update_import_counts(base, start, stop, steps, len(edit))
+                    self._proof_data = edit
+                    self._cached_proof_hash = None
+                    self._revision += 1
+                    self._result = None
+                self.edit = edit
+                return self._revision
+
+        def _check_rpn(self, max_checked_steps: int | None) -> LocalResult:
+            session = self._session
+            env = session.environment
+            if max_checked_steps is not None or not self._reuse or self._base:
+                raise ValueError(
+                    "prototype requires unbudgeted independent seed attempts"
+                )
+            if session not in kernels:
+                fd, digest = images[env.target]
+                kernels[session] = attach(extension, fd, digest, session, private)
+            kernel, labels, symbols = kernels[session]
+            error = None
+            if self.edit is not None:
+                edit = self.edit
+                encoded = [labels.get(str(step), len(labels)) for step in edit.steps]
+                checked, reused, fault = kernel.check(
+                    edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
+                )
+                if fault:
+                    code, offset, expected, actual = fault
+                    label = (
+                        str(edit.step_at(offset)) if offset < len(edit) else env.target
+                    )
+                    error = Diagnostic(
+                        code,
+                        offset,
+                        label,
+                        tuple(symbols[t] for t in expected),
+                        tuple(symbols[t] for t in actual),
+                    )
+            else:
+                # The producer checked the seed while constructing the bound image.
+                checked, reused = 0, len(env.proof)
+                self.warm = True
+            status: Literal["accepted_locally", "rejected"] = (
+                "rejected" if error else "accepted_locally"
             )
-            if fault:
-                code, offset, expected, actual = fault
-                label = (
-                    str(attempt._proof[offset])
-                    if offset < len(attempt._proof)
-                    else env.target
-                )
-                error = Diagnostic(
-                    code,
-                    offset,
-                    label,
-                    tuple(symbols[t] for t in expected),
-                    tuple(symbols[t] for t in actual),
-                )
-        else:
-            # The producer checked the seed while constructing the bound image.
-            checked, reused = 0, len(env.proof)
-            warm_parents[attempt] = True
-        status: Literal["accepted_locally", "rejected"] = (
-            "rejected" if error else "accepted_locally"
-        )
-        return LocalResult(
-            status,
-            env.digest,
-            env.target,
-            attempt._base,
-            attempt._revision,
-            reused,
-            checked,
-            error,
-        )
+            return LocalResult(
+                status,
+                env.digest,
+                env.target,
+                self._base,
+                self._revision,
+                reused,
+                checked,
+                error,
+            )
 
-    with patch.object(Attempt, "fork", fork_seed), patch.object(
-        Attempt, "replace_steps", replace
-    ), patch.object(Attempt, "_check_rpn", check):
+    with attempt_backend(PackedAttempt):
         yield
 
 
@@ -246,10 +257,18 @@ if __name__ == "__main__":
         required=True,
         metavar=("TARGET", "FD", "SHA256"),
     )
+    parser.add_argument(
+        "--eager",
+        action="store_true",
+        help="materialize each edit as a benchmark control",
+    )
     parser.add_argument("--private", action="store_true")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     opts = parser.parse_args()
     with shared_replay(
-        opts.extension, {t: (int(fd), sha) for t, fd, sha in opts.image}, opts.private
+        opts.extension,
+        {t: (int(fd), sha) for t, fd, sha in opts.image},
+        opts.private,
+        eager=opts.eager,
     ):
         main(opts.args)

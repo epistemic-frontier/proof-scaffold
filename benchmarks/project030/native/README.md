@@ -77,3 +77,12 @@ The range belongs to a single attempt. Python still assembles and encodes
 the interval spanning the earliest and latest edits, which costs more for
 widely separated changes. The API supports closed, unbudgeted edits on an
 uncommitted seed attempt with DV-free imports.
+
+Use `shared_replay(..., revisions="resume", history_size=4)` to keep up to
+four verified ranges on each attempt. The default retains one. Each record
+stores the two matching offsets and the end of the unchanged interval.
+Stacks remain in the sealed image. Every edit clips or discards all affected
+records, even when two edits arrive between checks. Replay starts at the
+furthest valid mapped checkpoint. With larger capacities, an already covered
+match consumes no new slot, and the oldest remaining record is evicted when
+the configured count is exceeded.

@@ -97,7 +97,7 @@ def checkpoint_image(session: ProofSession) -> Iterator[tuple[int, str]]:
         os.close(fd)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SeedTail:
     # At (begin, seed_begin) both stacks are identical. The subsequent RPN
     # tokens agree through end (exclusive). Earlier edits invalidate this range.
@@ -108,7 +108,16 @@ class SeedTail:
     def before_edit(self, start: int) -> SeedTail | None:
         if start < self.begin:
             return None
-        return SeedTail(self.begin, self.seed_begin, min(self.end, start))
+        if start >= self.end:
+            return self
+        return SeedTail(self.begin, self.seed_begin, start)
+
+    def covers(self, other: SeedTail) -> bool:
+        return (
+            self.begin <= other.begin
+            and self.end >= other.end
+            and self.seed_begin - self.begin == other.seed_begin - other.begin
+        )
 
     def last_checkpoint(self) -> tuple[int, int]:
         distance = (self.end - self.begin) // 64 * 64
@@ -191,14 +200,19 @@ def shared_replay(
     *,
     eager: bool = False,
     revisions: Literal["seed", "resume"] | None = None,
+    history_size: int = 1,
 ) -> Iterator[None]:
+    if type(history_size) is not int or history_size < 1:
+        raise ValueError("history_size must be a positive integer")
+    if history_size != 1 and revisions != "resume":
+        raise ValueError("checkpoint history requires resume mode")
     if eager and revisions is not None:
         raise ValueError("eager control only supports independent candidates")
     kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
 
     class PackedAttempt(Attempt):
         warm = False
-        verified_tail: SeedTail | None = None
+        verified_tails: tuple[SeedTail, ...] = ()
         edit: _ProofSplice | None = None
 
         def fork(self, *, revision: int) -> Attempt:
@@ -228,8 +242,12 @@ def shared_replay(
                     if isinstance(base, _ProofSplice)
                     else _ProofSplice(base, start, stop, steps)
                 )
-                if self.verified_tail is not None:
-                    self.verified_tail = self.verified_tail.before_edit(start)
+                if self.verified_tails:
+                    self.verified_tails = tuple(
+                        prefix
+                        for tail in self.verified_tails
+                        if (prefix := tail.before_edit(start)) is not None
+                    )
                 if eager:
                     super().replace_steps(start, stop, steps, revision=revision)
                 else:
@@ -261,10 +279,9 @@ def shared_replay(
                         edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
                     )
                 else:
-                    resume = (
-                        self.verified_tail.last_checkpoint()
-                        if self.verified_tail
-                        else None
+                    resume = max(
+                        (tail.last_checkpoint() for tail in self.verified_tails),
+                        default=None,
                     )
                     checked, reused, fault, matched = kernel.check_revision(
                         edit.start,
@@ -276,9 +293,15 @@ def shared_replay(
                     )
                     if revisions == "resume" and matched is not None:
                         delta = len(edit) - len(edit.base)
-                        self.verified_tail = SeedTail(
-                            matched + delta, matched, len(edit)
-                        )
+                        new = SeedTail(matched + delta, matched, len(edit))
+                        if history_size == 1:
+                            self.verified_tails = (new,)
+                        elif not any(tail.covers(new) for tail in self.verified_tails):
+                            # Keep distinct certified ranges in insertion order.
+                            kept = tuple(
+                                t for t in self.verified_tails if not new.covers(t)
+                            )
+                            self.verified_tails = (kept + (new,))[-history_size:]
                 if fault:
                     code, offset, expected, actual = fault
                     label = (

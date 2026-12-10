@@ -166,3 +166,70 @@ def test_shared_hit_rechecks_graph_after_queue_verdict_invalidation() -> None:
     assert (
         stale.result.diagnostic and stale.result.diagnostic.code == "dependency_cycle"
     )
+
+
+@pytest.mark.parametrize("cache_size", [0, 1])
+def test_queue_wait_expiry_precedes_fork_and_cached_verdict(
+    monkeypatch: pytest.MonkeyPatch, cache_size: int
+) -> None:
+    from skfd.proof import scheduler
+    from skfd.proof.session import LocalProofCache
+
+    now = 100
+    monkeypatch.setattr(scheduler, "monotonic_ns", lambda: now)
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(
+        parent,
+        revision=0,
+        max_pending=2,
+        cache_size=cache_size,
+        shared_cache=LocalProofCache(1),
+    )
+    queue.submit(0, 0, ())
+    assert queue.run_next().result.status == "accepted_locally"
+    expired = queue.submit(0, 0, (), max_queue_wait_ns=10)
+    live = queue.submit(0, 0, (), max_queue_wait_ns=11)
+    now += 10
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            parent, "fork", lambda **_: pytest.fail("expired ticket reached fork")
+        )
+        with pytest.raises(scheduler.QueueWaitExpired) as error:
+            queue.run_next()
+    assert (
+        error.value.ticket,
+        error.value.parent_revision,
+        error.value.budget_ns,
+        error.value.waited_ns,
+    ) == (expired, 0, 10, 10)
+    assert not queue.cancel(expired)
+    result = queue.run_next()
+    assert result.ticket == live and result.result.status == "accepted_locally"
+    assert queue.run_next() is None
+
+
+def test_queue_wait_budget_cancellation_and_stale_revision() -> None:
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=0)
+    with pytest.raises(ValueError, match="budget"):
+        queue.submit(0, 0, (), max_queue_wait_ns=-1)
+    first = queue.submit(0, 0, (), max_queue_wait_ns=0)
+    assert first == 0 and queue.cancel(first) and queue.run_next() is None
+    queue.submit(0, 0, (), max_queue_wait_ns=0)
+    parent.rollback()
+    with pytest.raises(ValueError, match="stale"):
+        queue.run_next()
+
+
+def test_wait_budget_stops_at_dispatch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from skfd.proof import scheduler
+
+    parent = ProofSession(environment()).start_attempt()
+    queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=0)
+    # Exactly two clock reads, one at submission and one at dispatch.
+    ticks = iter([100, 109])
+    monkeypatch.setattr(scheduler, "monotonic_ns", lambda: next(ticks))
+    queue.submit(0, 0, (), max_queue_wait_ns=10)
+    assert queue.run_next().result.status == "accepted_locally"
+    queue.submit(0, 0, ())
+    assert queue.run_next().result.status == "accepted_locally"

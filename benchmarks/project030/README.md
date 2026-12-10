@@ -520,3 +520,26 @@ all four configurations.
 The primed cache had 35 hits per 160 deliveries. In the primed burst run,
 submission-to-dispatch p95 was 58.08 ms on the serial queue. These timings
 characterize this candidate order and host; they are not a release threshold.
+
+### Dropping candidates whose queue wait budget expired
+
+`CandidateQueue.submit(..., max_queue_wait_ns=10_000_000)` gives that ticket
+10 ms from entry into submission to the start of dispatch. The budget uses a
+monotonic clock and includes lock wait. At or beyond the deadline,
+`run_next()` consumes that ticket and raises `QueueWaitExpired` before forking
+an attempt or consulting either cache. The exception exposes `ticket`,
+`parent_revision`, `budget_ns` and `waited_ns`. A caller draining a batch
+can record the expiry and continue with the next ticket. Cancellation still
+removes a waiting ticket; the parent revision check still runs first.
+
+Expiry is a scheduling outcome with no local proof verdict. An expired
+candidate can be submitted again. Omit the budget for unlimited queue wait;
+a zero budget expires immediately on dispatch. A check that starts within
+budget runs to completion, so this option does not bound total feedback time.
+
+On the edited `minimp-syllsimp` snapshot above, seed the parent checkpoints
+and submit the 32 distinct `workload` edits in order, with a 10 ms budget on
+each ticket, a 32-ticket window and both verdict caches disabled. In three
+local runs, five tickets started and 27 expired each time. Resubmitting the
+expired patches without a deadline reproduced all 32 control verdicts and
+diagnostics. These counts depend on dispatch timing.

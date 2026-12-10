@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass, replace
+from time import monotonic_ns
 
 from .session import Attempt, LocalProofCache, LocalResult, Step
 
@@ -15,6 +16,28 @@ class ScheduledResult:
     result: LocalResult
     cache_hit: bool
     shared_cache_hit: bool = False
+
+
+class QueueWaitExpired(TimeoutError):
+    """The ticket was consumed before its proof check began."""
+
+    def __init__(
+        self, ticket: int, parent_revision: int, budget_ns: int, waited_ns: int
+    ):
+        self.ticket = ticket
+        self.parent_revision = parent_revision
+        self.budget_ns = budget_ns
+        self.waited_ns = waited_ns
+        super().__init__(
+            f"ticket {ticket} exceeded its queue wait budget ({waited_ns} >= {budget_ns} ns)"
+        )
+
+
+@dataclass(frozen=True)
+class _PendingCandidate:
+    patch: tuple[int, int, tuple[Step, ...]]
+    submitted_ns: int
+    budget_ns: int | None
 
 
 class CandidateQueue:
@@ -48,12 +71,23 @@ class CandidateQueue:
         self._shared_cache = shared_cache
         self._graph_version = -1
         self._next_ticket = 0
-        self._pending: OrderedDict[int, tuple[int, int, tuple[Step, ...]]] = (
-            OrderedDict()
-        )
+        self._pending: OrderedDict[int, _PendingCandidate] = OrderedDict()
         self._results: OrderedDict[tuple[Step, ...], LocalResult] = OrderedDict()
 
-    def submit(self, start: int, stop: int, steps: tuple[Step, ...]) -> int:
+    def submit(
+        self,
+        start: int,
+        stop: int,
+        steps: tuple[Step, ...],
+        *,
+        max_queue_wait_ns: int | None = None,
+    ) -> int:
+        """Optionally limit monotonic time from submission to dispatch, including lock wait."""
+        if max_queue_wait_ns is not None and (
+            type(max_queue_wait_ns) is not int or max_queue_wait_ns < 0
+        ):
+            raise ValueError("expected a nonnegative integer queue wait budget in ns")
+        submitted_ns = monotonic_ns() if max_queue_wait_ns is not None else 0
         with self._lock:
             self._parent._require_current(self._revision)
             if not 0 <= start <= stop <= len(self._parent._proof):
@@ -61,7 +95,9 @@ class CandidateQueue:
             if len(self._pending) >= self._max_pending:
                 raise OverflowError("candidate queue is full")
             ticket = self._next_ticket
-            self._pending[ticket] = (start, stop, tuple(steps))
+            self._pending[ticket] = _PendingCandidate(
+                (start, stop, tuple(steps)), submitted_ns, max_queue_wait_ns
+            )
             self._next_ticket += 1
             return ticket
 
@@ -74,10 +110,16 @@ class CandidateQueue:
             self._parent._require_current(self._revision)
             if not self._pending:
                 return None
-            ticket, patch = self._pending.popitem(last=False)
+            ticket, candidate = self._pending.popitem(last=False)
+            if candidate.budget_ns is not None:
+                waited = monotonic_ns() - candidate.submitted_ns
+                if waited >= candidate.budget_ns:
+                    raise QueueWaitExpired(
+                        ticket, self._revision, candidate.budget_ns, waited
+                    )
             child = self._parent.fork(revision=self._revision)
             try:
-                child.replace_steps(*patch, revision=0)
+                child.replace_steps(*candidate.patch, revision=0)
                 # Distinct descriptions of the same edit have the same complete
                 # RPN tuple. Hole tag, revision and formula participate in equality.
                 workspace = self._parent._session._workspace

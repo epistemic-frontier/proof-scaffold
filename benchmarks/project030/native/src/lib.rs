@@ -1,4 +1,5 @@
 //! Experimental replay of closed RPN blocks between Python checkpoint boundaries.
+mod packed;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::collections::HashMap;
@@ -86,5 +87,6 @@ impl Kernel {
 
 #[pymodule]
 fn skfd_rpn_experiment(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add_class::<packed::PackedKernel>()?;
     module.add_class::<Kernel>()
 }

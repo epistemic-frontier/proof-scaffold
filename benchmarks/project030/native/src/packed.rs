@@ -1,0 +1,246 @@
+//! One independent patch against a sealed, immutable checkpoint image.
+use pyo3::buffer::{PyBuffer, ReadOnlyCell};
+use pyo3::exceptions::PyValueError;
+use pyo3::prelude::*;
+
+type Words = Vec<u32>;
+type Rule = (Vec<(bool, Words)>, Words);
+type Fault = (&'static str, usize, Words, Words);
+type Cells<'a> = &'a [ReadOnlyCell<u32>];
+
+struct Rows<'a> {
+    offsets: Cells<'a>,
+    data: Cells<'a>,
+}
+
+impl<'a> Rows<'a> {
+    fn row(&self, index: usize) -> PyResult<Cells<'a>> {
+        let range = self
+            .offsets
+            .get(index..)
+            .and_then(|s| s.get(..2))
+            .ok_or_else(|| PyValueError::new_err("invalid row index"))?;
+        self.data
+            .get(range[0].get() as usize..range[1].get() as usize)
+            .ok_or_else(|| PyValueError::new_err("invalid row offsets"))
+    }
+}
+
+struct Image<'a> {
+    proof: Cells<'a>,
+    formulas: Rows<'a>,
+    checkpoints: Rows<'a>,
+}
+
+impl<'a> Image<'a> {
+    fn open(data: Cells<'a>) -> PyResult<Self> {
+        let header = data
+            .get(..6)
+            .ok_or_else(|| PyValueError::new_err("short image"))?;
+        if header[0].get() != 6 || header[5].get() as usize != data.len() {
+            return Err(PyValueError::new_err("invalid image size"));
+        }
+        let part = |i: usize| {
+            data.get(header[i].get() as usize..header[i + 1].get() as usize)
+                .ok_or_else(|| PyValueError::new_err("invalid section offsets"))
+        };
+        Ok(Self {
+            proof: part(0)?,
+            formulas: Rows {
+                offsets: part(1)?,
+                data: part(2)?,
+            },
+            checkpoints: Rows {
+                offsets: part(3)?,
+                data: part(4)?,
+            },
+        })
+    }
+
+    fn checkpoint(&self, pos: usize) -> PyResult<Cells<'a>> {
+        self.checkpoints.row(pos.div_ceil(64))
+    }
+
+    fn matches(&self, pos: usize, stack: &[Words]) -> PyResult<bool> {
+        let ids = self.checkpoint(pos)?;
+        if ids.len() != stack.len() {
+            return Ok(false);
+        }
+        for (id, current) in ids.iter().zip(stack) {
+            let old = self.formulas.row(id.get() as usize)?;
+            if old.len() != current.len()
+                || !old
+                    .iter()
+                    .map(ReadOnlyCell::get)
+                    .eq(current.iter().copied())
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+}
+
+#[pyclass]
+pub struct PackedKernel {
+    image: PyBuffer<u32>,
+    hypotheses: Vec<Option<Words>>,
+    rules: Vec<Option<Rule>>,
+    goal: Words,
+}
+
+#[pymethods]
+impl PackedKernel {
+    #[new]
+    fn new(
+        image: PyBuffer<u32>,
+        hypotheses: Vec<Option<Words>>,
+        rules: Vec<Option<Rule>>,
+        goal: Words,
+    ) -> PyResult<Self> {
+        if !image.readonly()
+            || hypotheses.len() != rules.len()
+            || rules
+                .iter()
+                .flatten()
+                .flat_map(|r| &r.0)
+                .any(|(f, v)| *f && v.len() != 2)
+        {
+            return Err(PyValueError::new_err("invalid packed replay inputs"));
+        }
+        Ok(Self {
+            image,
+            hypotheses,
+            rules,
+            goal,
+        })
+    }
+
+    fn check(
+        &self,
+        py: Python<'_>,
+        begin: usize,
+        end: usize,
+        patch: Words,
+        warm: bool,
+        suffix: bool,
+    ) -> PyResult<(usize, usize, Option<Fault>)> {
+        let image = Image::open(
+            self.image
+                .as_slice(py)
+                .ok_or_else(|| PyValueError::new_err("non-contiguous image"))?,
+        )?;
+        let original = image.proof;
+        if begin > end || end > original.len() {
+            return Err(PyValueError::new_err("bad patch range"));
+        }
+        let tail = begin + patch.len();
+        let length = tail + (original.len() - end);
+        let label_at = |pos: usize| {
+            if pos < begin {
+                original[pos].get()
+            } else if pos < tail {
+                patch[pos - begin]
+            } else {
+                original[end + (pos - tail)].get()
+            }
+        };
+        let mut keep = begin;
+        if warm {
+            while keep < length.min(original.len()) && original[keep].get() == label_at(keep) {
+                keep += 1;
+            }
+        }
+        let start = if !warm {
+            0
+        } else if keep == original.len() {
+            keep
+        } else {
+            keep / 64 * 64
+        };
+        let mut stack = Vec::new();
+        for id in image.checkpoint(start)? {
+            stack.push(
+                image
+                    .formulas
+                    .row(id.get() as usize)?
+                    .iter()
+                    .map(ReadOnlyCell::get)
+                    .collect::<Words>(),
+            );
+        }
+        for pos in start..length {
+            let id = label_at(pos) as usize;
+            let fail = |code, expected, actual| {
+                Ok((pos + 1 - start, start, Some((code, pos, expected, actual))))
+            };
+            if let Some(hyp) = self.hypotheses.get(id).and_then(Option::as_ref) {
+                stack.push(hyp.clone());
+            } else if let Some((hyps, expr)) = self.rules.get(id).and_then(Option::as_ref) {
+                let Some(base) = stack.len().checked_sub(hyps.len()) else {
+                    return fail("stack_underflow", vec![], vec![]);
+                };
+                let mut bindings = Vec::new();
+                for ((floating, formal), value) in hyps.iter().zip(&stack[base..]) {
+                    if *floating {
+                        if value.first() != formal.first() {
+                            return fail(
+                                "floating_type",
+                                formal[..1].to_vec(),
+                                value.iter().take(1).copied().collect(),
+                            );
+                        }
+                        bindings.push((formal[1], &value[1..]));
+                    }
+                }
+                let subst = |formula: &[u32]| {
+                    let mut result = Vec::new();
+                    for token in formula {
+                        if let Some((_, replacement)) = bindings.iter().find(|(v, _)| v == token) {
+                            result.extend_from_slice(replacement);
+                        } else {
+                            result.push(*token);
+                        }
+                    }
+                    result
+                };
+                for ((floating, formal), value) in hyps.iter().zip(&stack[base..]) {
+                    if !floating {
+                        let expected = subst(formal);
+                        if expected != *value {
+                            return fail("essential_mismatch", expected, value.clone());
+                        }
+                    }
+                }
+                let result = subst(expr);
+                stack.truncate(base);
+                stack.push(result);
+            } else {
+                return fail("invisible_reference", vec![], vec![]);
+            }
+            let next = pos + 1;
+            if suffix && warm && next >= tail && next < length {
+                let old = end + (next - tail);
+                if old.is_multiple_of(64) && image.matches(old, &stack)? {
+                    let checked = next - start;
+                    return Ok((checked, length - checked, None));
+                }
+            }
+        }
+        let fault = if stack.len() != 1 || stack[0] != self.goal {
+            Some((
+                if stack.len() != 1 {
+                    "final_stack_size"
+                } else {
+                    "conclusion_mismatch"
+                },
+                length,
+                self.goal.clone(),
+                stack.pop().unwrap_or_default(),
+            ))
+        } else {
+            None
+        };
+        Ok((length - start, start, fault))
+    }
+}

@@ -436,3 +436,22 @@ or DV can invalidate that environment.
 These pins describe local proof content and logical scope. Snapshot identity,
 attempt revision, graph cycle checks and release policy still apply. Queue
 results remain scoped to their parent revision and graph version.
+
+### Sharing closed RPN checks across snapshots
+
+Create a `LocalProofCache(capacity=128)` from `skfd.proof.session` and pass the
+same instance to `attempt.check(cache=cache)` in each session. It stores a
+bounded set of successful closed-proof keys in memory. Each key binds the
+local environment (including the checker rules version) and the complete RPN
+candidate. A hit reports the current snapshot and attempt revision, zero
+checked steps and the full proof length in reused steps. Open candidates and
+failed RPN checks undergo checking in each fresh attempt.
+
+Workspace checks still derive the candidate's direct dependencies and test
+them against the current graph on a hit. Commit still validates graph and
+policy under the workspace lock; full release verification runs independently.
+
+On the pinned database, check `minimp-syllsimp` once, then repeat in a fresh
+session over the normal forward-reference edit described above. The base and
+edited artifact SHA-256 differ; the target's proof and local environment
+match. The first attempt checks 5,117 steps and the second reuses all 5,117.

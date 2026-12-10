@@ -288,10 +288,10 @@ class Handoff:
         revision = attempt.replace_steps(start, stop, steps, revision=0)
         return revision, attempt.check()
 
-    def check_stream(self, target: str) -> None:
+    def check_stream(self, target: str, *, reuse_suffix: bool = False) -> None:
         if target not in self.order:
             raise ValueError(f"unassigned target: {target}")
-        parent = self.workspace.session(target).start_attempt()
+        parent = self.workspace.session(target).start_attempt(reuse_suffix=reuse_suffix)
         if parent.check().status != "accepted_locally":
             raise ValueError(f"{target}: seed proof rejected")
         template = self.packet(target)["response_template"]
@@ -327,7 +327,7 @@ class Handoff:
 def run(args: argparse.Namespace) -> None:
     handoff = Handoff.load(args.task)
     if args.action == "check-stream":
-        handoff.check_stream(args.target)
+        handoff.check_stream(args.target, reuse_suffix=args.reuse_suffix)
         return
     if args.action == "check":
         response = _read(
@@ -402,6 +402,11 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--reuse-suffix",
+                action="store_true",
+                help="reuse a closed unchanged tail after stack convergence",
+            )
         elif action == "check":
             sub.add_argument("response", type=Path)
         else:

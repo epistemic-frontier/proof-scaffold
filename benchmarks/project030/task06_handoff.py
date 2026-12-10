@@ -54,7 +54,14 @@ def deletion_control(
     return data[: start + token.start()] + data[start + token.end() :]
 
 
-def run(artifact: Path, knife: Path, out: Path, position: str = "suffix") -> None:
+def run(
+    artifact: Path,
+    knife: Path,
+    out: Path,
+    position: str = "suffix",
+    *,
+    reuse_suffix: bool = False,
+) -> None:
     data = artifact.read_bytes()
     if hashlib.sha256(data).hexdigest() != DIGEST:
         raise ValueError("expected the locked Proof Lab control")
@@ -137,7 +144,13 @@ def run(artifact: Path, knife: Path, out: Path, position: str = "suffix") -> Non
             )
         elapsed, work = [], []
         with subprocess.Popen(
-            [*CLI, "check-stream", str(task), target],
+            [
+                *CLI,
+                "check-stream",
+                str(task),
+                target,
+                *(["--reuse-suffix"] if reuse_suffix else []),
+            ],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
         ) as proc:
@@ -206,6 +219,9 @@ def run(artifact: Path, knife: Path, out: Path, position: str = "suffix") -> Non
                     )
                 )
             ),
+            "reuse_suffix": reuse_suffix,
+            "feedback_samples_ms": elapsed,
+            "checked_steps_per_request": work,
             "first_feedback_ms": elapsed[0],
             "warm_median_ms": median(elapsed[1:]),
             "rejected_checked_steps": work[0],
@@ -233,5 +249,12 @@ if __name__ == "__main__":
     parser.add_argument("knife", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--position", choices=("suffix", "middle"), default="suffix")
+    parser.add_argument("--reuse-suffix", action="store_true")
     args = parser.parse_args()
-    run(args.artifact, args.knife, args.output, args.position)
+    run(
+        args.artifact,
+        args.knife,
+        args.output,
+        args.position,
+        reuse_suffix=args.reuse_suffix,
+    )

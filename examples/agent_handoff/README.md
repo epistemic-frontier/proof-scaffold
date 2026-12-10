@@ -84,3 +84,8 @@ first diagnostic and checked/reused counts. EOF closes the process. Each
 candidate independently replaces a range in the original proof. To accumulate
 several edits, submit their combined contiguous replacement. Integrate the
 selected response file through the ordinary L4 path.
+
+For long middle edits, add `--reuse-suffix` to `check-stream`. When the
+full proof stack and hole state match a seed checkpoint in the unchanged
+tail, `reused_steps` includes both the prefix and the skipped suffix.
+The default stream reuses only the prefix.

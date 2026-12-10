@@ -128,6 +128,25 @@ that mainly replaces single operands, the first row gives the relevant cost
 on this trace. Each operand substitution still takes an average of 794.12
 steps with prefix reuse, including the work to reach its first diagnostic.
 
+### Work before and after the first changed instruction
+
+The same report splits each candidate's executed steps into
+`replayed_prefix_steps` (from the restored position up to the edit) and
+`checked_from_edit` (from the first difference through the first diagnostic
+or completion). A failing instruction counts once. Final stack comparison
+executes zero additional RPN instructions.
+
+| Candidates | Unchanged prefix checked, B | Unchanged prefix checked, C | From edit onward, either mode |
+| --- | ---: | ---: | ---: |
+| 25 operand replacements | 64,010 | 714 | 19,139 |
+| 7 helper inlinings | 16,270 | 142 | 20,477 |
+
+For a single operand replacement, mode C averages 28.56 steps before the
+edit and 765.56 from the edit through the diagnostic. Even a checkpoint
+exactly at each edit could remove at most 714 of the 19,853 executed steps
+(3.60%) on those candidates under the same linear checking algorithm. This
+bound concerns instruction counts; the costs of individual instructions vary.
+
 ## Scheduled duplicate candidates
 
 Pass `--schedule` to the cold-control command. It runs the pinned 32-candidate comparison, including both full verifiers, then starts a fresh Python worker for each result-cache capacity. The serial trace submits each edit twice consecutively and revisits the whole corpus once (96 tickets). Four additional tickets are cancelled before dispatch. A final parent edit exercises stale-revision rejection after the cache has been populated.

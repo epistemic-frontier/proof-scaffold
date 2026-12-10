@@ -38,6 +38,14 @@ def changed_span(old: tuple[str, ...], new: tuple[str, ...]) -> tuple[int, int]:
     return prefix, max(len(old), len(new)) - prefix - suffix
 
 
+def replay_work(first_difference: int, reused: int, checked: int) -> tuple[int, int]:
+    """Split executed instructions at the first changed RPN offset."""
+    prefix = first_difference - reused
+    if not 0 <= prefix <= checked:
+        raise ValueError("first difference outside checked RPN interval")
+    return prefix, checked - prefix
+
+
 def workload(env: TheoremSlice, data: bytes) -> list[Edit]:
     proof = env.proof
     edits = []
@@ -100,7 +108,7 @@ def compare_candidates(
     fingerprints: set[str] = set()
     records: list[dict[str, object]] = []
     artifact = directory / "candidate.mm"
-    widths = []
+    spans = []
     for edit in edits:
         proof = env.proof[: edit.start] + edit.replacement + env.proof[edit.stop :]
         encoded = " ".join(proof).encode("ascii")
@@ -125,7 +133,7 @@ def compare_candidates(
                     f"{edit.name} differential failure: {command}: {(r.stdout+r.stderr)[-1500:]}"
                 )
         first, width = changed_span(env.proof, proof)
-        widths.append(width)
+        spans.append((first, width))
         records.append(
             {
                 "name": edit.name,
@@ -155,6 +163,7 @@ def compare_candidates(
         times = []
         results = []
         checked_steps = []
+        prefix_steps = []
         batch_start = perf_counter_ns()
         for idx, edit in enumerate(edits):
             start = perf_counter_ns()
@@ -167,11 +176,16 @@ def compare_candidates(
                 raise ValueError(f"{mode} disagrees with full verifiers on {edit.name}")
             results.append((result.status, result.diagnostic))
             checked_steps.append(result.checked_steps)
+            first, width = spans[idx]
+            prefix, tail = replay_work(first, result.reused_steps, result.checked_steps)
+            prefix_steps.append(prefix)
             records[idx][mode] = {
+                "replayed_prefix_steps": prefix,
+                "checked_from_edit": tail,
                 "ms": times[-1],
                 "reused": result.reused_steps,
                 "checked": result.checked_steps,
-                "checked_per_edited_step": result.checked_steps / widths[idx],
+                "checked_per_edited_step": result.checked_steps / width,
                 "error": result.diagnostic.code if result.diagnostic else None,
                 "offset": result.diagnostic.offset if result.diagnostic else None,
             }
@@ -190,9 +204,12 @@ def compare_candidates(
                 i for i, edit in enumerate(edits) if edit.name.startswith("expand-")
             ],
         }.items():
-            edited = sum(widths[i] for i in indices)
+            edited = sum(spans[i][1] for i in indices)
             checked = sum(checked_steps[i] for i in indices)
+            prefix = sum(prefix_steps[i] for i in indices)
             work[group] = {
+                "replayed_prefix_steps": prefix,
+                "checked_from_edit": checked - prefix,
                 "candidates": len(indices),
                 "edited_steps": edited,
                 "checked_steps": checked,

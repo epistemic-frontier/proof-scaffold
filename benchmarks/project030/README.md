@@ -389,3 +389,26 @@ script and native executable SHA-256 digests, and the Python version.
 labels to their normal proof labels. The output is deterministic for identical
 inputs and tools. A failed run leaves any earlier record at the chosen path
 intact. Use separate record paths to retain multiple releases.
+
+### Pinning a local attempt to an admitted theorem
+
+Save `session.anchors.statement_hash` and `session.anchors.contract_digest`
+when a task admits a theorem. Pass the saved values to
+`session.start_attempt(expected_statement_hash=..., expected_contract_digest=...)`
+when opening a later snapshot. Either pin can be supplied independently.
+`AnchorMismatch` reports the target, field, expected digest and actual digest
+before an attempt is created.
+
+The v1 hashes use SHA-256 of compact ASCII JSON arrays with the emitted
+assertion label and literal constants. Variables become zero-based integers
+by first appearance in ordered essential hypotheses followed by the typed
+conclusion. Mandatory disjoint pairs are numeric, sorted within pairs and
+then lexicographically. The statement payload is
+`["skfd.statement.v1",label,essentials,conclusion,variable_typecodes,dv]`;
+the contract payload is
+`["skfd.contract.v1",label,ordered_hypotheses,conclusion,dv]`, where each
+hypothesis is a kind/formula pair in original declaration order. Proof edits,
+optional floats and consistent local renaming preserve both hashes.
+Reordering mandatory floats changes the contract digest. The public name
+belongs to the emitted monolith namespace; use the verified base digest
+separately when a task also pins a particular library snapshot.

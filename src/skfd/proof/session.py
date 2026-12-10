@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from threading import RLock
 from typing import TYPE_CHECKING, Literal, cast
 
-from .slice import Formula, TheoremSlice
+from .slice import Formula, TheoremAnchors, TheoremSlice
 
 if TYPE_CHECKING:
     from .workspace import ProofWorkspace
@@ -102,6 +102,17 @@ def _advance(
     return None
 
 
+class AnchorMismatch(ValueError):
+    def __init__(self, target: str, field: str, expected: str, actual: str) -> None:
+        self.target = target
+        self.field = field
+        self.expected = expected
+        self.actual = actual
+        super().__init__(
+            f"{target}: {field} mismatch: expected {expected}, actual {actual}"
+        )
+
+
 class ProofSession:
     """In-memory workspace for edits to one target in a verified artifact."""
 
@@ -118,8 +129,39 @@ class ProofSession:
         with self._lock:
             return self._proof
 
-    def start_attempt(self, *, reuse_prefix: bool = True) -> Attempt:
+    @property
+    def anchors(self) -> TheoremAnchors:
+        return self._env.anchors
+
+    def start_attempt(
+        self,
+        *,
+        reuse_prefix: bool = True,
+        expected_statement_hash: str | None = None,
+        expected_contract_digest: str | None = None,
+    ) -> Attempt:
+        """Check caller-supplied pins against the immutable target before editing."""
         with self._lock:
+            if (
+                expected_statement_hash is not None
+                and expected_statement_hash != self.anchors.statement_hash
+            ):
+                raise AnchorMismatch(
+                    self._env.target,
+                    "statement_hash",
+                    expected_statement_hash,
+                    self.anchors.statement_hash,
+                )
+            if (
+                expected_contract_digest is not None
+                and expected_contract_digest != self.anchors.contract_digest
+            ):
+                raise AnchorMismatch(
+                    self._env.target,
+                    "contract_digest",
+                    expected_contract_digest,
+                    self.anchors.contract_digest,
+                )
             return Attempt(self, self._proof, self._version, reuse_prefix)
 
 

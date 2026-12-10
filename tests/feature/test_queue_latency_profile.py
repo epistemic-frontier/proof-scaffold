@@ -35,3 +35,24 @@ def test_window_latency_includes_time_waiting_for_earlier_candidates(
     }
     with pytest.raises(ValueError, match="window"):
         bench.run_window(parent, edits, 0)
+
+
+def test_recovery_profile_counts_partial_work_and_checks_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030")
+    )
+    bench = import_module("budget_recovery")
+    edit = import_module("candidates").Edit
+    parent = ProofSession(environment()).start_attempt()
+    edits = [edit("valid", 0, 0, (), True), edit("broken", 6, 7, (), False)]
+    control, restart, resume = [
+        bench.run(parent, edits, mode, 1) for mode in ("unlimited", "restart", "resume")
+    ]
+    assert restart.feedback == resume.feedback == control.feedback
+    assert restart.feedback[1][2] is not None
+    assert restart.exhausted == resume.exhausted == 2
+    assert restart.initial_steps == resume.initial_steps == 2
+    assert restart.recovery_steps == control.initial_steps
+    assert resume.initial_steps + resume.recovery_steps == control.initial_steps

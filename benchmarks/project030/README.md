@@ -579,3 +579,25 @@ Once all N tickets have been issued, the next valid submission raises
 `CandidateSubmissionLimit`. The caller can still drain or cancel waiting
 tickets. With capacity left in the budget, `max_pending` continues to
 limit how many tickets can wait at the same time.
+
+### Recovering candidates after a step limit
+
+Run `budget_recovery.py EDITED_MM EDITED_SHA minimp-syllsimp --budget 256 --rounds 6`
+on the verified forward-reference artifact. All three modes start from the
+same seeded parent checkpoints and check the same 32 edits through the
+Attempt API. After the first limit, restart recreates the edited child and
+resume retains it. Both finish the candidate immediately with an unlimited
+second check. The batch timer includes forks, patching, checks, recovery
+and rollback. Loading the snapshot, seeding the parent, queue waiting and
+final verification are outside the timer. The script rotates mode order and
+compares each candidate's verdict and full diagnostic with the control.
+
+| Mode | Candidates reaching limit | Initial RPN steps | Recovery RPN steps | Median batch time (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Unlimited | 0 | 40,472 | 0 | 111.7 |
+| Restart | 28 | 7,530 | 40,110 | 132.7 |
+| Resume | 28 | 7,530 | 32,942 | 110.9 |
+
+On this run, restarting repeated 7,168 steps (28 × 256). Resuming executed
+exactly the control's total work and reproduced its diagnostics in all six
+rounds. The timings describe serial recovery with one live child at a time.

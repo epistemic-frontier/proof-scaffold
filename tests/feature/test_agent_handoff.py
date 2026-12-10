@@ -338,3 +338,53 @@ def test_stream_recovers_after_invalid_input(task: Path, reuse_suffix: bool) -> 
     assert feedback[2]["diagnostic"]["code"] == "stack_underflow"
     assert feedback[3]["checked_steps"] == (65 if reuse_suffix else 194)
     assert feedback[3]["reused_steps"] + feedback[3]["checked_steps"] == 194
+
+
+@pytest.mark.parametrize("budget", [0, 1, 2])
+def test_stream_candidate_budget(task: Path, budget: int) -> None:
+    import subprocess
+    import sys
+
+    template = agent.Handoff.load(task).packet("A")["response_template"]
+    good = json.dumps(template | {"proof": ["new", "step"]})
+    bad = json.dumps(template | {"proof": ["step"]})
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "skfd.proof.agent_handoff",
+            "check-stream",
+            str(task),
+            "A",
+            "--max-checked-steps",
+            str(budget),
+        ],
+        input="\n".join((good, bad, good)),
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    )
+    first, middle, last = map(json.loads, proc.stdout.splitlines())
+    assert first == last
+    if budget < 2:
+        assert first == {
+            "target": "A",
+            "status": "step_limit",
+            "checked_steps": budget,
+            "next_offset": budget,
+        }
+    else:
+        assert first["status"] == "accepted_locally" and first["checked_steps"] == 2
+    if budget == 0:
+        assert middle == first
+    else:
+        assert (
+            middle["status"] == "rejected"
+            and middle["diagnostic"]["code"] == "stack_underflow"
+        )
+
+
+def test_invalid_stream_budget(task: Path) -> None:
+    with pytest.raises(ValueError, match="nonnegative"):
+        agent.main(["check-stream", str(task), "A", "--max-checked-steps", "-1"])

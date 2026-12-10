@@ -13,7 +13,7 @@ from tempfile import TemporaryDirectory
 
 from skfd.verifier.axiom_audit import policy_labels
 
-from .session import Attempt, LocalResult
+from .session import Attempt, LocalResult, ProofStepLimit, _validate_step_limit
 from .workspace import ProofWorkspace
 
 
@@ -251,6 +251,8 @@ class Handoff:
         response: dict[str, object],
         template: dict[str, object],
         attempt: Attempt,
+        *,
+        max_checked_steps: int | None = None,
     ) -> tuple[int, LocalResult]:
         if response.keys() != template.keys():
             raise ValueError(f"{target}: wrong response fields")
@@ -286,9 +288,16 @@ class Handoff:
                     f"{target}: missing {sorted(missing)}, forbidden {sorted(banned)}"
                 )
         revision = attempt.replace_steps(start, stop, steps, revision=0)
-        return revision, attempt.check()
+        return revision, attempt.check(max_checked_steps=max_checked_steps)
 
-    def check_stream(self, target: str, *, reuse_suffix: bool = False) -> None:
+    def check_stream(
+        self,
+        target: str,
+        *,
+        reuse_suffix: bool = False,
+        max_checked_steps: int | None = None,
+    ) -> None:
+        _validate_step_limit(max_checked_steps)
         if target not in self.order:
             raise ValueError(f"unassigned target: {target}")
         parent = self.workspace.session(target).start_attempt(reuse_suffix=reuse_suffix)
@@ -302,8 +311,21 @@ class Handoff:
                 response = _read(
                     line, "skfd.agent-response.v1", "skfd.agent-response.v2"
                 )
-                _, result = self._check_edit(target, response, template, child)
+                _, result = self._check_edit(
+                    target,
+                    response,
+                    template,
+                    child,
+                    max_checked_steps=max_checked_steps,
+                )
                 feedback = asdict(result)
+            except ProofStepLimit as limit:
+                feedback = {
+                    "target": target,
+                    "status": "step_limit",
+                    "checked_steps": limit.checked_steps,
+                    "next_offset": limit.next_offset,
+                }
             except ValueError as error:
                 feedback = {
                     "target": target,
@@ -327,7 +349,11 @@ class Handoff:
 def run(args: argparse.Namespace) -> None:
     handoff = Handoff.load(args.task)
     if args.action == "check-stream":
-        handoff.check_stream(args.target, reuse_suffix=args.reuse_suffix)
+        handoff.check_stream(
+            args.target,
+            reuse_suffix=args.reuse_suffix,
+            max_checked_steps=args.max_checked_steps,
+        )
         return
     if args.action == "check":
         response = _read(
@@ -402,6 +428,12 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--max-checked-steps",
+                type=int,
+                metavar="N",
+                help="limit executed RPN steps per candidate (default: unlimited)",
+            )
             sub.add_argument(
                 "--reuse-suffix",
                 action="store_true",

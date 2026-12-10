@@ -601,3 +601,28 @@ compares each candidate's verdict and full diagnostic with the control.
 On this run, restarting repeated 7,168 steps (28 × 256). Resuming executed
 exactly the control's total work and reproduced its diagnostics in all six
 rounds. The timings describe serial recovery with one live child at a time.
+
+### Memory while candidates wait at retained checkpoints
+
+Run `retained_memory.py EDITED_MM EDITED_SHA minimp-syllsimp --window W --metric M`
+in a fresh process for each cell. Use windows 1, 8 and 32 and metrics
+`traced` (current traced Python allocations) and `pss` (Linux process PSS).
+The baseline follows parent checkpoint setup. Each exhausted child is held
+until the window fills or the input ends. Immediately before each drain the
+script samples memory, then resumes the suspended children in reverse order
+and restores input order for feedback comparison. Sampling excludes transient
+peaks inside a check. In addition to checkpoints the samples include edited
+proofs, stored feedback and benchmark bookkeeping.
+
+| Window | Maximum children held | Largest sampled traced increase (KiB) | Largest sampled PSS increase (KiB) |
+| ---: | ---: | ---: | ---: |
+| 1 | 1 | 381 | 16 |
+| 8 | 8 | 656 | 20 |
+| 32 | 28 | 1,492 | 592 |
+
+These are single runs per cell with 256 steps per initial check. All six
+runs reproduced the unlimited control's 32 ordered verdicts and diagnostics
+and its 40,472 checked steps. PSS measures resident pages and can reuse pages
+already allocated during setup. The traced and PSS readings come from separate
+processes. This experiment retains direct attempts in one process and measures
+the memory cost of that scheduling choice.

@@ -118,3 +118,8 @@ Set `--resume-steps N` to choose a positive allowance for every continuation.
 For example, `--max-checked-steps 64 --max-suspended 1 --resume-steps 1024`
 checks at most 64 RPN steps on submission and 1,024 per resume. Omitting
 `--resume-steps` uses the initial limit for every slice.
+
+With retained candidates, `--compact-suspended` keeps a partial edit as
+its immutable parent proof and splice while it waits. Each resume rebuilds
+the edited tuple and continues from its saved checkpoint. Cancellation
+discards the splice directly. The default keeps the edited tuple ready.

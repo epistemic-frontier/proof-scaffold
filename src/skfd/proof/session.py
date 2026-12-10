@@ -30,6 +30,17 @@ Step = str | Hole
 Checkpoint = tuple[tuple[Formula, ...], bool]
 
 
+@dataclass(frozen=True, slots=True)
+class _ProofSplice:
+    base: tuple[Step, ...]
+    start: int
+    stop: int
+    steps: tuple[Step, ...]
+
+    def materialize(self) -> tuple[Step, ...]:
+        return self.base[: self.start] + self.steps + self.base[self.stop :]
+
+
 def _proof_hash(steps: tuple[Step, ...]) -> str:
     return fingerprint(
         [
@@ -289,7 +300,7 @@ class Attempt:
         reuse_suffix: bool = False,
     ):
         self._session = session
-        self._proof = proof
+        self._proof_data: tuple[Step, ...] | _ProofSplice = proof
         self._cached_proof_hash: str | None = None
         self._base = version
         self._reuse = reuse
@@ -304,6 +315,12 @@ class Attempt:
         # Attempt-local storage. A checkpoint denotes exactly proof[:position],
         # including each hole's identity, revision and expected formula.
         self._points: dict[int, Checkpoint] = {0: ((), False)}
+
+    @property
+    def _proof(self) -> tuple[Step, ...]:
+        if isinstance(self._proof_data, _ProofSplice):
+            self._proof_data = self._proof_data.materialize()
+        return self._proof_data
 
     @property
     def proof_hash(self) -> str:
@@ -384,7 +401,7 @@ class Attempt:
                         if isinstance(new, str) and new in self._session._env.imports:
                             counts[new] = counts.get(new, 0) + 1
                     self._dependency_counts = counts
-            self._proof = updated
+            self._proof_data = updated
             self._cached_proof_hash = None
             self._revision += 1
             self._result = None
@@ -416,18 +433,19 @@ class Attempt:
 
     def _check_rpn(self, max_checked_steps: int | None) -> LocalResult:
         env = self._session._env
+        proof = self._proof
         start = max(self._points)
         values, opened = self._points[start]
         stack = list(values)
         status: Literal["accepted_locally", "rejected", "open"] = "accepted_locally"
         error = None
         count = 0
-        stop = len(self._proof)
+        stop = len(proof)
         if max_checked_steps is not None:
             stop = min(stop, start + max_checked_steps)
         suffix = self._suffix
         for i in range(start, stop):
-            step = self._proof[i]
+            step = proof[i]
             count += 1
             if isinstance(step, Hole):
                 opened = True
@@ -459,17 +477,11 @@ class Attempt:
                 else None
             )
             if self._reuse and (
-                position % 64 == 0
-                or position == len(self._proof)
-                or previous is not None
+                position % 64 == 0 or position == len(proof) or previous is not None
             ):
                 point = (tuple(stack), opened)
                 self._points[position] = point
-                if (
-                    suffix is not None
-                    and previous == point
-                    and position < len(self._proof)
-                ):
+                if suffix is not None and previous == point and position < len(proof):
                     old_points = suffix[1]
                     self._points.update(
                         (j, cp) for j, cp in old_points.items() if j > position
@@ -481,11 +493,11 @@ class Attempt:
                         env.target,
                         self._base,
                         self._revision,
-                        len(self._proof) - count,
+                        len(proof) - count,
                         count,
                     )
         else:
-            if stop < len(self._proof):
+            if stop < len(proof):
                 if self._reuse and count:
                     # Keep regular checkpoints plus the latest budget boundary.
                     if start % 64:
@@ -497,7 +509,7 @@ class Attempt:
                 code = "final_stack_size" if len(stack) != 1 else "conclusion_mismatch"
                 error = Diagnostic(
                     code,
-                    len(self._proof),
+                    len(proof),
                     env.target,
                     env.conclusion,
                     stack[-1] if stack else (),

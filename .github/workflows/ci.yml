@@ -74,6 +74,15 @@ jobs:
           "$HOME/.cargo/bin/metamath-knife" --version
           echo "METAMATH_KNIFE=$HOME/.cargo/bin/metamath-knife" >> "$GITHUB_ENV"
 
+      - name: Build the optional RPN experiment for differential tests
+        if: matrix.python-version == '3.12'
+        working-directory: ${{ env.WORKDIR }}
+        run: |
+          export PYO3_PYTHON="$PWD/.venv/bin/python"
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/skfd-rpn"
+          cargo build --locked --release --manifest-path benchmarks/project030/native/Cargo.toml
+          echo "SKFD_RPN_EXPERIMENT=$CARGO_TARGET_DIR/release/libskfd_rpn_experiment.so" >> "$GITHUB_ENV"
+
       - name: Run tests (pytest)
         run: uv run --frozen python -m pytest
         working-directory: ${{ env.WORKDIR }}

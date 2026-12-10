@@ -102,7 +102,7 @@ resubmit the same response to a stream with a larger budget or no cap.
 For continuation within one process, set `--max-suspended N` with a
 positive `--max-checked-steps` budget. When a slot is available,
 `step_limit` includes a single-use `token`. Send one JSON line to give the
-candidate another slice of the configured budget:
+candidate another slice:
 
 ```json
 {"schema":"skfd.stream-control.v1","action":"resume","token":"<returned token>"}
@@ -113,3 +113,8 @@ a fresh token. Each reply counts steps executed in that slice. Without a
 free slot the limit reply has no token and the candidate can be submitted
 again. Completion, cancellation and stream exit discard the retained state.
 Tokens belong to the worker process that issued them.
+
+Set `--resume-steps N` to choose a positive allowance for every continuation.
+For example, `--max-checked-steps 64 --max-suspended 1 --resume-steps 1024`
+checks at most 64 RPN steps on submission and 1,024 per resume. Omitting
+`--resume-steps` uses the initial limit for every slice.

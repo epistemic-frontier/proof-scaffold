@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
+from functools import cached_property
 from itertools import combinations
 from types import MappingProxyType
 
@@ -22,10 +24,70 @@ class Hypothesis:
 
 
 @dataclass(frozen=True)
+class TheoremAnchors:
+    statement_hash: str
+    contract_digest: str
+
+
+@dataclass(frozen=True)
 class Contract:
     hypotheses: tuple[Hypothesis, ...]
     conclusion: Formula
     disjoint: frozenset[Pair]
+
+    @classmethod
+    def from_active(
+        cls,
+        hyps: tuple[Hypothesis, ...],
+        expr: Formula,
+        variables: frozenset[str],
+        dv: frozenset[Pair],
+    ) -> Contract:
+        needed = variables.intersection(expr).union(
+            *(variables.intersection(h.formula) for h in hyps if h.kind == "$e")
+        )
+        return cls(
+            tuple(h for h in hyps if h.kind == "$e" or h.formula[1] in needed),
+            expr,
+            frozenset((x, y) for x, y in dv if x in needed and y in needed),
+        )
+
+    def anchors(self, label: str) -> TheoremAnchors:
+        """Fingerprint a named emitted assertion in the v1 monolith namespace."""
+        types = {h.formula[1]: h.formula[0] for h in self.hypotheses if h.kind == "$f"}
+        variables: dict[str, int] = {}
+
+        def canonical(expr: Formula) -> tuple[str | int, ...]:
+            return tuple(
+                variables.setdefault(token, len(variables)) if token in types else token
+                for token in expr
+            )
+
+        essentials = [canonical(h.formula) for h in self.hypotheses if h.kind == "$e"]
+        conclusion = canonical(self.conclusion)
+        disjoint = sorted(
+            (min(variables[x], variables[y]), max(variables[x], variables[y]))
+            for x, y in self.disjoint
+        )
+
+        def digest(fields: list[object]) -> str:
+            return hashlib.sha256(
+                json.dumps(fields, separators=(",", ":")).encode()
+            ).hexdigest()
+
+        statement = digest(
+            [
+                "skfd.statement.v1",
+                label,
+                essentials,
+                conclusion,
+                [types[v] for v in variables],
+                disjoint,
+            ]
+        )
+        ordered = [(h.kind, canonical(h.formula)) for h in self.hypotheses]
+        contract = digest(["skfd.contract.v1", label, ordered, conclusion, disjoint])
+        return TheoremAnchors(statement, contract)
 
 
 @dataclass
@@ -46,6 +108,15 @@ class TheoremSlice:
     disjoint: frozenset[Pair]
     hypotheses: Mapping[str, Hypothesis]
     imports: Mapping[str, Contract]
+
+    @cached_property
+    def anchors(self) -> TheoremAnchors:
+        return Contract.from_active(
+            tuple(self.hypotheses.values()),
+            self.conclusion,
+            self.variables,
+            self.disjoint,
+        ).anchors(self.target)
 
     @classmethod
     def from_verified(
@@ -162,14 +233,7 @@ class TheoremSlice:
                         MappingProxyType(active),
                         MappingProxyType(imports),
                     )
-                needed = variables.intersection(expr).union(
-                    *(variables.intersection(h.formula) for h in hyps if h.kind == "$e")
-                )
-                previous[label] = Contract(
-                    tuple(h for h in hyps if h.kind == "$e" or h.formula[1] in needed),
-                    expr,
-                    frozenset((x, y) for x, y in dv if x in needed and y in needed),
-                )
+                previous[label] = Contract.from_active(hyps, expr, variables, dv)
 
     def dev_text(self, proof: tuple[str, ...]) -> str:
         """Emit an isolated differential-verification input for a closed candidate."""

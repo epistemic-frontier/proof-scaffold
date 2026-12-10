@@ -15,7 +15,7 @@ from uuid import uuid4
 from skfd.verifier.axiom_audit import policy_labels
 
 from .scheduler import CandidateQueue, CandidateStepLimit
-from .session import _validate_step_limit
+from .session import _ProofSplice, _validate_step_limit
 from .workspace import ProofWorkspace
 
 
@@ -281,9 +281,9 @@ class Handoff:
             raise ValueError(f"{target}: unchanged proof")
         need, ban = self.required.get(target), self.excluded.get(target)
         if need or ban:
-            proof = original[:start] + steps + original[stop:]
-            missing = (need or set()).difference(proof)
-            banned = (ban or set()).intersection(proof)
+            present = set(_ProofSplice(original, start, stop, steps))
+            missing = (need or set()).difference(present)
+            banned = (ban or set()).intersection(present)
             if missing or banned:
                 raise ValueError(
                     f"{target}: missing {sorted(missing)}, forbidden {sorted(banned)}"

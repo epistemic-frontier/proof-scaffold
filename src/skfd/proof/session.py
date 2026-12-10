@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import islice
 from threading import Lock, RLock
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -37,11 +41,35 @@ class _ProofSplice:
     stop: int
     steps: tuple[Step, ...]
 
+    def __len__(self) -> int:
+        return len(self.base) - (self.stop - self.start) + len(self.steps)
+
+    def __iter__(self) -> Iterator[Step]:
+        yield from islice(self.base, self.start)
+        yield from self.steps
+        yield from islice(self.base, self.stop, None)
+
+    def step_at(self, offset: int) -> Step:
+        if not 0 <= offset < len(self):
+            raise IndexError(offset)
+        if offset < self.start:
+            return self.base[offset]
+        local = offset - self.start
+        if local < len(self.steps):
+            return self.steps[local]
+        return self.base[self.stop + local - len(self.steps)]
+
+    def index(self, label: str) -> int:
+        for offset, step in enumerate(self):
+            if step == label:
+                return offset
+        raise ValueError(f"missing proof label: {label}")
+
     def materialize(self) -> tuple[Step, ...]:
         return self.base[: self.start] + self.steps + self.base[self.stop :]
 
 
-def _proof_hash(steps: tuple[Step, ...]) -> str:
+def _proof_hash(steps: Iterable[Step]) -> str:
     return fingerprint(
         [
             "skfd.proof.v1",
@@ -287,7 +315,9 @@ class ProofSession:
                 )
             if reuse_suffix and not reuse_prefix:
                 raise ValueError("suffix reuse requires prefix checkpoints")
-            return Attempt(self, self._proof, self._version, reuse_prefix, reuse_suffix)
+            return _attempt_backend.get()(
+                self, self._proof, self._version, reuse_prefix, reuse_suffix
+            )
 
 
 class Attempt:
@@ -328,7 +358,7 @@ class Attempt:
         with self._session._lock:
             self._require_current(self._revision)
             if self._cached_proof_hash is None:
-                self._cached_proof_hash = _proof_hash(self._proof)
+                self._cached_proof_hash = _proof_hash(self._proof_data)
             return self._cached_proof_hash
 
     def _require_current(self, revision: int) -> None:
@@ -347,7 +377,7 @@ class Attempt:
         """
         with self._session._lock:
             self._require_current(revision)
-            child = Attempt(
+            child = type(self)(
                 self._session, self._proof, self._base, self._reuse, self._reuse_suffix
             )
             child._suffix = self._suffix
@@ -386,26 +416,36 @@ class Attempt:
                     points = {j + delta: cp for j, cp in points.items() if j >= stop}
                 self._suffix = (stop + delta, points)
             self._points = {i: cp for i, cp in self._points.items() if i <= keep}
-            if self._dependency_counts is not None:
-                if stop - start + len(steps) >= len(updated):
-                    # Large rewrites are cheaper to index once after local acceptance.
-                    self._dependency_counts = None
-                else:
-                    counts = self._dependency_counts.copy()
-                    for old in self._proof[start:stop]:
-                        if isinstance(old, str) and old in counts:
-                            counts[old] -= 1
-                            if counts[old] == 0:
-                                del counts[old]
-                    for new in steps:
-                        if isinstance(new, str) and new in self._session._env.imports:
-                            counts[new] = counts.get(new, 0) + 1
-                    self._dependency_counts = counts
+            self._update_import_counts(self._proof, start, stop, steps, len(updated))
             self._proof_data = updated
             self._cached_proof_hash = None
             self._revision += 1
             self._result = None
             return self._revision
+
+    def _update_import_counts(
+        self,
+        base: tuple[Step, ...],
+        start: int,
+        stop: int,
+        steps: tuple[Step, ...],
+        new_length: int,
+    ) -> None:
+        if self._dependency_counts is not None:
+            if stop - start + len(steps) >= new_length:
+                # Large rewrites are cheaper to index once after local acceptance.
+                self._dependency_counts = None
+            else:
+                counts = self._dependency_counts.copy()
+                for old in base[start:stop]:
+                    if isinstance(old, str) and old in counts:
+                        counts[old] -= 1
+                        if counts[old] == 0:
+                            del counts[old]
+                for new in steps:
+                    if isinstance(new, str) and new in self._session._env.imports:
+                        counts[new] = counts.get(new, 0) + 1
+                self._dependency_counts = counts
 
     def fill_hole(
         self, offset: int, replacement: tuple[str, ...], *, revision: int
@@ -545,7 +585,10 @@ class Attempt:
             return None
         helper = path[1]
         return DependencyCycleDiagnostic(
-            "dependency_cycle", self._proof.index(helper), helper, path=path
+            "dependency_cycle",
+            self._proof_data.index(helper),
+            helper,
+            path=path,
         )
 
     def _check_with_cache(
@@ -563,9 +606,11 @@ class Attempt:
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":
                 if self._dependency_counts is None:
-                    labels = Counter(cast(tuple[str, ...], self._proof))
+                    labels = Counter(self._proof_data)
                     self._dependency_counts = {
-                        label: n for label, n in labels.items() if label in env.imports
+                        label: n
+                        for label, n in labels.items()
+                        if isinstance(label, str) and label in env.imports
                     }
                 self._dependencies = frozenset(self._dependency_counts)
                 cycle = self._cycle_diagnostic(workspace)
@@ -597,3 +642,16 @@ class Attempt:
             self._closed = True
             self._suffix = None
             self._points.clear()
+
+
+_attempt_backend = ContextVar("proof_attempt_backend", default=Attempt)
+
+
+@contextmanager
+def attempt_backend(implementation: type[Attempt]) -> Iterator[None]:
+    """Select the implementation for attempts started in the current context."""
+    token = _attempt_backend.set(implementation)
+    try:
+        yield
+    finally:
+        _attempt_backend.reset(token)

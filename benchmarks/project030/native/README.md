@@ -43,7 +43,12 @@ seed formulas at shifted suffix boundaries. Only the patch and terminal
 counts/diagnostic cross the extension boundary. The immutable seed image is
 shared; substituted formulas, mutable stacks and the worker's rule table
 are private. Python still applies the ordinary workspace and dependency
-checks and materializes the candidate's proof tuple. The experiment covers
+checks. Each candidate keeps the seed and its edited interval. On the default
+uncached stream, a verdict or diagnostic can be delivered without building
+a Python tuple for the full candidate. Committing an accepted edit materializes
+the tuple. Enabling the queue's complete-proof result cache also requests it.
+The worker selects its attempt implementation in its own execution context.
+Use `--eager` as a control to assemble the tuple on every edit. The experiment covers
 unbudgeted, single-edit attempts on the seed with DV-free imports. It relies
 on a trusted coordinator for the provisional snapshot; release verification
 still cold-rebuilds the artifact and runs the independent verifiers.

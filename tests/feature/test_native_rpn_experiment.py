@@ -126,3 +126,72 @@ def test_packed_replay_at_shifted_checkpoints(monkeypatch: pytest.MonkeyPatch) -
     with adapter.checkpoint_image(ProofSession(env)) as image:
         with adapter.shared_replay(Path(extension), {env.target: image}):
             assert replay() == expected
+
+
+def test_shared_worker_only_materializes_at_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from contextvars import Context
+    from hashlib import sha256
+
+    from skfd.proof.scheduler import CandidateQueue
+    from skfd.proof.session import Attempt, Step, _ProofSplice
+    from skfd.proof.workspace import ProofWorkspace
+
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    seed = b"$c t $. left $a t $. right $a t $. A $p t $= left $. B $p t $= A $."
+    workspace = ProofWorkspace(
+        seed, verified_sha256=sha256(seed).hexdigest(), helpers={"A": {"right", "B"}}
+    )
+    session = workspace.session("A")
+    materialized: list[_ProofSplice] = []
+    original = _ProofSplice.materialize
+
+    def observe(edit: _ProofSplice) -> tuple[Step, ...]:
+        materialized.append(edit)
+        return original(edit)
+
+    monkeypatch.setattr(_ProofSplice, "materialize", observe)
+    with adapter.checkpoint_image(session) as image:
+        with adapter.shared_replay(Path(extension), {"A": image}):
+            assert type(Context().run(session.start_attempt)) is Attempt
+            parent = session.start_attempt(reuse_suffix=True)
+            assert parent.check().status == "accepted_locally"
+            queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=0)
+            for label, expected in (
+                ("right", None),
+                ("missing", "invisible_reference"),
+                ("B", "dependency_cycle"),
+            ):
+                queue.submit(0, 1, (label,))
+                scheduled = queue.run_next()
+                assert scheduled is not None
+                result = scheduled.result
+                if expected is None:
+                    assert result.status == "accepted_locally"
+                else:
+                    assert result.status == "rejected"
+                    assert result.diagnostic is not None
+                    assert (
+                        result.diagnostic.code,
+                        result.diagnostic.rule,
+                        result.diagnostic.offset,
+                    ) == (expected, label, 0)
+            edit = parent.fork(revision=0)
+            revision = edit.replace_steps(0, 1, ("right",), revision=0)
+            assert edit.check().status == "accepted_locally"
+            assert edit._dependencies == {"right"}
+            assert not materialized
+            edit.commit(revision=revision)
+            assert len(materialized) == 1
+            assert session.proof_tokens == ("right",)
+            assert b"A $p t $= right $." in workspace.emit_full()
+            with pytest.raises(ValueError, match="stale"):
+                parent.commit(revision=0)
+    assert type(session.start_attempt()) is Attempt

@@ -223,9 +223,9 @@ class CandidateQueue:
             ):
                 self._results.clear()
                 self._graph_version = workspace._graph_version
-            key = child._proof
-            previous = self._results.get(key) if self._cache_size else None
-            if previous is not None:
+            key = child._proof if self._cache_size else None
+            previous = self._results.get(key) if key is not None else None
+            if key is not None and previous is not None:
                 self._results.move_to_end(key)
                 return ScheduledResult(
                     ticket,
@@ -236,7 +236,7 @@ class CandidateQueue:
             result, shared_hit = child._check_with_cache(
                 self._shared_cache, max_checked_steps
             )
-            if self._cache_size:
+            if key is not None:
                 self._results[key] = result
                 if len(self._results) > self._cache_size:
                     self._results.popitem(last=False)

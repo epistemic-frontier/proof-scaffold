@@ -74,7 +74,7 @@ class LocalProofCache:
         self._entries: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._lock = Lock()
 
-    def _check_rpn(self, attempt: Attempt) -> LocalResult:
+    def _check_rpn(self, attempt: Attempt) -> tuple[LocalResult, bool]:
         # The caller holds the session lock. Do not serialize stack checking
         # across unrelated sessions sharing this cache.
         env = attempt._session._env
@@ -90,7 +90,7 @@ class LocalProofCache:
                     attempt._revision,
                     len(attempt._proof),
                     0,
-                )
+                ), True
         result = attempt._check_rpn()
         if result.status == "accepted_locally":
             with self._lock:
@@ -98,7 +98,7 @@ class LocalProofCache:
                 self._entries.move_to_end(key)
                 if len(self._entries) > self._capacity:
                     self._entries.popitem(last=False)
-        return result
+        return result, False
 
 
 def _substitute(expr: Formula, subst: dict[str, Formula]) -> Formula:
@@ -392,10 +392,18 @@ class Attempt:
         )
 
     def check(self, *, cache: LocalProofCache | None = None) -> LocalResult:
+        result, _ = self._check_with_cache(cache)
+        return result
+
+    def _check_with_cache(
+        self, cache: LocalProofCache | None
+    ) -> tuple[LocalResult, bool]:
         with self._session._lock:
             self._require_current(self._revision)
             env = self._session._env
-            result = self._check_rpn() if cache is None else cache._check_rpn(self)
+            result, shared_hit = (
+                (self._check_rpn(), False) if cache is None else cache._check_rpn(self)
+            )
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":
                 self._dependencies = frozenset(
@@ -411,7 +419,7 @@ class Attempt:
                         ),
                     )
             self._result = result
-            return result
+            return result, shared_hit
 
     def commit(self, *, revision: int) -> None:
         """Publish only to this local session, never to a release artifact."""

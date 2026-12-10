@@ -1,0 +1,67 @@
+# Coordinating pinned theorem edits
+
+The seed proves two implication chains with the legacy rule `old-mp`. The
+replacement for `mp2` applies `mp` twice. The replacement for `mp3` uses
+the fixed contract of `mp2` followed by `mp`. The public statements,
+hypothesis order and disjoint-variable constraints are fixed by the task.
+
+## Replay
+
+From the checkout, set `KNIFE` to an absolute path to a trusted
+metamath-knife binary. CI builds revision
+`5268bcfccbbea251e9b24568938c184ee17fb604`. Use a fresh directory for each run.
+
+```sh
+uv sync --locked
+. .venv/bin/activate
+TASK="$PWD/examples/agent_handoff/task.json"
+REPLAY="$PWD/examples/agent_handoff/replay"
+mkdir -p build
+RUN="$(mktemp -d "$PWD/build/handoff.XXXXXX")"
+python -m skfd.proof.agent_handoff dispatch "$TASK" --knife "$KNIFE" --out "$RUN/packets"
+python -m skfd.proof.agent_handoff check "$TASK" "$REPLAY/mp2.json"
+python -m skfd.proof.agent_handoff check "$TASK" "$REPLAY/mp3.json"
+python -m skfd.proof.agent_handoff integrate "$TASK" "$REPLAY/mp3.json" "$REPLAY/mp2.json" \
+  --knife "$KNIFE" --out "$RUN/final"
+```
+
+The fixtures reproduce the two supplied RPN solutions. The 544-byte artifact
+and its cold rebuild have SHA-256
+`c6d093d20f107a307ed791cc8e0ef0cf7a2dd704f943e6fc8913f2ff457e847c`.
+Tool digests and the verification-record digest can vary across hosts.
+
+## Live assignments
+
+Give each worker the task path, the interpreter, its packet and a separate
+response path. The packet supplies the active environment, ordered contracts
+and original normal RPN proof. Copy its `response_template`, fill the
+`proof` array with the replacement, and run `check`. The coordinator may
+integrate replies in any delivery order. `commit_order` defaults to sorted
+target labels. Choose helper-first order in the task when an intermediate
+graph requires it. Keep the host's actual worker attribution with the run.
+The repository skill is in `.agents/skills/proofscaffold-prove/SKILL.md`.
+
+## Policy and evidence
+
+Use a self-contained normal monolith and independently maintained frame
+policies. Every assigned target must appear in the expected export policy.
+Each target's helper list extends its original imports. Direct required and
+forbidden references govern worker replacements. `forbidden_dependencies`
+applies to the seed, intermediate commits and final artifact.
+`final_forbidden_dependencies` adds transitive constraints at final audit:
+the seed may use a rule being migrated away. Both sets are combined for L4.
+
+Dispatch and integration each verify the seed independently. Integration
+stages the verified outputs privately and publishes the new directory after
+all checks succeed. The directory contains the seed record, exact response
+files, the final artifact, its L4 verification record and `handoff.json`.
+The latter lists targets in actual commit order, with their packet and response
+hashes, and binds the task, final bytes and L4 record. Response hashes cover
+the original file bytes. Packet hashes cover the sorted, compact JSON payload
+before adding the response template. Archive the manifest, seed, policy files
+and exact tool revision alongside the directory for redispatch.
+
+This interface handles complete RPN replacements for existing theorems. It
+rejects unchanged submissions. Each command opens a fresh workspace. The
+example measures handoff correctness; source-level repair and resident
+incremental checking have separate workloads.

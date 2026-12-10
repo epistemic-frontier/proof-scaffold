@@ -1,0 +1,22 @@
+{
+  "artifact_sha256": "c6d093d20f107a307ed791cc8e0ef0cf7a2dd704f943e6fc8913f2ff457e847c",
+  "assignments": [
+    {
+      "packet_sha256": "32d980d44d0289c21b8a6d8059bd0e1e6f3d341d18c04ae02c968b8e5de7b8aa",
+      "response_sha256": "4798b2da330a812e0623b49d7cf33c65cbe95fde22a59a0abc4845da046133b8",
+      "target": "mp2"
+    },
+    {
+      "packet_sha256": "0f30c074d5c9744dbe620215333610154555f6c5c6a338f139dd9d8d2e2c4fca",
+      "response_sha256": "278da9774132a36a2c97a546b8646bc0ff9552623fbf4a54a734d1a74a61df3c",
+      "target": "mp3"
+    }
+  ],
+  "commit_order": [
+    "mp2",
+    "mp3"
+  ],
+  "schema": "skfd.agent-handoff.v1",
+  "task_sha256": "faf4223477e70332713d688a177fd24fa13d171e9f3d280428767cb13f76fe5b",
+  "verification_sha256": "795874855ab6a7487f4572cf9b8d21a16d8883f3e053fcd2d1f2027683b6a9aa"
+}

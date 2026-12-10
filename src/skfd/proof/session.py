@@ -199,6 +199,11 @@ class ProofSession:
         self._lock = _workspace._lock if _workspace is not None else RLock()
 
     @property
+    def environment(self) -> TheoremSlice:
+        """Return the frozen context, including admitted helper contracts."""
+        return self._env
+
+    @property
     def proof_tokens(self) -> tuple[str, ...]:
         """Read the immutable committed normal proof for downstream integration."""
         with self._lock:

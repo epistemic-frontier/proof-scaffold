@@ -59,6 +59,11 @@ This will:
 
 ---
 
+## Coordinate theorem edits
+
+Dispatch pinned contracts, check worker replies, and audit the integrated
+artifact with both verifiers. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
+
 ## Example: a tiny proof script
 
 ```python

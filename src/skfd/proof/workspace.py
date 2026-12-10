@@ -124,16 +124,20 @@ class ProofWorkspace:
         compressed: bool = False,
         evidence_dir: Path = Path("build/workspace-failures"),
         record_path: Path | None = None,
+        final_forbidden_dependencies: Mapping[str, Set[str]] | None = None,
     ) -> bytes:
         """Return the exact bytes audited and accepted by both verifiers."""
         edits, edges = self._snapshot()
         normal = emit_committed(self._data, self._digest, edits, edges)
         data = compress_committed(normal) if compressed else normal
+        forbidden = self._forbidden.copy()
+        for root, labels in (final_forbidden_dependencies or {}).items():
+            forbidden[root] = forbidden.get(root, frozenset()).union(labels)
         counts = audit_release(
             data.decode("utf-8"),
             approved_axioms,
             expected_exports=expected_exports,
-            forbidden_dependencies=self._forbidden,
+            forbidden_dependencies=forbidden,
         )
         with TemporaryDirectory() as directory:
             artifact = Path(directory) / "workspace.mm"
@@ -209,7 +213,7 @@ class ProofWorkspace:
                 compressed=compressed,
                 approved_axioms=approved_axioms,
                 expected_exports=expected_exports,
-                forbidden=self._forbidden,
+                forbidden=forbidden,
                 counts=counts,
                 results=results,
                 tool_hashes=tool_hashes,

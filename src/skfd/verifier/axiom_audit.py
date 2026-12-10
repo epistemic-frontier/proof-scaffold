@@ -284,6 +284,11 @@ class AuditCounts:
     exports: int
 
 
+def policy_labels(policy: str) -> frozenset[str]:
+    """Return assertion labels from a validated frame manifest."""
+    return frozenset(_frames(policy, policy=True).axioms)
+
+
 def audit_release(
     source: str,
     approved: str,

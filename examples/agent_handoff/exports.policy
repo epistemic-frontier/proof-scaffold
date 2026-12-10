@@ -1,0 +1,18 @@
+$( Required public frames for two- and three-step implication chains. $)
+$c wff |- ( -> ) $.
+$v a b c d $.
+fa $f wff a $.
+fb $f wff b $.
+fc $f wff c $.
+fd $f wff d $.
+${ start2 $e |- a $.
+   first2 $e |- ( a -> b ) $.
+   last2 $e |- ( b -> c ) $.
+   mp2 $a |- c $.
+$}
+${ start3 $e |- a $.
+   first3 $e |- ( a -> b ) $.
+   next3 $e |- ( b -> c ) $.
+   last3 $e |- ( c -> d ) $.
+   mp3 $a |- d $.
+$}

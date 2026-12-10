@@ -1,0 +1,11 @@
+{
+  "schema": "skfd.agent-task.v1",
+  "base": "chain.source",
+  "base_sha256": "b1576795a7739715d56a32a8551e2c6cb47bbbcc24270de139afb5dca33cb3f5",
+  "approved_axioms": "axioms.policy",
+  "expected_exports": "exports.policy",
+  "targets": {"mp2": ["mp"], "mp3": ["mp", "mp2"]},
+  "required_references": {"mp2": ["mp"], "mp3": ["mp2", "mp"]},
+  "forbidden_references": {"mp2": ["old-mp"], "mp3": ["old-mp"]},
+  "final_forbidden_dependencies": {"mp2": ["old-mp"], "mp3": ["old-mp"]}
+}

@@ -56,6 +56,24 @@ jobs:
         run: uv run --frozen mypy .
         working-directory: ${{ env.WORKDIR }}
 
+      - name: Cache native verifier for the handoff replay
+        if: matrix.python-version == '3.12'
+        id: knife-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/metamath-knife
+          key: metamath-knife-${{ runner.os }}-${{ runner.arch }}-5268bcfccbbea251e9b24568938c184ee17fb604
+
+      - name: Install pinned native verifier
+        if: matrix.python-version == '3.12' && steps.knife-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/metamath/metamath-knife --rev 5268bcfccbbea251e9b24568938c184ee17fb604 metamath-knife
+
+      - name: Require native replay in Python 3.12
+        if: matrix.python-version == '3.12'
+        run: |
+          "$HOME/.cargo/bin/metamath-knife" --version
+          echo "METAMATH_KNIFE=$HOME/.cargo/bin/metamath-knife" >> "$GITHUB_ENV"
+
       - name: Run tests (pytest)
         run: uv run --frozen python -m pytest
         working-directory: ${{ env.WORKDIR }}

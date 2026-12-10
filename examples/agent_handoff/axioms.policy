@@ -1,0 +1,8 @@
+$( Independently maintained approved frames. Both rules express modus
+   ponens. Their essential premises have opposite stack order. $)
+$c wff |- ( -> ) $.
+$v a b $.
+fa $f wff a $.
+fb $f wff b $.
+${ input $e |- a $. arrow $e |- ( a -> b ) $. mp $a |- b $. $}
+${ legacy.arrow $e |- ( a -> b ) $. legacy.input $e |- a $. old-mp $a |- b $. $}

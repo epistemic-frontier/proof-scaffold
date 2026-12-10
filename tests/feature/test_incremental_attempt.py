@@ -311,3 +311,51 @@ def test_matching_stack_top_alone_cannot_reuse_suffix() -> None:
     diagnostic = parent.check().diagnostic
     assert diagnostic is not None
     assert (diagnostic.offset, diagnostic.code) == (128, "essential_mismatch")
+
+
+@pytest.mark.parametrize("delta", [-65, -1, 1, 65])
+def test_shifted_tail_checkpoints_survive_another_edit(delta: int) -> None:
+    # Distinct adjacent aliases keep the first changed offset unambiguous.
+    source = (
+        "$c T $. seed $a T $. ${ h $e T $. id $a T $. alias $a T $. $} "
+        "theorem $p T $= seed " + "id alias " * 224 + "$."
+    )
+    parent = ProofSession(environment(source)).start_attempt(reuse_suffix=True)
+    assert parent.check().status == "accepted_locally"
+    start = 73
+    stop = start + max(0, -delta)
+    steps = ("alias",) * max(0, delta)
+    rev = parent.replace_steps(start, stop, steps, revision=0)
+    result = parent.check()
+    match = ((stop + 63) // 64) * 64 + delta
+    assert result.status == "accepted_locally"
+    assert result.checked_steps == match - 64
+    assert result.checked_steps + result.reused_steps == 449 + delta
+
+    branch = parent.fork(revision=rev)
+    offset = 300 + delta
+    branch.replace_steps(offset, offset + 1, ("bad",), revision=0)
+    error = branch.check().diagnostic
+    assert error is not None and (error.offset, error.code) == (
+        offset,
+        "invisible_reference",
+    )
+
+
+def test_deleting_a_stack_input_reports_the_new_failure_offset() -> None:
+    source = (
+        "$c T $. seed $a T $. ${ h $e T $. id $a T $. $} "
+        "${ x $e T $. y $e T $. pair $a T $. $} "
+        "theorem $p T $= seed " + "id " * 69 + "seed " + "id " * 125 + "pair $."
+    )
+    session = ProofSession(environment(source))
+    for reuse in (False, True):
+        attempt = session.start_attempt(reuse_suffix=reuse)
+        assert attempt.check().status == "accepted_locally"
+        attempt.replace_steps(70, 71, (), revision=0)
+        result = attempt.check()
+        assert result.status == "rejected" and result.diagnostic is not None
+        assert (result.diagnostic.offset, result.diagnostic.code) == (
+            195,
+            "stack_underflow",
+        )

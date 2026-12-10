@@ -388,3 +388,61 @@ def test_stream_candidate_budget(task: Path, budget: int) -> None:
 def test_invalid_stream_budget(task: Path) -> None:
     with pytest.raises(ValueError, match="nonnegative"):
         agent.main(["check-stream", str(task), "A", "--max-checked-steps", "-1"])
+
+
+def test_worker_resumes_and_releases_one_suspended_slot(task: Path) -> None:
+    import subprocess
+    import sys
+
+    template = agent.Handoff.load(task).packet("A")["response_template"]
+    candidate = dict(template, proof=["new", "step", "step"])
+    control = {"schema": "skfd.stream-control.v1", "action": "resume"}
+    cmd = [
+        sys.executable,
+        "-m",
+        "skfd.proof.agent_handoff",
+        "check-stream",
+        str(task),
+        "A",
+        "--max-checked-steps",
+        "1",
+        "--max-suspended",
+        "1",
+    ]
+    with subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as proc:
+
+        def send(request: dict) -> dict:
+            assert proc.stdin and proc.stdout
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+            return json.loads(proc.stdout.readline())
+
+        first = send(candidate)
+        assert first["next_offset"] == 1
+        assert send(candidate) == {k: v for k, v in first.items() if k != "token"}
+        resume = control | {"token": first["token"]}
+        assert send(resume | {"action": "typo"})["status"] == "invalid_response"
+        second = send(resume)
+        assert second["next_offset"] == 2 and second["token"] != first["token"]
+        assert send(resume)["status"] == "invalid_response"
+        result = send(control | {"token": second["token"]})
+        assert (result["status"], result["checked_steps"], result["reused_steps"]) == (
+            "accepted_locally",
+            1,
+            2,
+        )
+        assert (
+            send(control | {"token": second["token"]})["status"] == "invalid_response"
+        )
+        third = send(candidate)
+        assert (
+            send(control | {"action": "cancel", "token": third["token"]})["status"]
+            == "cancelled"
+        )
+        assert send(control | {"token": third["token"]})["status"] == "invalid_response"
+        assert "token" in send(candidate)
+        assert proc.stdin
+        proc.stdin.close()
+        assert proc.wait(timeout=15) == 0

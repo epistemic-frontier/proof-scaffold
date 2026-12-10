@@ -96,5 +96,20 @@ packet checks and checkpoint reuse are outside this budget. A completed
 check returns its ordinary verdict, including when it finishes on step N.
 An unfinished check returns `status: "step_limit"`, the executed
 `checked_steps` and the zero-based `next_offset` in the edited proof.
-The stream rolls back the child after every reply. To obtain a verdict,
+By default the stream rolls back the child after every reply. To obtain a verdict,
 resubmit the same response to a stream with a larger budget or no cap.
+
+For continuation within one process, set `--max-suspended N` with a
+positive `--max-checked-steps` budget. When a slot is available,
+`step_limit` includes a single-use `token`. Send one JSON line to give the
+candidate another slice of the configured budget:
+
+```json
+{"schema":"skfd.stream-control.v1","action":"resume","token":"<returned token>"}
+```
+
+Use `"action":"cancel"` to release the slot. A further suspension returns
+a fresh token. Each reply counts steps executed in that slice. Without a
+free slot the limit reply has no token and the candidate can be submitted
+again. Completion, cancellation and stream exit discard the retained state.
+Tokens belong to the worker process that issued them.

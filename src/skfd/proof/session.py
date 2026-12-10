@@ -469,8 +469,10 @@ class Attempt:
             )
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":
+                # A closed proof contains only labels. Collect each distinct call once.
+                labels = set(cast(tuple[str, ...], self._proof))
                 self._dependencies = frozenset(
-                    s for s in self._proof if isinstance(s, str) and s in env.imports
+                    label for label in labels if label in env.imports
                 )
                 cycle = self._cycle_diagnostic(workspace)
                 if cycle is not None:

@@ -79,11 +79,27 @@ def emit_committed(
         for label in graph.static_order():
             env = frames[label]
             body.append("${")
-            if env.variables:
-                body.append("$v " + " ".join(sorted(env.variables)) + " $.")
-            body.extend(f"$d {x} {y} $." for x, y in sorted(env.disjoint))
+            # The public frame needs every essential premise. The edited proof
+            # can also push an optional floating hypothesis for a dummy variable.
+            variables = set(env.variables.intersection(env.conclusion))
+            for hyp in env.hypotheses.values():
+                if hyp.kind == "$e":
+                    variables.update(env.variables.intersection(hyp.formula))
+            for name in env.hypotheses.keys() & delayed[label]:
+                hyp = env.hypotheses[name]
+                if hyp.kind == "$f":
+                    variables.add(hyp.formula[1])
+            if variables:
+                body.append("$v " + " ".join(sorted(variables)) + " $.")
+            body.extend(
+                f"$d {x} {y} $."
+                for x, y in sorted(env.disjoint)
+                if x in variables and y in variables
+            )
             aliases: dict[str, str] = {}
             for hyp in env.hypotheses.values():
+                if hyp.kind == "$f" and hyp.formula[1] not in variables:
+                    continue
                 while f"ws.h{next_id}" in reserved:
                     next_id += 1
                 alias = f"ws.h{next_id}"

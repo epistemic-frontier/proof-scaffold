@@ -704,3 +704,61 @@ five-batch medians after one warmup were 484.4 and 472.9 ms for the control
 at `d8917e8`, and 96.1 and 94.5 ms with a lazily retained proof hash.
 All runs executed 40,472 RPN steps with 620 resumes per batch. The comparison
 measures repeated budgeted checking with a shared cache on this workload.
+
+### Proof Lab Task 06 windowed handoff
+
+Run `task06_handoff.py LOCKED_LAB_MM KNIFE NEW_DIRECTORY` with the normal
+monolith from Proof Lab revision `4033108` (SHA-256
+`c9b13c9a44c1b15219d3f79cccd949906652960363d72d0a420d69dd7b211756`).
+For each target the script alternates deleting the last rule and replacing
+it with the admitted helper `pm3.2i0`. One resident checker per target
+seeds prefix checkpoints. Eleven feedback messages per checker include one
+initial response and ten warm responses. The measured interval starts before
+writing the request and ends after reading its JSON result. Initial response
+includes outstanding process setup. The final integration receives both
+selected patches in reverse order and verifies one artifact.
+
+| Target | Full / window packet bytes | Full / patch reply bytes | Steps for deletion / replacement | Warm median (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| dc_parity_table | 329684 / 19126 | 310986 / 371 | 62 / 63 | 5.11 |
+| dc_payer_bijection_table | 327784 / 24824 | 303397 / 380 | 22 / 23 | 5.25 |
+
+Sizes use compact sorted JSON. The packet retains the complete target
+statement, including the large table conclusion. The local run's first
+feedback took 525 and 520 ms respectively. This is a scripted suffix-edit
+experiment. The regression policies preserve the locked control's axioms and
+six exported frames; formal policy approval remains with Proof Lab.
+
+Add `--position middle` to select the occurrence of `pm3.2i` nearest the
+zero-based midpoint of each pinned proof (earliest wins ties). The default
+retains the suffix workload. Both modes compare the resident verdict and
+complete first diagnostic against a fresh check without prefix reuse. Each
+deleted candidate also runs through mmverify and knife as a separate full
+monolith; both must reject and name the target. The report splits warm times
+by outcome, and counts unchanged prefix replay separately from instructions
+executed from the edit through the diagnostic (inclusive).
+
+In the middle trace the edits occur at offsets 27,577 and 26,900. Deletion
+first fails a floating type check at offsets 28,652 and 28,429. An accepted
+replacement rechecks 27,263 and 26,647 instructions through completion. Reply
+sizes match the suffix run on this fixture. The two worker processes run in
+sequence; the experiment measures edit locality within each proof.
+
+### Task 06 projected release verifier budgets
+
+On Linux, generate the two recovered normal artifacts and their compressed
+counterparts using Proof Lab's cycle replay with the projected emitter and
+`--projected --compressed --save-artifacts`. Set `RUN` to its output
+directory and `RECEIPTS` to the archived `project030-cycle/projected`
+directory in the Lab checkout. Run the following in the ProofScaffold checkout:
+
+```sh
+.venv/bin/python benchmarks/project030/task06_verifier_budget.py "$RUN" "$RECEIPTS" "$KNIFE" > verifier-budget.json
+```
+
+The benchmark checks each input against the archived release and cold-rebuild
+digests, then uses the existing Project 030 per-verifier budget and negative
+control. Five serial rounds alternate forward and reverse job order. Each
+invocation starts a new verifier process on the local copies. The OS file
+cache is left populated. A failed budget or negative control produces a
+nonzero exit status; the report retains individual runs.

@@ -12,6 +12,7 @@ from .session import (
     LocalResult,
     ProofStepLimit,
     Step,
+    _ProofSplice,
     _validate_step_limit,
 )
 
@@ -85,6 +86,7 @@ class CandidateQueue:
         shared_cache: LocalProofCache | None = None,
         max_submissions: int | None = None,
         max_suspended: int = 0,
+        compact_suspended: bool = False,
     ):
         if max_pending < 1 or cache_size < 0:
             raise ValueError(
@@ -96,6 +98,7 @@ class CandidateQueue:
             raise ValueError("expected a nonnegative integer submission budget")
         if type(max_suspended) is not int or max_suspended < 0:
             raise ValueError("expected a nonnegative integer suspended limit")
+        self._compact_suspended = compact_suspended
         self._max_suspended = max_suspended
         self._suspended: dict[int, Attempt] = {}
         self._max_submissions = max_submissions
@@ -169,7 +172,13 @@ class CandidateQueue:
         with self._lock:
             self._parent._require_current(self._revision)
             child = self._suspended.pop(ticket)
-            return self._check(ticket, child, max_checked_steps)
+            source = child._proof_data
+            return self._check(
+                ticket,
+                child,
+                max_checked_steps,
+                source if isinstance(source, _ProofSplice) else None,
+            )
 
     def run_next(self) -> ScheduledResult | None:
         with self._lock:
@@ -185,10 +194,24 @@ class CandidateQueue:
                     )
             child = self._parent.fork(revision=self._revision)
             child.replace_steps(*candidate.patch, revision=0)
-            return self._check(ticket, child, candidate.max_checked_steps)
+            splice = None
+            if (
+                self._compact_suspended
+                and self._max_suspended
+                and candidate.max_checked_steps is not None
+            ):
+                start, stop, steps = candidate.patch
+                # A full replacement already owns the submitted tuple.
+                if start or stop < len(self._parent._proof):
+                    splice = _ProofSplice(self._parent._proof, start, stop, steps)
+            return self._check(ticket, child, candidate.max_checked_steps, splice)
 
     def _check(
-        self, ticket: int, child: Attempt, max_checked_steps: int | None
+        self,
+        ticket: int,
+        child: Attempt,
+        max_checked_steps: int | None,
+        splice: _ProofSplice | None,
     ) -> ScheduledResult:
         try:
             # Distinct descriptions of the same edit have the same complete
@@ -221,6 +244,8 @@ class CandidateQueue:
         except ProofStepLimit as error:
             resumable = child._reuse and len(self._suspended) < self._max_suspended
             if resumable:
+                if splice is not None:
+                    child._proof_data = splice
                 self._suspended[ticket] = child
             raise CandidateStepLimit(
                 ticket, self._revision, error, resumable=resumable

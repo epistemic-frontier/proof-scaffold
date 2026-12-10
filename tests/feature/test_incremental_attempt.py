@@ -8,6 +8,7 @@ import pytest
 
 from skfd.proof.session import Hole, ProofSession
 from skfd.proof.slice import TheoremSlice
+from skfd.proof.workspace import ProofWorkspace
 
 
 SOURCE = """
@@ -249,3 +250,112 @@ def test_partial_checkpoint_keeps_open_hole_and_invalidates_after_edit() -> None
     with pytest.raises(ProofStepLimit) as failure:
         attempt.check(max_checked_steps=2)
     assert failure.value.next_offset == 2
+
+
+def test_suffix_reuse_requires_unchanged_tail_and_complete_closed_stack() -> None:
+    from skfd.proof.session import ProofStepLimit
+
+    source = (
+        "$c T a b $. seed $a T a $. other $a T b $. "
+        "${ h $e T a $. id $a T a $. alias $a T a $. $} "
+        "theorem $p T a $= seed alias " + "id " * 190 + "$."
+    )
+    session = ProofSession(environment(source))
+    with pytest.raises(ValueError, match="requires prefix"):
+        session.start_attempt(reuse_prefix=False, reuse_suffix=True)
+    parent = session.start_attempt(reuse_suffix=True)
+    assert parent.check().status == "accepted_locally"
+    child = parent.fork(revision=0)
+    child.replace_steps(70, 71, ("alias",), revision=0)
+    with pytest.raises(ProofStepLimit):
+        child.check(max_checked_steps=48)
+    result = child.check(max_checked_steps=16)
+    assert result.status == "accepted_locally"
+    assert (result.checked_steps, result.reused_steps) == (16, 176)
+    assert child.check(max_checked_steps=0).status == "accepted_locally"
+
+    for replacement, status in [
+        (Hole("h", 0, ("T", "a")), "open"),
+        ("other", "rejected"),
+    ]:
+        branch = parent.fork(revision=0)
+        branch.replace_steps(0, 1, (replacement,), revision=0)
+        assert branch.check().status == status
+
+    child = parent.fork(revision=0)
+    rev = child.replace_steps(70, 71, ("alias",), revision=0)
+    child.replace_steps(160, 161, ("unknown",), revision=rev)
+    error = child.check().diagnostic
+    assert error is not None and (error.offset, error.code) == (
+        160,
+        "invisible_reference",
+    )
+
+
+def test_matching_stack_top_alone_cannot_reuse_suffix() -> None:
+    source = (
+        "$c T a b $. seed $a T a $. other $a T b $. "
+        "${ h $e T a $. id $a T a $. $} "
+        "${ first $e T a $. second $e T a $. pair $a T a $. $} "
+        "theorem $p T a $= seed seed " + "id " * 126 + "pair $."
+    )
+    data = source.encode()
+    workspace = ProofWorkspace(
+        data,
+        verified_sha256=hashlib.sha256(data).hexdigest(),
+        helpers={"theorem": {"other"}},
+    )
+    parent = workspace.session("theorem").start_attempt(reuse_suffix=True)
+    assert parent.check().status == "accepted_locally"
+    parent.replace_steps(0, 1, ("other",), revision=0)
+    diagnostic = parent.check().diagnostic
+    assert diagnostic is not None
+    assert (diagnostic.offset, diagnostic.code) == (128, "essential_mismatch")
+
+
+@pytest.mark.parametrize("delta", [-65, -1, 1, 65])
+def test_shifted_tail_checkpoints_survive_another_edit(delta: int) -> None:
+    # Distinct adjacent aliases keep the first changed offset unambiguous.
+    source = (
+        "$c T $. seed $a T $. ${ h $e T $. id $a T $. alias $a T $. $} "
+        "theorem $p T $= seed " + "id alias " * 224 + "$."
+    )
+    parent = ProofSession(environment(source)).start_attempt(reuse_suffix=True)
+    assert parent.check().status == "accepted_locally"
+    start = 73
+    stop = start + max(0, -delta)
+    steps = ("alias",) * max(0, delta)
+    rev = parent.replace_steps(start, stop, steps, revision=0)
+    result = parent.check()
+    match = ((stop + 63) // 64) * 64 + delta
+    assert result.status == "accepted_locally"
+    assert result.checked_steps == match - 64
+    assert result.checked_steps + result.reused_steps == 449 + delta
+
+    branch = parent.fork(revision=rev)
+    offset = 300 + delta
+    branch.replace_steps(offset, offset + 1, ("bad",), revision=0)
+    error = branch.check().diagnostic
+    assert error is not None and (error.offset, error.code) == (
+        offset,
+        "invisible_reference",
+    )
+
+
+def test_deleting_a_stack_input_reports_the_new_failure_offset() -> None:
+    source = (
+        "$c T $. seed $a T $. ${ h $e T $. id $a T $. $} "
+        "${ x $e T $. y $e T $. pair $a T $. $} "
+        "theorem $p T $= seed " + "id " * 69 + "seed " + "id " * 125 + "pair $."
+    )
+    session = ProofSession(environment(source))
+    for reuse in (False, True):
+        attempt = session.start_attempt(reuse_suffix=reuse)
+        assert attempt.check().status == "accepted_locally"
+        attempt.replace_steps(70, 71, (), revision=0)
+        result = attempt.check()
+        assert result.status == "rejected" and result.diagnostic is not None
+        assert (result.diagnostic.offset, result.diagnostic.code) == (
+            195,
+            "stack_underflow",
+        )

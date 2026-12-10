@@ -1,0 +1,17 @@
+{
+  "base_sha256": "b1576795a7739715d56a32a8551e2c6cb47bbbcc24270de139afb5dca33cb3f5",
+  "packet_sha256": "32d980d44d0289c21b8a6d8059bd0e1e6f3d341d18c04ae02c968b8e5de7b8aa",
+  "proof": [
+    "wq",
+    "wr",
+    "wp",
+    "wq",
+    "two.p",
+    "two.pq",
+    "mp",
+    "two.qr",
+    "mp"
+  ],
+  "schema": "skfd.agent-response.v1",
+  "target": "mp2"
+}

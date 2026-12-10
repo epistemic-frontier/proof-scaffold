@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -7,7 +8,7 @@ import pytest
 
 from skfd.authoring.dsl import Expr
 from skfd.authoring.formula import Wff, wff_atom
-from skfd.authoring.typing import HypothesisAny
+from skfd.authoring.typing import HypothesisAny, PreludeShapeError
 from skfd.core.disjoint import DisjointSpecError
 from skfd.core.symbols import SymbolInterner
 from skfd.proof import ProofBuilder
@@ -115,3 +116,33 @@ def test_proof_builder_records_canonical_active_dv_pairs() -> None:
 
     with pytest.raises(DisjointSpecError, match="itself"):
         pb.disjoint(x, x)
+
+
+@pytest.mark.parametrize("method", ["mp", "apply"])
+def test_rule_shape_error_records_author_call(
+    method: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skfd.proof.ir import ProofRuleShapeError
+
+    def reject(*args: object, **kwargs: object) -> Wff:
+        raise PreludeShapeError("antecedent mismatch")
+
+    monkeypatch.setattr(_DummySystem, "apply", reject)
+    builder = ProofBuilder(_DummySystem(SymbolInterner()), "demo")
+    h = builder.hyp("h", "ph")
+    with pytest.raises(ProofRuleShapeError, match="antecedent mismatch") as failure:
+        if method == "mp":
+            line = sys._getframe().f_lineno + 1
+            builder.mp("s", h, h)
+        else:
+            line = sys._getframe().f_lineno + 1
+            builder.apply("s", "mp", h, h)
+    assert isinstance(failure.value, PreludeShapeError)
+    assert failure.value.diag.origin_chain == ({"file": __file__, "line": line},)
+    assert failure.value.diag.details == {
+        "proof": "demo",
+        "step": "s",
+        "rule": "mp",
+        "inputs": ["h", "h"],
+    }
+    assert [step.label for step in builder.steps] == ["h"]

@@ -18,6 +18,7 @@ from pathlib import Path
 
 from skfd.core.diag import LinkerDiagError
 from skfd.driver.runner import DriverRunner
+from skfd.proof.ir import ProofRuleShapeError
 from skfd.verifier import VerificationFailure, verify
 from skfd.verifier.aggregate import VerifierResult, summarize
 from skfd.api_v2 import BuildConfig
@@ -475,6 +476,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     except Exception as e:
         print(f"Verification failed: {e}", file=sys.stderr)
+        if isinstance(e, ProofRuleShapeError):
+            print(e.diag.to_json(), file=sys.stderr)
         _print_friendly_hint(e)
         traceback.print_exc()
         return 1

@@ -1,0 +1,34 @@
+$( Verified-seed input for the Project 030 agent handoff example.
+   Both proofs start with a legacy version of modus ponens whose
+   implication premise precedes its antecedent. $)
+$c wff |- ( -> ) $.
+$v p q r s $.
+wp $f wff p $.
+wq $f wff q $.
+wr $f wff r $.
+ws $f wff s $.
+
+${ mp.p $e |- p $.
+   mp.pq $e |- ( p -> q ) $.
+   mp $a |- q $.
+$}
+${ old.pq $e |- ( p -> q ) $.
+   old.p $e |- p $.
+   old-mp $a |- q $.
+$}
+
+${ two.p $e |- p $.
+   two.pq $e |- ( p -> q ) $.
+   two.qr $e |- ( q -> r ) $.
+   mp2 $p |- r $=
+     wq wr two.qr wp wq two.pq two.p old-mp old-mp $.
+$}
+
+${ three.p $e |- p $.
+   three.pq $e |- ( p -> q ) $.
+   three.qr $e |- ( q -> r ) $.
+   three.rs $e |- ( r -> s ) $.
+   mp3 $p |- s $=
+     wr ws three.rs wq wr three.qr wp wq three.pq three.p
+     old-mp old-mp old-mp $.
+$}

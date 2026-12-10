@@ -266,3 +266,106 @@ def test_cold_rebuild_uses_commits_captured_before_verification(
         == initial
     )
     assert ws.emit_full() == DATABASE
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_verification_record_matches_returned_bytes(
+    tmp_path: Path, compressed: bool
+) -> None:
+    import json
+
+    from skfd.verifier import mmverify
+
+    knife = os.environ.get("METAMATH_KNIFE") or shutil.which("metamath-knife")
+    if not knife:
+        pytest.skip("native verifier required for acceptance record")
+    ws = edited()
+    record_path = tmp_path / "evidence" / "record.json"
+    options = dict(
+        knife=Path(knife),
+        approved_axioms=AXIOMS,
+        expected_exports=EXPORTS,
+        compressed=compressed,
+        record_path=record_path,
+    )
+    artifact = ws.verify_full(**options)
+    first = record_path.read_bytes()
+    record = json.loads(first)
+    assert record["schema"] == "proof-scaffold.workspace-verification.v1"
+    assert record["base_sha256"] == hashlib.sha256(DATABASE).hexdigest()
+    assert (
+        record["committed_edits_sha256"]
+        == hashlib.sha256(b'{"A":["fx","B"]}').hexdigest()
+    )
+    assert record["encoding"] == ("compressed" if compressed else "normal")
+    digest = hashlib.sha256(artifact).hexdigest()
+    assert record["artifact_sha256"] == record["cold_rebuild_sha256"] == digest
+    assert record["artifact_bytes"] == len(artifact)
+    assert (
+        record["audit"]["export_frames"] == 3 and record["audit"]["axiom_frames"] == 1
+    )
+    assert (
+        record["audit"]["approved_axioms_sha256"]
+        == hashlib.sha256(AXIOMS.encode()).hexdigest()
+    )
+    for name, path in [("mmverify", mmverify.__file__), ("knife", knife)]:
+        assert record["verifiers"][name] == {
+            "returncode": 0,
+            "sha256": hashlib.sha256(Path(path).read_bytes()).hexdigest(),
+        }
+    assert ws.verify_full(**options) == artifact
+    assert record_path.read_bytes() == first
+
+
+def test_failed_verification_does_not_publish_record(tmp_path: Path) -> None:
+    ws = edited()
+    record_path = tmp_path / "record.json"
+    for previous in (None, b"previous evidence"):
+        if previous is not None:
+            record_path.write_bytes(previous)
+        with pytest.raises(ValueError, match="knife +FAIL"):
+            ws.verify_full(
+                knife=tmp_path / "missing",
+                approved_axioms=AXIOMS,
+                expected_exports=EXPORTS,
+                record_path=record_path,
+            )
+        if previous is None:
+            assert not record_path.exists()
+        else:
+            assert record_path.read_bytes() == previous
+
+
+@pytest.mark.parametrize(
+    "fault", ["missing_result", "changed_artifact", "changed_tool"]
+)
+def test_record_rejects_inconsistent_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
+) -> None:
+    from skfd.proof import workspace
+    from skfd.verifier.aggregate import VerifierResult
+
+    knife = tmp_path / "knife"
+    knife.write_text("#!/bin/sh\nexit 0\n")
+    knife.chmod(0o755)
+    record_path = tmp_path / "evidence.json"
+
+    def inconsistent(path: Path, *_args: object) -> list[VerifierResult]:
+        if fault == "changed_artifact":
+            path.write_bytes(b"changed")
+        if fault == "changed_tool":
+            knife.write_text("#!/bin/sh\nexit 1\n")
+        names = ["mmverify"] if fault == "missing_result" else ["mmverify", "knife"]
+        return [VerifierResult(name, True, 0, "") for name in names]
+
+    monkeypatch.setattr(workspace, "run_all", inconsistent)
+    with pytest.raises(
+        ValueError, match="incomplete verifier evidence|changed during checks"
+    ):
+        edited().verify_full(
+            knife=knife,
+            approved_axioms=AXIOMS,
+            expected_exports=EXPORTS,
+            record_path=record_path,
+        )
+    assert not record_path.exists()

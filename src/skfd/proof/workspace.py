@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
 import sys
 from collections.abc import Mapping, Set
 from dataclasses import replace
@@ -12,7 +13,7 @@ from threading import RLock
 from types import MappingProxyType
 
 from skfd.driver.replay import ReplayReport, ReplaySource, diagnose_compressed
-from skfd.verifier import VerificationFailure
+from skfd.verifier import VerificationFailure, mmverify
 from skfd.verifier.aggregate import run_all, summarize
 from skfd.verifier.axiom_audit import audit_release
 
@@ -25,6 +26,7 @@ from .integration import (
 )
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
+from .verification_record import file_sha256, write_record
 
 
 class WorkspaceVerificationFailure(ValueError):
@@ -120,12 +122,13 @@ class ProofWorkspace:
         timeout_sec: int = 60,
         compressed: bool = False,
         evidence_dir: Path = Path("build/workspace-failures"),
+        record_path: Path | None = None,
     ) -> bytes:
         """Return the exact bytes audited and accepted by both verifiers."""
         edits, edges = self._snapshot()
         normal = emit_committed(self._data, self._digest, edits, edges)
         data = compress_committed(normal) if compressed else normal
-        audit_release(
+        counts = audit_release(
             data.decode("utf-8"),
             approved_axioms,
             expected_exports=expected_exports,
@@ -138,6 +141,21 @@ class ProofWorkspace:
                 "mmverify": [sys.executable, "-m", "skfd.verifier.mmverify"],
                 "knife": [str(knife), "--verify"],
             }
+            tool_paths: dict[str, Path] = {}
+            tool_hashes: dict[str, str] = {}
+            if record_path is not None:
+                script = Path(mmverify.__file__).resolve()
+                executable = shutil.which(str(knife))
+                if executable is not None:
+                    tool_paths = {
+                        "mmverify": script,
+                        "knife": Path(executable).resolve(),
+                    }
+                    tool_hashes = {
+                        name: file_sha256(path) for name, path in tool_paths.items()
+                    }
+                    commands["mmverify"] = [sys.executable, str(script)]
+                    commands["knife"] = [str(tool_paths["knife"]), "--verify"]
             results = run_all(artifact, commands.items(), timeout_sec)
             failures = [result for result in results if not result.passed]
             if failures:
@@ -158,6 +176,20 @@ class ProofWorkspace:
                     evidence_dir=evidence_dir,
                 )
                 raise WorkspaceVerificationFailure(message, first.name, report)
+            if record_path is not None:
+                if (
+                    [r.name for r in results] != list(commands)
+                    or any(not r.completed or r.returncode != 0 for r in results)
+                    or not tool_paths
+                ):
+                    raise ValueError("incomplete verifier evidence")
+                if file_sha256(artifact) != hashlib.sha256(data).hexdigest():
+                    raise ValueError("verification artifact changed during checks")
+                if any(
+                    file_sha256(path) != tool_hashes[name]
+                    for name, path in tool_paths.items()
+                ):
+                    raise ValueError("verifier changed during checks")
         rebuilt = rebuild_committed(self._data, self._digest, edits)
         if compressed:
             rebuilt = compress_committed(rebuilt)
@@ -165,6 +197,21 @@ class ProofWorkspace:
             raise ValueError(
                 f"workspace cold rebuild mismatch: verified sha256={hashlib.sha256(data).hexdigest()}, "
                 f"rebuilt sha256={hashlib.sha256(rebuilt).hexdigest()}"
+            )
+        if record_path is not None:
+            write_record(
+                record_path,
+                base_sha256=self._digest,
+                edits=edits,
+                data=data,
+                rebuilt=rebuilt,
+                compressed=compressed,
+                approved_axioms=approved_axioms,
+                expected_exports=expected_exports,
+                forbidden=self._forbidden,
+                counts=counts,
+                results=results,
+                tool_hashes=tool_hashes,
             )
         return data
 

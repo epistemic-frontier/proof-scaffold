@@ -372,3 +372,20 @@ verification are included on the next call.
 This rebuild starts at the workspace's verified normal database. Rebuilding
 that input from the original Python packages is covered by the package
 benchmark. The extra pass runs at full verification time.
+
+### Workspace verification records
+
+Pass `record_path=Path("build/release/verification.json")` to `verify_full`
+to publish a versioned JSON record after the audits, both verifiers and cold
+rebuild comparison succeed. The return value is the verified artifact.
+Match its SHA-256 to `artifact_sha256` in the record before archiving.
+
+The record identifies the verified base, committed proof replacements, encoding,
+artifact size and cold-rebuild digest. Audit inputs include SHA-256 of the
+exact UTF-8 policy texts, sorted forbidden dependencies, and accepted frame
+counts. Verifier evidence includes the two exit codes, the bundled mmverify
+script and native executable SHA-256 digests, and the Python version.
+`committed_edits_sha256` hashes compact sorted-key JSON mapping edited theorem
+labels to their normal proof labels. The output is deterministic for identical
+inputs and tools. A failed run leaves any earlier record at the chosen path
+intact. Use separate record paths to retain multiple releases.

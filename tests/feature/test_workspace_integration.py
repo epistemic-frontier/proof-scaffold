@@ -144,7 +144,7 @@ def test_replay_relocated_target_uses_frozen_normal_input(
     normal = ws.emit_full()
     if not encoding_only:
         normal = normal.replace(b"ws.h1 B $.", b"ws.h2 B $.")
-        monkeypatch.setattr(ws, "emit_full", lambda: normal)
+        monkeypatch.setattr(workspace, "emit_committed", lambda *_: normal)
     rejected = workspace.compress_committed(normal).replace(b"  AD\n", b"  BD\n")
 
     def faulty_backend(data: bytes) -> bytes:
@@ -202,3 +202,67 @@ def test_workspace_missing_verifier_preserves_unlocalized_evidence(
     )
     assert Path(report.evidence).read_bytes() == ws.emit_full(compressed=True)
     assert not Path(report.evidence).with_name("normal.dev.mm").exists()
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+def test_release_rebuilds_edges_independently_of_resident_graph(
+    monkeypatch: pytest.MonkeyPatch, compressed: bool
+) -> None:
+    from skfd.proof import workspace
+    from skfd.verifier.aggregate import VerifierResult
+
+    base = b"$c t $. ax $a t $. A $p t $= ax $. B $p t $= ax $. C $p t $= B $."
+    ws = ProofWorkspace(
+        base, verified_sha256=hashlib.sha256(base).hexdigest(), helpers={"C": {"ax"}}
+    )
+    change = ws.session("C").start_attempt()
+    change.replace_steps(0, 1, ("ax",), revision=0)
+    assert change.check().status == "accepted_locally"
+    change.commit(revision=1)
+    clean = ws.emit_full(compressed=compressed)
+    # Simulate stale graph metadata. Moving A past B still gives a valid proof.
+    ws._edges["A"] |= {"B"}
+    warm = ws.emit_full(compressed=compressed)
+    assert warm != clean
+    monkeypatch.setattr(
+        workspace,
+        "run_all",
+        lambda *_: [
+            VerifierResult(name, True, 0, "") for name in ("mmverify", "knife")
+        ],
+    )
+    with pytest.raises(ValueError, match="workspace cold rebuild mismatch") as failure:
+        ws.verify_full(
+            knife=Path("knife"),
+            approved_axioms="$c t $. ax $a t $.",
+            expected_exports="",
+            compressed=compressed,
+        )
+    for artifact in (clean, warm):
+        assert hashlib.sha256(artifact).hexdigest() in str(failure.value)
+
+
+def test_cold_rebuild_uses_commits_captured_before_verification(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from skfd.proof import workspace
+    from skfd.verifier.aggregate import VerifierResult
+
+    ws = edited()
+    initial = ws.emit_full()
+
+    def finish_verification(*_args: object) -> list[VerifierResult]:
+        change = ws.session("A").start_attempt()
+        change.replace_steps(0, 2, ("fx",), revision=0)
+        assert change.check().status == "accepted_locally"
+        change.commit(revision=1)
+        return [VerifierResult(name, True, 0, "") for name in ("mmverify", "knife")]
+
+    monkeypatch.setattr(workspace, "run_all", finish_verification)
+    assert (
+        ws.verify_full(
+            knife=Path("knife"), approved_axioms=AXIOMS, expected_exports=EXPORTS
+        )
+        == initial
+    )
+    assert ws.emit_full() == DATABASE

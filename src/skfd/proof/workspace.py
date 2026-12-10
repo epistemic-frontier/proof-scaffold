@@ -17,7 +17,12 @@ from skfd.verifier.aggregate import run_all, summarize
 from skfd.verifier.axiom_audit import audit_release
 
 from .dependency_policy import DependencyPolicy
-from .integration import _statements, compress_committed, emit_committed
+from .integration import (
+    _statements,
+    compress_committed,
+    emit_committed,
+    rebuild_committed,
+)
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
 
@@ -91,15 +96,18 @@ class ProofWorkspace:
     def session(self, target: str) -> ProofSession:
         return self._sessions[target]
 
-    def emit_full(self, *, compressed: bool = False) -> bytes:
-        """Return one consistent, deterministic snapshot of all committed proofs."""
+    def _snapshot(self) -> tuple[dict[str, tuple[str, ...]], dict[str, frozenset[str]]]:
         with self._lock:
             edits = {
                 label: session._proof
                 for label, session in self._sessions.items()
                 if session._proof != session._env.proof
             }
-            edges = self._edges.copy()
+            return edits, self._edges.copy()
+
+    def emit_full(self, *, compressed: bool = False) -> bytes:
+        """Return one consistent, deterministic snapshot of all committed proofs."""
+        edits, edges = self._snapshot()
         data = emit_committed(self._data, self._digest, edits, edges)
         return compress_committed(data) if compressed else data
 
@@ -114,7 +122,8 @@ class ProofWorkspace:
         evidence_dir: Path = Path("build/workspace-failures"),
     ) -> bytes:
         """Return the exact bytes audited and accepted by both verifiers."""
-        normal = self.emit_full()
+        edits, edges = self._snapshot()
+        normal = emit_committed(self._data, self._digest, edits, edges)
         data = compress_committed(normal) if compressed else normal
         audit_release(
             data.decode("utf-8"),
@@ -149,6 +158,14 @@ class ProofWorkspace:
                     evidence_dir=evidence_dir,
                 )
                 raise WorkspaceVerificationFailure(message, first.name, report)
+        rebuilt = rebuild_committed(self._data, self._digest, edits)
+        if compressed:
+            rebuilt = compress_committed(rebuilt)
+        if rebuilt != data:
+            raise ValueError(
+                f"workspace cold rebuild mismatch: verified sha256={hashlib.sha256(data).hexdigest()}, "
+                f"rebuilt sha256={hashlib.sha256(rebuilt).hexdigest()}"
+            )
         return data
 
     def _commit_edges(self, target: str, dependencies: frozenset[str]) -> None:

@@ -358,3 +358,17 @@ To apply the rule directly to a self-contained artifact, run
 `python -m skfd.verifier.axiom_audit FILE.mm --approved benchmarks/project030/axioms.policy --expected-exports benchmarks/project030/exports.policy --forbid minimp-pm2.43 luklem5`.
 Repeat `--forbid THEOREM ASSERTION` for further pairs. Full proof verification
 still requires both independent verifiers.
+
+### Cold rebuild of committed workspace proofs
+
+`ProofWorkspace.verify_full` captures committed proof replacements under the
+workspace lock. After frame and policy audits and both verifier checks pass,
+it rescans the pinned normal database, reconstructs actual dependency edges
+from the base and captured proofs, and repeats emission in the selected
+format. The two artifacts must match byte for byte. A mismatch fails
+verification and reports both SHA-256 digests. Edits committed during
+verification are included on the next call.
+
+This rebuild starts at the workspace's verified normal database. Rebuilding
+that input from the original Python packages is covered by the package
+benchmark. The extra pass runs at full verification time.

@@ -250,9 +250,9 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
     expected = run(ProofSession(env), reuse=False)
     with adapter.checkpoint_image(ProofSession(env)) as image:
         rows = []
-        for mode in ("seed", "resume"):
+        for mode, size in (("seed", 1), ("resume", 1), ("resume", 4), ("resume", 8)):
             with adapter.shared_replay(
-                Path(extension), {env.target: image}, revisions=mode
+                Path(extension), {env.target: image}, revisions=mode, history_size=size
             ):
                 rows.append(run(ProofSession(env), reuse=True))
         for results in rows:
@@ -264,3 +264,70 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
         # A backward edit invalidated the certificate. The later edit still
         # reports the earlier missing label.
         assert rows[1][4].diagnostic == rows[1][3].diagnostic
+
+
+def test_bounded_history_reuses_older_seed_ranges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    seed = " ".join(["fx"] + ["a", "b"] * 512)
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= "
+        + seed
+        + " $."
+    )
+    with adapter.checkpoint_image(ProofSession(env)) as image:
+        for limit in (1, 4, 8):
+            with adapter.shared_replay(
+                Path(extension),
+                {env.target: image},
+                revisions="resume",
+                history_size=limit,
+            ):
+                session = ProofSession(env)
+                attempt = session.start_attempt(reuse_suffix=True)
+                sibling = attempt.fork(revision=0)
+                attempt.check()
+                revision = 0
+                for i in range(65, 834, 128):
+                    revision = attempt.replace_steps(
+                        i, i + 1, ("b",), revision=revision
+                    )
+                    assert attempt.check().status == "accepted_locally"
+                starts = [t.begin for t in getattr(attempt, "verified_tails")]
+                assert starts == list(range(128, 897, 128))[-limit:]
+                assert not getattr(sibling, "verified_tails")
+                if limit > 1:
+                    # Checking the same revision again must not evict useful history.
+                    attempt.check()
+                    assert starts == [
+                        t.begin for t in getattr(attempt, "verified_tails")
+                    ]
+                revision = attempt.replace_steps(
+                    810, 811, ("missing",), revision=revision
+                )
+                result = attempt.check()
+                assert result.diagnostic is not None
+                assert (result.diagnostic.rule, result.diagnostic.offset) == (
+                    "missing",
+                    810,
+                )
+                assert result.reused_steps == (64 if limit == 1 else 768)
+                # Both edits invalidate immediately, including one made before a check.
+                revision = attempt.replace_steps(2, 3, ("missing",), revision=revision)
+                attempt.replace_steps(810, 811, ("a",), revision=revision)
+                assert not getattr(attempt, "verified_tails")
+                result = attempt.check()
+                assert result.diagnostic is not None and result.diagnostic.offset == 2
+                assert sibling.check().status == "accepted_locally"
+    for invalid in (0, -1, True):
+        with pytest.raises(ValueError, match="positive integer"), adapter.shared_replay(
+            Path(extension), {}, revisions="resume", history_size=invalid
+        ):
+            pytest.fail("accepted invalid capacity")

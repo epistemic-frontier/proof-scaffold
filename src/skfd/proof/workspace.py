@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import shutil
 import sys
+from collections import deque
 from collections.abc import Mapping, Set
 from dataclasses import replace
 from pathlib import Path
@@ -223,16 +224,25 @@ class ProofWorkspace:
         self._edges[target] = dependencies
         self._graph_version += 1
 
-    def _cycle_edge(self, target: str, dependencies: frozenset[str]) -> str | None:
-        # Existing committed edges are acyclic. Only added edges can close a cycle.
-        visited: set[str] = set()
-        for helper in sorted(dependencies - self._edges[target]):
-            pending = [helper]
-            while pending:
-                node = pending.pop()
-                if node == target:
-                    return helper
-                if node not in visited:
-                    visited.add(node)
-                    pending.extend(self._edges.get(node, ()))
+    def _cycle_path(
+        self, target: str, dependencies: frozenset[str]
+    ) -> tuple[str, ...] | None:
+        # Only new outgoing edges can close a cycle in the committed DAG.
+        added = dependencies - self._edges[target]
+        if not added:
+            return None
+        parents = {target: target}
+        pending = deque([target])
+        while pending:
+            caller = pending.popleft()
+            outgoing = added if caller == target else self._edges.get(caller, frozenset())
+            for dep in sorted(outgoing):
+                if dep == target:
+                    path = [target, caller]
+                    while path[-1] != target:
+                        path.append(parents[path[-1]])
+                    return tuple(reversed(path))
+                if dep not in parents:
+                    parents[dep] = caller
+                    pending.append(dep)
         return None

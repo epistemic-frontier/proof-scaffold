@@ -473,3 +473,18 @@ three times, both runs delivered 96 identical verdicts and diagnostics with
 64 queue-local hits. Priming added 7 shared RPN hits and reduced executed RPN
 steps from 40,472 to 19,853. Priming and snapshot setup are outside the
 reported queue throughput.
+
+### Diagnosing a proposed dependency cycle
+
+For a `dependency_cycle` result, `DependencyCycleDiagnostic.path` lists
+the emitted assertion labels from the edited theorem, through a newly cited
+helper, back to the edited theorem. The first reference into the path is
+identified by `rule` and the zero-based normal RPN `offset`. The diagnostic
+selects a shortest cycle containing a new edge; ties use emitted label order.
+Commit-time rechecking against the latest graph returns the same diagnostic
+type as the first argument of the raised `ValueError`.
+
+On the pinned database, admit `ax3` as an extra helper for `con4`. Replace
+the target's proof with its mandatory hypotheses in order followed by `ax3`.
+Local checking rejects offset 2 and reports
+`con4 → ax3 → luklem1 → luk-1 → meredith → con4`.

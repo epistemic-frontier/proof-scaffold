@@ -724,3 +724,22 @@ first fails a floating type check at offsets 28,652 and 28,429. An accepted
 replacement rechecks 27,263 and 26,647 instructions through completion. Reply
 sizes match the suffix run on this fixture. The two worker processes run in
 sequence; the experiment measures edit locality within each proof.
+
+### Task 06 projected release verifier budgets
+
+On Linux, generate the two recovered normal artifacts and their compressed
+counterparts using Proof Lab's cycle replay with the projected emitter and
+`--projected --compressed --save-artifacts`. Set `RUN` to its output
+directory and `RECEIPTS` to the archived `project030-cycle/projected`
+directory in the Lab checkout. Run the following in the ProofScaffold checkout:
+
+```sh
+.venv/bin/python benchmarks/project030/task06_verifier_budget.py "$RUN" "$RECEIPTS" "$KNIFE" > verifier-budget.json
+```
+
+The benchmark checks each input against the archived release and cold-rebuild
+digests, then uses the existing Project 030 per-verifier budget and negative
+control. Five serial rounds alternate forward and reverse job order. Each
+invocation starts a new verifier process on the local copies. The OS file
+cache is left populated. A failed budget or negative control produces a
+nonzero exit status; the report retains individual runs.

@@ -89,3 +89,12 @@ For long middle edits, add `--reuse-suffix` to `check-stream`. When the
 full proof stack and hole state match a seed checkpoint in the unchanged
 tail, `reused_steps` includes both the prefix and the skipped suffix.
 The default stream reuses only the prefix.
+
+Use `check-stream TASK TARGET --max-checked-steps N` to cap executed RPN
+steps per submission. N is a nonnegative integer. Seed verification,
+packet checks and checkpoint reuse are outside this budget. A completed
+check returns its ordinary verdict, including when it finishes on step N.
+An unfinished check returns `status: "step_limit"`, the executed
+`checked_steps` and the zero-based `next_offset` in the edited proof.
+The stream rolls back the child after every reply. To obtain a verdict,
+resubmit the same response to a stream with a larger budget or no cap.

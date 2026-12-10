@@ -52,6 +52,11 @@ class Diagnostic:
     actual: Formula = ()
 
 
+@dataclass(frozen=True, kw_only=True)
+class DependencyCycleDiagnostic(Diagnostic):
+    path: tuple[str, ...]
+
+
 @dataclass(frozen=True)
 class LocalResult:
     status: Literal["accepted_locally", "rejected", "open"]
@@ -395,6 +400,17 @@ class Attempt:
         result, _ = self._check_with_cache(cache)
         return result
 
+    def _cycle_diagnostic(
+        self, workspace: ProofWorkspace
+    ) -> DependencyCycleDiagnostic | None:
+        path = workspace._cycle_path(self._session._env.target, self._dependencies)
+        if path is None:
+            return None
+        helper = path[1]
+        return DependencyCycleDiagnostic(
+            "dependency_cycle", self._proof.index(helper), helper, path=path
+        )
+
     def _check_with_cache(
         self, cache: LocalProofCache | None
     ) -> tuple[LocalResult, bool]:
@@ -409,15 +425,9 @@ class Attempt:
                 self._dependencies = frozenset(
                     s for s in self._proof if isinstance(s, str) and s in env.imports
                 )
-                cycle = workspace._cycle_edge(env.target, self._dependencies)
+                cycle = self._cycle_diagnostic(workspace)
                 if cycle is not None:
-                    result = replace(
-                        result,
-                        status="rejected",
-                        diagnostic=Diagnostic(
-                            "dependency_cycle", self._proof.index(cycle), cycle
-                        ),
-                    )
+                    result = replace(result, status="rejected", diagnostic=cycle)
             self._result = result
             return result, shared_hit
 
@@ -430,11 +440,9 @@ class Attempt:
             workspace = self._session._workspace
             if workspace is not None:
                 target = self._session._env.target
-                cycle = workspace._cycle_edge(target, self._dependencies)
+                cycle = self._cycle_diagnostic(workspace)
                 if cycle is not None:
-                    raise ValueError(
-                        Diagnostic("dependency_cycle", self._proof.index(cycle), cycle)
-                    )
+                    raise ValueError(cycle)
                 workspace._commit_edges(target, self._dependencies)
             # A local acceptance implies every step is a closed label reference.
             self._session._proof = cast(tuple[str, ...], self._proof)

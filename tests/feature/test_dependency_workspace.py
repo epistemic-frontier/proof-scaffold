@@ -7,6 +7,7 @@ from threading import Barrier
 import pytest
 
 from skfd.proof.scheduler import CandidateQueue
+from skfd.proof.session import DependencyCycleDiagnostic
 from skfd.proof.workspace import ProofWorkspace
 
 DATA = b"$c t $. ax $a t $. A $p t $= ax $. B $p t $= ax $. C $p t $= B $."
@@ -26,7 +27,11 @@ def test_transitive_and_self_cycles() -> None:
         attempt = ws.session(target).start_attempt()
         attempt.replace_steps(0, 1, (helper,), revision=0)
         diag = attempt.check().diagnostic
-        assert diag and (diag.code, diag.rule, diag.offset) == (
+        assert isinstance(diag, DependencyCycleDiagnostic)
+        assert diag.path == (
+            (target, target) if target == helper else (target, helper, target)
+        )
+        assert (diag.code, diag.rule, diag.offset) == (
             "dependency_cycle",
             helper,
             0,
@@ -47,8 +52,11 @@ def test_commit_rechecks_edges_and_invalidates_candidate_cache() -> None:
     a.replace_steps(0, 1, ("C",), revision=0)
     assert a.check().status == "accepted_locally"
     a.commit(revision=1)
-    with pytest.raises(ValueError, match="dependency_cycle"):
+    with pytest.raises(ValueError, match="dependency_cycle") as failure:
         other.commit(revision=1)
+    diagnostic = failure.value.args[0]
+    assert isinstance(diagnostic, DependencyCycleDiagnostic)
+    assert diagnostic.path == ("B", "A", "C", "B")
     assert ws.session("B").proof_tokens == ("ax",)
     queue.submit(0, 1, ("A",))
     second = queue.run_next()
@@ -57,6 +65,7 @@ def test_commit_rechecks_edges_and_invalidates_candidate_cache() -> None:
         and second.result.diagnostic
         and second.result.diagnostic.code == "dependency_cycle"
     )
+    assert second.result.diagnostic == diagnostic
     undo = ws.session("A").start_attempt()
     undo.replace_steps(0, 1, ("ax",), revision=0)
     assert undo.check().status == "accepted_locally"
@@ -169,3 +178,43 @@ def test_merged_graph_enforces_policy_after_other_attempt_commits() -> None:
         b.commit(revision=1)
     assert failure.value.path == ("A", "B", "C")
     assert ws.session("B").proof_tokens == ("ax",)
+
+
+def test_shortest_cycle_and_equal_length_tie_break_at_real_proof_offset() -> None:
+    from dataclasses import asdict
+
+    data = b"""$c t $. ax $a t $.
+    ${ x $e t $. y $e t $. join $a t $. $}
+    T $p t $= ax $. X $p t $= T $. Y $p t $= T $.
+    branch $p t $= Y X join $. along $p t $= branch $."""
+    ws = ProofWorkspace(
+        data,
+        verified_sha256=hashlib.sha256(data).hexdigest(),
+        helpers={"T": {"along", "branch", "join"}},
+    )
+    attempt = ws.session("T").start_attempt()
+    attempt.replace_steps(0, 1, ("along", "branch", "join"), revision=0)
+    diag = attempt.check().diagnostic
+    assert isinstance(diag, DependencyCycleDiagnostic)
+    assert (diag.rule, diag.offset) == ("branch", 1)
+    assert asdict(diag)["path"] == ("T", "branch", "X", "T")
+
+
+def test_deep_cycle_witness_is_iterative() -> None:
+    depth = 1500
+    names = [f"h{i}" for i in range(depth)]
+    chain = "".join(
+        f"{callee} $p t $= {caller} $. "
+        for caller, callee in zip(["T", *names[:-1]], names, strict=True)
+    )
+    data = ("$c t $. ax $a t $. T $p t $= ax $. " + chain).encode()
+    ws = ProofWorkspace(
+        data,
+        verified_sha256=hashlib.sha256(data).hexdigest(),
+        helpers={"T": {names[-1]}},
+    )
+    attempt = ws.session("T").start_attempt()
+    attempt.replace_steps(0, 1, (names[-1],), revision=0)
+    diag = attempt.check().diagnostic
+    assert isinstance(diag, DependencyCycleDiagnostic)
+    assert diag.path == ("T", *reversed(names), "T")

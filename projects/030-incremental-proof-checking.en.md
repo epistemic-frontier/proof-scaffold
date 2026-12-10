@@ -1,6 +1,6 @@
 # Project 030: Incremental Proof Checking and Independent Release Acceptance
 
-> Status: Design frozen on 2026-12-09. Section 9 records implementation evidence as of 2026-12-10.
+> Status: Closed on 2026-12-10 for the pinned workloads in section 7. The design was frozen on 2026-12-09. Section 9 records the phase decisions and nine initial regressions.
 
 [中文版](030-incremental-proof-checking.zh.md)
 
@@ -105,3 +105,9 @@ Across 25 operand replacements, C replayed 714 steps before the edit and execute
 | Corrupted compressed back-reference | Redirecting the second recall to the first valid slot triggers rejection by both verifiers. Normal single-theorem replay succeeds, the driver reports an encoding fault and the original failing bytes are retained. [Combined regression](../tests/feature/test_workspace_integration.py) [test_compressed_replay](../tests/driver/test_compressed_replay.py) · [test_mmverify](../tests/feature/test_mmverify.py) |
 
 Source attribution depends on the entry point. Task 04 preserves Python locations for authored repairs. Replays from emitted bytes use theorem labels and RPN offsets. [Task 04 source repair](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_04_hats/reports/project030-source-repair.md)
+
+### Closeout verification
+
+The closeout revisions are ProofScaffold `2f500cc` and Proof Lab `4adf631`. Sections 4–6 specify the inputs, outputs and invariants of each checking stage. The matrix above maps sanity, adversarial, determinism and diagnostic cases to tests under the repository's completion criteria. The Python workflow passed acceptance on the pinned corpus. The optional PyO3 trial reached the performance stopping condition in section 7. [Repository definition of done](../references/003_roadmap-methodology_v2.md#8-definition-of-done-dod)
+
+A fresh-directory `integrate` run used the pinned seed, independent policies and two archived Task 06 repairs. The delivered monolith was 993,150 bytes with SHA-256 `25254758059b41ea591dd6e2b7b122b02f22440c3ee74eb114e3113abe18eb7b`. The cold rebuild reproduced the digest. The audit matched 58 axiom frames and six export frames, and mmverify and knife both passed. The verification record matched the archive. [Machine-readable acceptance record](https://github.com/epistemic-frontier/proof-lab/blob/4adf631bc18a8f9a8b4ded700698f2acce2bafa4/artifacts/task_06/project030-middle/native-comparison.json)

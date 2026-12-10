@@ -85,7 +85,7 @@ Stage 7a 逐定理读取 RPN，按断言元数检查栈，以（标签、有序�
 | --- | --- |
 | 1 · 基线与发布裁判 | 已验收。5,117 步的 `minimp-syllsimp` 和 helper `mp2b` 有固定输入、导出、公理策略、单体摘要、分段计时及双验证记录。[复现命令和结果](../benchmarks/project030/README.md) |
 | 2 · 最小 Python 切片 | 已验收。A 冷构建、B 常驻重查、C 前缀复用使用固定候选。B/C 热检查在已有会话内运行；提交后的冷重建另行比对摘要。[基准](../benchmarks/project030/README.md) · [冷重建测试](../tests/feature/test_workspace_integration.py) |
-| 3 · 扩展与实测 | 固定语料已完成实测，九项首批回归均有测试证据。已记录去重、并行、取消、预算、诊断延迟、吞吐、重查步数、内存和普通／压缩发布。24 个挂起槽位的对照覆盖 576 个终态；采样衡量挂起时 PSS，编辑与恢复时的瞬时峰值仍未知。[Task 06 报告](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_06_dining_cryptographers/reports/project030-window.md) |
+| 3 · 扩展与实测 | 固定语料已完成实测，九项首批回归均有测试证据。已记录去重、并行、取消、预算、诊断延迟、吞吐、重查步数、内存和普通／压缩发布。24 个挂起槽位的对照覆盖 576 个终态；已测挂起时 PSS，并另行记录编辑与恢复阶段的进程 RSS 峰值。两个定理的恢复峰值中位数从默认模式的 51.54／52.97 MiB 降至紧凑模式的 40.17／40.53 MiB。[阶段测量与限制](https://github.com/epistemic-frontier/proof-lab/blob/9c8420d7402937b2692a22d4a52d8707cea02b2c/tasks/task_06_dining_cryptographers/reports/project030-window.md#worker-rss-peaks-during-editing-and-resumption)[Task 06 报告](https://github.com/epistemic-frontier/proof-lab/blob/5c568f46d1324d7262e40655769c32c51e4dddb4/tasks/task_06_dining_cryptographers/reports/project030-window.md) |
 | 4 · 可选 PyO3 | 暂缓。重启条件是在固定负载上找到占据端到端诊断时间的热点，随后以同负载比较 Python 和批量原生实现。[热点测量](../benchmarks/project030/hot_path.py) |
 
 在 25 个操作数替换候选上，C 在编辑点前重查 714 步，编辑点至诊断执行 19,139 步。[前后缀工作量](../benchmarks/project030/README.md#work-before-and-after-the-first-changed-instruction)

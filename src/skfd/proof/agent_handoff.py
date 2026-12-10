@@ -297,10 +297,18 @@ class Handoff:
         reuse_suffix: bool = False,
         max_checked_steps: int | None = None,
         max_suspended: int = 0,
+        resume_steps: int | None = None,
     ) -> None:
         _validate_step_limit(max_checked_steps)
         if max_suspended and not max_checked_steps:
             raise ValueError("resumable checking needs a positive step budget")
+        _validate_step_limit(resume_steps)
+        if resume_steps is None:
+            resume_steps = max_checked_steps
+        elif not resume_steps or not max_suspended:
+            raise ValueError(
+                "--resume-steps requires a positive allowance and a suspension slot"
+            )
         if target not in self.order:
             raise ValueError(f"unassigned target: {target}")
         parent = self.workspace.session(target).start_attempt(reuse_suffix=reuse_suffix)
@@ -337,7 +345,7 @@ class Handoff:
                         else:
                             feedback = asdict(
                                 queue.resume(
-                                    ticket, max_checked_steps=max_checked_steps
+                                    ticket, max_checked_steps=resume_steps
                                 ).result
                             )
                     else:
@@ -387,6 +395,7 @@ def run(args: argparse.Namespace) -> None:
             reuse_suffix=args.reuse_suffix,
             max_checked_steps=args.max_checked_steps,
             max_suspended=args.max_suspended,
+            resume_steps=args.resume_steps,
         )
         return
     if args.action == "check":
@@ -462,6 +471,12 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--resume-steps",
+                type=int,
+                metavar="N",
+                help="executed RPN step limit for each continuation (default: initial step limit)",
+            )
             sub.add_argument(
                 "--max-suspended",
                 type=int,

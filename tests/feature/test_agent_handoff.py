@@ -390,12 +390,16 @@ def test_invalid_stream_budget(task: Path) -> None:
         agent.main(["check-stream", str(task), "A", "--max-checked-steps", "-1"])
 
 
-def test_worker_resumes_and_releases_one_suspended_slot(task: Path) -> None:
+@pytest.mark.parametrize("resume_steps", [None, 2])
+def test_worker_resumes_and_releases_one_suspended_slot(
+    task: Path, resume_steps: int | None
+) -> None:
     import subprocess
     import sys
 
     template = agent.Handoff.load(task).packet("A")["response_template"]
-    candidate = dict(template, proof=["new", "step", "step"])
+    quantum = resume_steps or 1
+    candidate = dict(template, proof=["new"] + ["step"] * (2 * quantum))
     control = {"schema": "skfd.stream-control.v1", "action": "resume"}
     cmd = [
         sys.executable,
@@ -409,6 +413,8 @@ def test_worker_resumes_and_releases_one_suspended_slot(task: Path) -> None:
         "--max-suspended",
         "1",
     ]
+    if resume_steps is not None:
+        cmd.extend(["--resume-steps", str(resume_steps)])
     with subprocess.Popen(
         cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     ) as proc:
@@ -425,13 +431,15 @@ def test_worker_resumes_and_releases_one_suspended_slot(task: Path) -> None:
         resume = control | {"token": first["token"]}
         assert send(resume | {"action": "typo"})["status"] == "invalid_response"
         second = send(resume)
-        assert second["next_offset"] == 2 and second["token"] != first["token"]
+        assert (
+            second["next_offset"] == 1 + quantum and second["token"] != first["token"]
+        )
         assert send(resume)["status"] == "invalid_response"
         result = send(control | {"token": second["token"]})
         assert (result["status"], result["checked_steps"], result["reused_steps"]) == (
             "accepted_locally",
-            1,
-            2,
+            quantum,
+            1 + quantum,
         )
         assert (
             send(control | {"token": second["token"]})["status"] == "invalid_response"
@@ -446,3 +454,21 @@ def test_worker_resumes_and_releases_one_suspended_slot(task: Path) -> None:
         assert proc.stdin
         proc.stdin.close()
         assert proc.wait(timeout=15) == 0
+
+
+@pytest.mark.parametrize(("steps", "slots"), [("0", "1"), ("-1", "1"), ("1", "0")])
+def test_invalid_resume_steps(task: Path, steps: str, slots: str) -> None:
+    with pytest.raises(ValueError, match="positive allowance|nonnegative"):
+        agent.main(
+            [
+                "check-stream",
+                str(task),
+                "A",
+                "--max-checked-steps",
+                "1",
+                "--max-suspended",
+                slots,
+                "--resume-steps",
+                steps,
+            ]
+        )

@@ -6,12 +6,14 @@ import argparse
 import hashlib
 import json
 import re
+import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from skfd.verifier.axiom_audit import policy_labels
 
+from .session import Attempt, LocalResult
 from .workspace import ProofWorkspace
 
 
@@ -30,9 +32,9 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _read(data: bytes, schema: str) -> dict[str, object]:
+def _read(data: bytes, schema: str, *others: str) -> dict[str, object]:
     obj = json.loads(data, object_pairs_hook=_unique)
-    if not isinstance(obj, dict) or obj.get("schema") != schema:
+    if not isinstance(obj, dict) or obj.get("schema") not in (schema, *others):
         raise ValueError(f"expected {schema}")
     return obj
 
@@ -67,6 +69,16 @@ def _sorted_rules(rules: dict[str, set[str]]) -> dict[str, list[str]]:
     return {name: sorted(labels) for name, labels in rules.items()}
 
 
+def _bounds(start: object, stop: object, length: int) -> tuple[int, int]:
+    if (
+        type(start) is not int
+        or type(stop) is not int
+        or not 0 <= start <= stop <= length
+    ):
+        raise ValueError("invalid half-open RPN range")
+    return start, stop
+
+
 @dataclass
 class Handoff:
     workspace: ProofWorkspace
@@ -78,6 +90,7 @@ class Handoff:
     excluded: dict[str, set[str]]
     forbidden: dict[str, set[str]]
     final_forbidden: dict[str, set[str]]
+    windows: dict[str, tuple[int, int]]
 
     @classmethod
     def load(cls, path: Path) -> Handoff:
@@ -90,6 +103,7 @@ class Handoff:
             "expected_exports",
             "targets",
             "commit_order",
+            "proof_windows",
             "required_references",
             "forbidden_references",
             "forbidden_dependencies",
@@ -123,6 +137,16 @@ class Handoff:
             helpers=helpers,
             forbidden_dependencies=forbidden,
         )
+        windows = {}
+        raw_windows = task.get("proof_windows", {})
+        if not isinstance(raw_windows, dict) or raw_windows.keys() - helpers.keys():
+            raise ValueError("proof_windows must map assigned targets to ranges")
+        for target, window in raw_windows.items():
+            if not isinstance(window, list) or len(window) != 2:
+                raise ValueError("proof window requires [start, stop]")
+            windows[target] = _bounds(
+                window[0], window[1], len(workspace.session(target).proof_tokens)
+            )
         for target in order:
             env = workspace.session(target).environment
             need, ban = required.get(target, set()), excluded.get(target, set())
@@ -138,6 +162,7 @@ class Handoff:
             excluded,
             forbidden,
             _rules(task, "final_forbidden_dependencies"),
+            windows,
         )
 
     def packet(self, target: str) -> dict[str, object]:
@@ -172,6 +197,27 @@ class Handoff:
             "forbidden_dependencies": _sorted_rules(self.forbidden),
             "final_forbidden_dependencies": _sorted_rules(self.final_forbidden),
         }
+        if target in self.windows:
+            start, stop = self.windows[target]
+            del packet["current_proof"]
+            packet.update(
+                schema="skfd.agent-packet.v2",
+                proof_length=len(session.proof_tokens),
+                proof_window={
+                    "start": start,
+                    "stop": stop,
+                    "steps": session.proof_tokens[start:stop],
+                },
+            )
+            packet["response_template"] = {
+                "schema": "skfd.agent-response.v2",
+                "target": target,
+                "base_sha256": env.digest,
+                "packet_sha256": _digest(packet),
+                "proof_hash": session.proof_hash,
+                "replace_steps": {"start": start, "stop": stop, "steps": []},
+            }
+            return packet
         packet["response_template"] = {
             "schema": "skfd.agent-response.v1",
             "target": target,
@@ -187,26 +233,9 @@ class Handoff:
             raise ValueError(f"unassigned target: {target}")
         template = self.packet(target)["response_template"]
         assert isinstance(template, dict)
-        if response.keys() != template.keys():
-            raise ValueError(f"{target}: wrong response fields")
-        for field in ("schema", "base_sha256", "packet_sha256"):
-            if response[field] != template[field]:
-                raise ValueError(f"{target}: mismatched {field}")
-        proof = _labels(response["proof"], "proof")
         session = self.workspace.session(target)
-        if proof == session.proof_tokens:
-            raise ValueError(f"{target}: unchanged proof")
-        missing = self.required.get(target, set()).difference(proof)
-        banned = self.excluded.get(target, set()).intersection(proof)
-        if missing or banned:
-            raise ValueError(
-                f"{target}: missing {sorted(missing)}, forbidden {sorted(banned)}"
-            )
         attempt = session.start_attempt()
-        revision = attempt.replace_steps(
-            0, len(session.proof_tokens), proof, revision=0
-        )
-        result = attempt.check()
+        revision, result = self._check_edit(target, response, template, attempt)
         if result.status != "accepted_locally":
             detail = asdict(result.diagnostic) if result.diagnostic else {}
             raise ValueError(f"{target}: {result.status}: {json.dumps(detail)}")
@@ -215,6 +244,75 @@ class Handoff:
         else:
             attempt.rollback()
         return _string(response, "packet_sha256")
+
+    def _check_edit(
+        self,
+        target: str,
+        response: dict[str, object],
+        template: dict[str, object],
+        attempt: Attempt,
+    ) -> tuple[int, LocalResult]:
+        if response.keys() != template.keys():
+            raise ValueError(f"{target}: wrong response fields")
+        for field in template.keys() - {"proof", "replace_steps"}:
+            if response[field] != template[field]:
+                raise ValueError(f"{target}: mismatched {field}")
+        original = self.workspace.session(target).proof_tokens
+        if "replace_steps" in template:
+            patch = response["replace_steps"]
+            if not isinstance(patch, dict) or patch.keys() != {
+                "start",
+                "stop",
+                "steps",
+            }:
+                raise ValueError("expected replace_steps with start, stop and steps")
+            start, stop = _bounds(patch["start"], patch["stop"], len(original))
+            lo, hi = self.windows[target]
+            if not lo <= start <= stop <= hi:
+                raise ValueError("edit outside assigned proof window")
+            steps = _labels(patch["steps"], "steps")
+        else:
+            start, stop = 0, len(original)
+            steps = _labels(response["proof"], "proof")
+        if steps == original[start:stop]:
+            raise ValueError(f"{target}: unchanged proof")
+        need, ban = self.required.get(target), self.excluded.get(target)
+        if need or ban:
+            proof = original[:start] + steps + original[stop:]
+            missing = (need or set()).difference(proof)
+            banned = (ban or set()).intersection(proof)
+            if missing or banned:
+                raise ValueError(
+                    f"{target}: missing {sorted(missing)}, forbidden {sorted(banned)}"
+                )
+        revision = attempt.replace_steps(start, stop, steps, revision=0)
+        return revision, attempt.check()
+
+    def check_stream(self, target: str) -> None:
+        if target not in self.order:
+            raise ValueError(f"unassigned target: {target}")
+        parent = self.workspace.session(target).start_attempt()
+        if parent.check().status != "accepted_locally":
+            raise ValueError(f"{target}: seed proof rejected")
+        template = self.packet(target)["response_template"]
+        assert isinstance(template, dict)
+        for line in sys.stdin.buffer:
+            child = parent.fork(revision=0)
+            try:
+                response = _read(
+                    line, "skfd.agent-response.v1", "skfd.agent-response.v2"
+                )
+                _, result = self._check_edit(target, response, template, child)
+                feedback = asdict(result)
+            except ValueError as error:
+                feedback = {
+                    "target": target,
+                    "status": "invalid_response",
+                    "error": str(error),
+                }
+            finally:
+                child.rollback()
+            print(json.dumps(feedback), flush=True)
 
     def verify(self, knife: Path, record: Path, *, final: bool = False) -> bytes:
         return self.workspace.verify_full(
@@ -228,8 +326,15 @@ class Handoff:
 
 def run(args: argparse.Namespace) -> None:
     handoff = Handoff.load(args.task)
+    if args.action == "check-stream":
+        handoff.check_stream(args.target)
+        return
     if args.action == "check":
-        response = _read(args.response.read_bytes(), "skfd.agent-response.v1")
+        response = _read(
+            args.response.read_bytes(),
+            "skfd.agent-response.v1",
+            "skfd.agent-response.v2",
+        )
         handoff.apply(response, commit=False)
         print(json.dumps({"target": response["target"], "status": "accepted_locally"}))
         return
@@ -249,7 +354,7 @@ def run(args: argparse.Namespace) -> None:
             replies: dict[str, tuple[dict[str, object], bytes]] = {}
             for path in args.responses:
                 data = path.read_bytes()
-                reply = _read(data, "skfd.agent-response.v1")
+                reply = _read(data, "skfd.agent-response.v1", "skfd.agent-response.v2")
                 target = _string(reply, "target")
                 if target in replies:
                     raise ValueError(f"duplicate response for {target}")
@@ -292,10 +397,12 @@ def run(args: argparse.Namespace) -> None:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for action in ("dispatch", "check", "integrate"):
+    for action in ("dispatch", "check", "check-stream", "integrate"):
         sub = commands.add_parser(action)
         sub.add_argument("task", type=Path)
-        if action == "check":
+        if action == "check-stream":
+            sub.add_argument("target")
+        elif action == "check":
             sub.add_argument("response", type=Path)
         else:
             sub.add_argument("--knife", required=True, type=Path)

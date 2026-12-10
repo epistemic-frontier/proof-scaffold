@@ -24,3 +24,9 @@ single reply. For the two-target exercise and shell commands, read
    the final directory, the task and its inputs. Use the assignment hashes
    to match replies to host logs. Proof Lab owns task admission and semantic
    evidence.
+
+For a windowed packet, preserve the original proof hash and put the edit
+inside the template's half-open range. Send successive candidates to one
+`check-stream TASK TARGET` process to reuse the pinned proof's checkpoints.
+Submit each edit against the original seed. Return the selected reply file
+for integration.

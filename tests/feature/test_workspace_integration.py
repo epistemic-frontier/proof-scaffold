@@ -68,6 +68,35 @@ def test_reorder_restores_scopes_and_untouched_consumers(tmp_path: Path) -> None
         )
 
 
+def test_delayed_frame_retains_proof_only_dv_and_unused_essential(
+    tmp_path: Path,
+) -> None:
+    base = b"""$c t $. $v x y z spare $.
+    fx $f t x $. fy $f t y $. fz $f t z $. unused $f t spare $.
+    $d x z spare $.
+    ${ premise $e t y $. A $p t x $= fx $. $}
+    ${ extra $e t z $. B $p t x $= fx $. $}
+    """
+    ws = ProofWorkspace(
+        base, verified_sha256=hashlib.sha256(base).hexdigest(), helpers={"A": {"B"}}
+    )
+    change = ws.session("A").start_attempt()
+    revision = change.replace_steps(0, 1, ("fx", "fz", "fz", "B"), revision=0)
+    assert change.check().status == "accepted_locally"
+    change.commit(revision=revision)
+    data = ws.emit_full()
+    frame = data.rsplit(b"${", 1)[1]
+    assert b"$v x y z $." in frame and b"spare" not in frame
+    assert b"$d x z $." in frame
+    policy = "$c t $. $v x y $. x1 $f t x $. y1 $f t y $. h $e t y $. A $a t x $."
+    assert audit_release(data.decode(), "$c t $.", expected_exports=policy).exports == 1
+    path = tmp_path / "projected.mm"
+    path.write_bytes(data)
+    subprocess.run(
+        [sys.executable, "-m", "skfd.verifier.mmverify", str(path)], check=True
+    )
+
+
 @pytest.mark.parametrize("compressed", [False, True])
 def test_integrated_database_passes_both_verifiers(compressed: bool) -> None:
     knife = os.environ.get("METAMATH_KNIFE") or shutil.which("metamath-knife")

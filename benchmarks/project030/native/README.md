@@ -103,3 +103,13 @@ seed prefix. It advances the splice start by exactly the number of matches
 and preserves the seed stop and the current proof length. The edit supplied
 by the caller still determines checkpoint invalidation and dependency updates.
 Both options default to false.
+
+With `segmented_payload=True`, the revision worker tracks an ordered tuple of
+seed-coordinate replacements. Each submitted edit uses current coordinates.
+The worker updates the ranges it touches and keeps gaps implicit. Rust gets
+two offsets and the literal label IDs for each range, looks up unchanged gaps
+in the mapped seed, and runs the same stack checker and suffix convergence
+check. Range lookup uses binary search. Python retains the contiguous splice
+for diagnostics, dependency bookkeeping and commit. This opt-in experiment
+compares the cost of sending a single interval with the cost of maintaining
+and sending its segments. The default uses the contiguous payload.

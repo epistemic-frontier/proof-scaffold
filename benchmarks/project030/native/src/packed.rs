@@ -1,4 +1,4 @@
-//! One independent patch against a sealed, immutable checkpoint image.
+//! Replay contiguous or segmented edits against a sealed checkpoint image.
 use pyo3::buffer::{PyBuffer, ReadOnlyCell};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -6,6 +6,7 @@ use pyo3::prelude::*;
 type Words = Vec<u32>;
 type Rule = (Vec<(bool, Words)>, Words);
 type Fault = (&'static str, usize, Words, Words);
+type SeedEdit = (usize, usize, Words);
 type Verdict = (usize, usize, Option<Fault>);
 type RevisionVerdict = (usize, usize, Option<Fault>, Option<usize>);
 type Cells<'a> = &'a [ReadOnlyCell<u32>];
@@ -145,17 +146,12 @@ impl PackedKernel {
         suffix: bool,
         resume: Option<(usize, usize)>,
     ) -> PyResult<RevisionVerdict> {
-        let image = Image::open(
-            self.image
-                .as_slice(py)
-                .ok_or_else(|| PyValueError::new_err("non-contiguous image"))?,
-        )?;
+        let image = self.open_image(py)?;
         let original = image.proof;
         if begin > end || end > original.len() {
             return Err(PyValueError::new_err("bad patch range"));
         }
         let tail = begin + patch.len();
-        let length = tail + (original.len() - end);
         let label_at = |pos: usize| {
             if pos < begin {
                 original[pos].get()
@@ -165,6 +161,83 @@ impl PackedKernel {
                 original[end + (pos - tail)].get()
             }
         };
+        self.replay(&image, begin..end, tail, warm, suffix, resume, label_at)
+    }
+
+    #[pyo3(signature = (segments, warm, suffix, resume=None))]
+    fn check_segments(
+        &self,
+        py: Python<'_>,
+        segments: Vec<SeedEdit>,
+        warm: bool,
+        suffix: bool,
+        resume: Option<(usize, usize)>,
+    ) -> PyResult<RevisionVerdict> {
+        let image = self.open_image(py)?;
+        let original = image.proof;
+        let begin = segments.first().map_or(0, |s| s.0);
+        let mut seed_end = 0;
+        let mut tail = 0;
+        let mut spans = Vec::with_capacity(segments.len());
+        for (left, right, labels) in segments {
+            if left < seed_end || left > right || right > original.len() {
+                return Err(PyValueError::new_err("unordered or invalid seed segment"));
+            }
+            let position = tail + (left - seed_end);
+            tail = position + labels.len();
+            spans.push((position, right, labels));
+            seed_end = right;
+        }
+        // The stack checker may seek back to a checkpoint after finding the
+        // common prefix. Seed gaps are read directly from the mapped image.
+        let label_at = |pos: usize| {
+            let split = spans.partition_point(|span| span.0 <= pos);
+            if split == 0 {
+                return original[pos].get();
+            }
+            let (position, right, labels) = &spans[split - 1];
+            let offset = pos - position;
+            if offset < labels.len() {
+                labels[offset]
+            } else {
+                original[right + (offset - labels.len())].get()
+            }
+        };
+        self.replay(
+            &image,
+            begin..seed_end,
+            tail,
+            warm,
+            suffix,
+            resume,
+            label_at,
+        )
+    }
+}
+
+impl PackedKernel {
+    fn open_image<'a>(&'a self, py: Python<'a>) -> PyResult<Image<'a>> {
+        Image::open(
+            self.image
+                .as_slice(py)
+                .ok_or_else(|| PyValueError::new_err("non-contiguous image"))?,
+        )
+    }
+
+    fn replay(
+        &self,
+        image: &Image<'_>,
+        interval: std::ops::Range<usize>,
+        tail: usize,
+        warm: bool,
+        suffix: bool,
+        resume: Option<(usize, usize)>,
+        label_at: impl Fn(usize) -> u32,
+    ) -> PyResult<RevisionVerdict> {
+        let original = image.proof;
+        let begin = interval.start;
+        let end = interval.end;
+        let length = tail + (original.len() - end);
         let mut keep = begin;
         if warm {
             while keep < length.min(original.len()) && original[keep].get() == label_at(keep) {

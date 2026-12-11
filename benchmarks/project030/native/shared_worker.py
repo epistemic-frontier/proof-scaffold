@@ -127,6 +127,53 @@ class SeedTail:
 Fault = tuple[str, int, list[int], list[int]]
 
 
+def replace_segments(
+    seed: tuple[Step, ...],
+    parts: tuple[_ProofSplice, ...],
+    start: int,
+    stop: int,
+    steps: tuple[Step, ...],
+    *,
+    trim_tail: bool,
+    trim_prefix: bool,
+) -> tuple[_ProofSplice, ...]:
+    """Update seed-coordinate replacements from one edit in current coordinates."""
+    delta = 0
+    first = 0
+    for part in parts:
+        if part.start + delta + len(part.steps) >= start:
+            break
+        delta += len(part.steps) - (part.stop - part.start)
+        first += 1
+
+    left, right = start - delta, stop - delta
+    prefix: tuple[Step, ...] = ()
+    suffix: tuple[Step, ...] = ()
+    last = first
+    for part in parts[first:]:
+        current = part.start + delta
+        if current > stop:
+            break
+        if current <= start:
+            left = part.start
+            prefix = part.steps[: start - current]
+        last += 1
+        if stop <= current + len(part.steps):
+            right = part.stop
+            suffix = part.steps[stop - current :]
+            break
+        delta += len(part.steps) - (part.stop - part.start)
+        right = stop - delta
+
+    updated = _ProofSplice(seed, left, right, prefix + steps + suffix)
+    if trim_tail:
+        updated = updated.trim_seed_tail()
+    if trim_prefix:
+        updated = updated.trim_seed_prefix()
+    middle = (updated,) if updated.steps or updated.start != updated.stop else ()
+    return parts[:first] + middle + parts[last:]
+
+
 class Kernel(Protocol):
     def check(
         self, start: int, stop: int, steps: list[int], warm: bool, suffix: bool
@@ -137,6 +184,14 @@ class Kernel(Protocol):
         start: int,
         stop: int,
         steps: list[int],
+        warm: bool,
+        suffix: bool,
+        resume: tuple[int, int] | None,
+    ) -> tuple[int, int, Fault | None, int | None]: ...
+
+    def check_segments(
+        self,
+        segments: list[tuple[int, int, list[int]]],
         warm: bool,
         suffix: bool,
         resume: tuple[int, int] | None,
@@ -203,12 +258,15 @@ def shared_replay(
     history_size: int = 1,
     trim_restored_tail: bool = False,
     trim_restored_prefix: bool = False,
+    segmented_payload: bool = False,
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
     if history_size != 1 and revisions != "resume":
         raise ValueError("checkpoint history requires resume mode")
     trim = trim_restored_tail or trim_restored_prefix
+    if segmented_payload and revisions is None:
+        raise ValueError("segmented payloads require cumulative revision replay")
     if trim and revisions is None:
         raise ValueError("splice trimming requires cumulative revision replay")
     if eager and revisions is not None:
@@ -219,6 +277,7 @@ def shared_replay(
         warm = False
         verified_tails: tuple[SeedTail, ...] = ()
         edit: _ProofSplice | None = None
+        segments: tuple[_ProofSplice, ...] = ()
 
         def fork(self, *, revision: int) -> Attempt:
             if revision or self._revision:
@@ -258,6 +317,16 @@ def shared_replay(
                     edit = edit.trim_seed_tail()
                 if trim_restored_prefix:
                     edit = edit.trim_seed_prefix()
+                if segmented_payload:
+                    self.segments = replace_segments(
+                        edit.base,
+                        self.segments,
+                        start,
+                        stop,
+                        steps,
+                        trim_tail=trim_restored_tail,
+                        trim_prefix=trim_restored_prefix,
+                    )
                 if self.verified_tails:
                     self.verified_tails = tuple(
                         prefix
@@ -289,7 +358,11 @@ def shared_replay(
             error = None
             if self.edit is not None:
                 edit = self.edit
-                encoded = [labels.get(str(step), len(labels)) for step in edit.steps]
+                encoded = (
+                    []
+                    if segmented_payload
+                    else [labels.get(str(step), len(labels)) for step in edit.steps]
+                )
                 if revisions is None:
                     checked, reused, fault = kernel.check(
                         edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
@@ -299,14 +372,30 @@ def shared_replay(
                         (tail.last_checkpoint() for tail in self.verified_tails),
                         default=None,
                     )
-                    checked, reused, fault, matched = kernel.check_revision(
-                        edit.start,
-                        edit.stop,
-                        encoded,
-                        self.warm,
-                        self._reuse_suffix,
-                        resume,
-                    )
+                    if segmented_payload:
+                        segments = [
+                            (
+                                part.start,
+                                part.stop,
+                                [
+                                    labels.get(str(step), len(labels))
+                                    for step in part.steps
+                                ],
+                            )
+                            for part in self.segments
+                        ]
+                        checked, reused, fault, matched = kernel.check_segments(
+                            segments, self.warm, self._reuse_suffix, resume
+                        )
+                    else:
+                        checked, reused, fault, matched = kernel.check_revision(
+                            edit.start,
+                            edit.stop,
+                            encoded,
+                            self.warm,
+                            self._reuse_suffix,
+                            resume,
+                        )
                     if revisions == "resume" and matched is not None:
                         delta = len(edit) - len(edit.base)
                         new = SeedTail(matched + delta, matched, len(edit))

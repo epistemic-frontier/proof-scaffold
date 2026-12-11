@@ -79,13 +79,21 @@ class _ProofSplice:
         """Return matching trailing steps to the implicit, unchanged seed suffix."""
         stop = self.stop
         count = len(self.steps)
+        if stop == self.start or not count or self.base[stop - 1] != self.steps[-1]:
+            return self
+
+        # Compare full runs in tuples, then locate the mismatch within the last block.
+        block = 128
+        while stop - self.start >= block and count >= block:
+            if self.base[stop - block : stop] != self.steps[count - block : count]:
+                break
+            stop -= block
+            count -= block
         while (
             stop > self.start and count and self.base[stop - 1] == self.steps[count - 1]
         ):
             stop -= 1
             count -= 1
-        if stop == self.stop:
-            return self
         return _ProofSplice(self.base, self.start, stop, self.steps[:count])
 
     def trim_seed_prefix(self) -> _ProofSplice:

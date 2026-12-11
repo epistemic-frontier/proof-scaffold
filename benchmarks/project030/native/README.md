@@ -121,3 +121,11 @@ than the sum of the segment literals. It uses the contiguous splice below
 that threshold. Descriptors still cross PyO3 on every segmented call. Switching
 uses the same checkpoint history and stack checker as the fixed transports.
 This threshold comes from the Proof Lab Task 06 fixed-size edit experiment.
+
+Pass a fresh `ReplayTimings()` as `timings=` to collect cumulative worker
+wall-clock nanoseconds. The five counters cover contiguous splice composition
+and trimming, segment index updates, transport selection, Python label and
+descriptor encoding, and the call into the native checker (including PyO3
+argument and result conversion). Read deltas between checks to isolate one
+revision. The clock runs only when timings are supplied. Seed preparation,
+dependency bookkeeping and IPC lie outside these five intervals.

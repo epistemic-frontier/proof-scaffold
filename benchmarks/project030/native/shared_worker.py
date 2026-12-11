@@ -13,6 +13,7 @@ from array import array
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter_ns
 from typing import BinaryIO, Iterator, Literal, Protocol
 
 from skfd.proof.agent_handoff import main
@@ -248,6 +249,17 @@ def attach(
     return kernel, labels, list(symbols)
 
 
+@dataclass(slots=True)
+class ReplayTimings:
+    """Cumulative, non-overlapping worker wall times for benchmark measurements."""
+
+    splice_ns: int = 0
+    index_ns: int = 0
+    select_ns: int = 0
+    encode_ns: int = 0
+    kernel_ns: int = 0
+
+
 @contextmanager
 def shared_replay(
     extension: Path,
@@ -260,6 +272,7 @@ def shared_replay(
     trim_restored_tail: bool = False,
     trim_restored_prefix: bool = False,
     segmented_payload: bool | Literal["adaptive"] = False,
+    timings: ReplayTimings | None = None,
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
@@ -321,6 +334,8 @@ def shared_replay(
                     base = base.base
                 if not 0 <= start <= stop <= len(base):
                     raise ValueError("invalid patch range")
+                if timings is not None:
+                    start_ns = perf_counter_ns()
                 edit = (
                     base.replaced(start, stop, steps)
                     if isinstance(base, _ProofSplice)
@@ -330,7 +345,11 @@ def shared_replay(
                     edit = edit.trim_seed_tail()
                 if trim_restored_prefix:
                     edit = edit.trim_seed_prefix()
+                if timings is not None:
+                    timings.splice_ns += perf_counter_ns() - start_ns
                 if segmented_payload:
+                    if timings is not None:
+                        start_ns = perf_counter_ns()
                     self.segments = replace_segments(
                         edit.base,
                         self.segments,
@@ -340,6 +359,8 @@ def shared_replay(
                         trim_tail=trim_restored_tail,
                         trim_prefix=trim_restored_prefix,
                     )
+                    if timings is not None:
+                        timings.index_ns += perf_counter_ns() - start_ns
                 if self.verified_tails:
                     self.verified_tails = tuple(
                         prefix
@@ -371,56 +392,67 @@ def shared_replay(
             error = None
             if self.edit is not None:
                 edit = self.edit
-                use_segments = self.uses_segmented_payload
-                encoded = (
-                    []
-                    if use_segments
-                    else [labels.get(str(step), len(labels)) for step in edit.steps]
-                )
-                if revisions is None:
-                    checked, reused, fault = kernel.check(
-                        edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
-                    )
-                else:
-                    resume = max(
+                resume = (
+                    max(
                         (tail.last_checkpoint() for tail in self.verified_tails),
                         default=None,
                     )
-                    if use_segments:
-                        segments = [
-                            (
-                                part.start,
-                                part.stop,
-                                [
-                                    labels.get(str(step), len(labels))
-                                    for step in part.steps
-                                ],
-                            )
-                            for part in self.segments
-                        ]
-                        checked, reused, fault, matched = kernel.check_segments(
-                            segments, self.warm, self._reuse_suffix, resume
+                    if revisions is not None
+                    else None
+                )
+                if timings is not None:
+                    start_ns = perf_counter_ns()
+                use_segments = self.uses_segmented_payload
+                if timings is not None:
+                    timings.select_ns += perf_counter_ns() - start_ns
+                    start_ns = perf_counter_ns()
+                if use_segments:
+                    segments = [
+                        (
+                            part.start,
+                            part.stop,
+                            [labels.get(str(step), len(labels)) for step in part.steps],
                         )
-                    else:
-                        checked, reused, fault, matched = kernel.check_revision(
-                            edit.start,
-                            edit.stop,
-                            encoded,
-                            self.warm,
-                            self._reuse_suffix,
-                            resume,
+                        for part in self.segments
+                    ]
+                else:
+                    encoded = [
+                        labels.get(str(step), len(labels)) for step in edit.steps
+                    ]
+                if timings is not None:
+                    timings.encode_ns += perf_counter_ns() - start_ns
+                    start_ns = perf_counter_ns()
+                matched = None
+                if use_segments:
+                    checked, reused, fault, matched = kernel.check_segments(
+                        segments, self.warm, self._reuse_suffix, resume
+                    )
+                elif revisions is not None:
+                    checked, reused, fault, matched = kernel.check_revision(
+                        edit.start,
+                        edit.stop,
+                        encoded,
+                        self.warm,
+                        self._reuse_suffix,
+                        resume,
+                    )
+                else:
+                    checked, reused, fault = kernel.check(
+                        edit.start, edit.stop, encoded, self.warm, self._reuse_suffix
+                    )
+                if timings is not None:
+                    timings.kernel_ns += perf_counter_ns() - start_ns
+                if revisions == "resume" and matched is not None:
+                    delta = len(edit) - len(edit.base)
+                    new = SeedTail(matched + delta, matched, len(edit))
+                    if history_size == 1:
+                        self.verified_tails = (new,)
+                    elif not any(tail.covers(new) for tail in self.verified_tails):
+                        # Keep distinct certified ranges in insertion order.
+                        kept = tuple(
+                            t for t in self.verified_tails if not new.covers(t)
                         )
-                    if revisions == "resume" and matched is not None:
-                        delta = len(edit) - len(edit.base)
-                        new = SeedTail(matched + delta, matched, len(edit))
-                        if history_size == 1:
-                            self.verified_tails = (new,)
-                        elif not any(tail.covers(new) for tail in self.verified_tails):
-                            # Keep distinct certified ranges in insertion order.
-                            kept = tuple(
-                                t for t in self.verified_tails if not new.covers(t)
-                            )
-                            self.verified_tails = (kept + (new,))[-history_size:]
+                        self.verified_tails = (kept + (new,))[-history_size:]
                 if fault:
                     code, offset, expected, actual = fault
                     label = (

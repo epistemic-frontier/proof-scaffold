@@ -310,9 +310,15 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
         assert rows[1][4].diagnostic == rows[1][3].diagnostic
 
 
+@pytest.mark.parametrize(
+    ("transport", "profile"), [("adaptive", False), ("adaptive", True), (False, True)]
+)
 def test_adaptive_dispatch_switches_on_saved_labels_and_preserves_diagnostics(
     monkeypatch: pytest.MonkeyPatch,
+    transport: str | bool,
+    profile: bool,
 ) -> None:
+    from itertools import count
     from unittest.mock import Mock
 
     from skfd.proof.session import Attempt, attempt_backend
@@ -332,6 +338,9 @@ def test_adaptive_dispatch_switches_on_saved_labels_and_preserves_diagnostics(
     session = ProofSession(env)
     oracle = ProofSession(env)
     proof = env.proof
+    timings = adapter.ReplayTimings()
+    clock = Mock(side_effect=count())
+    monkeypatch.setattr(adapter, "perf_counter_ns", clock)
     with adapter.checkpoint_image(session) as image, adapter.shared_replay(
         Path(extension),
         {env.target: image},
@@ -339,7 +348,8 @@ def test_adaptive_dispatch_switches_on_saved_labels_and_preserves_diagnostics(
         history_size=8,
         trim_restored_tail=True,
         trim_restored_prefix=True,
-        segmented_payload="adaptive",
+        segmented_payload=transport,
+        timings=timings if profile else None,
     ):
         kernel, labels, symbols = adapter.attach(
             Path(extension), *image, session, False
@@ -371,8 +381,19 @@ def test_adaptive_dispatch_switches_on_saved_labels_and_preserves_diagnostics(
                 expected.status,
                 expected.diagnostic,
             )
+            segmented = segmented and transport == "adaptive"
             assert calls.check_segments.call_count == int(segmented)
             assert calls.check_revision.call_count == int(not segmented)
+            if profile:
+                assert timings == adapter.ReplayTimings(
+                    splice_ns=revision,
+                    index_ns=revision if transport else 0,
+                    select_ns=revision,
+                    encode_ns=revision,
+                    kernel_ns=revision,
+                )
+            else:
+                clock.assert_not_called()
             cold.rollback()
         attempt.commit(revision=revision)
         assert session.proof_tokens == proof

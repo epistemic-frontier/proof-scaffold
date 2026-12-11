@@ -2,6 +2,7 @@
 use pyo3::buffer::{PyBuffer, ReadOnlyCell};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::sync::Arc;
 
 type Words = Vec<u32>;
 type Rule = (Vec<(bool, Words)>, Words);
@@ -84,8 +85,76 @@ impl<'a> Image<'a> {
     }
 }
 
+// A private replay stack for one attempt. Each formula has a length word,
+// so the word budget bounds both the token payload and the stack shape.
+#[pyclass]
+struct EditedPrefix {
+    owner: Arc<()>,
+    limit: usize,
+    words: Words,
+    #[pyo3(get)]
+    position: Option<usize>,
+    capture: Option<usize>,
+    #[pyo3(get)]
+    restores: usize,
+}
+
+#[pymethods]
+impl EditedPrefix {
+    fn before_edit(&mut self, start: usize, inserted: usize) {
+        // position counts completed steps. An edit exactly there preserves them.
+        if self.position.is_some_and(|position| position > start) {
+            self.position = None;
+            self.words.clear();
+        }
+        self.capture = if inserted >= 64 {
+            start.checked_add(inserted - 1)
+        } else {
+            None
+        };
+    }
+
+    #[getter]
+    fn allocated_words(&self) -> usize {
+        self.words.capacity()
+    }
+}
+
+impl EditedPrefix {
+    fn save(&mut self, pos: usize, stack: &[Words]) {
+        self.capture = None;
+        let mut size = 0;
+        for row in stack {
+            if row.len() >= self.limit - size {
+                return;
+            }
+            size += 1 + row.len();
+        }
+        self.words.clear();
+        self.words.reserve_exact(size);
+        for row in stack {
+            self.words.push(row.len() as u32);
+            self.words.extend_from_slice(row);
+        }
+        self.position = Some(pos);
+    }
+
+    fn restore(&mut self) -> Vec<Words> {
+        self.restores += 1;
+        let mut words = self.words.as_slice();
+        let mut stack = Vec::new();
+        while let Some((&length, rest)) = words.split_first() {
+            let (formula, tail) = rest.split_at(length as usize);
+            stack.push(formula.to_vec());
+            words = tail;
+        }
+        stack
+    }
+}
+
 #[pyclass]
 pub struct PackedKernel {
+    owner: Arc<()>,
     image: PyBuffer<u32>,
     hypotheses: Vec<Option<Words>>,
     rules: Vec<Option<Rule>>,
@@ -112,10 +181,27 @@ impl PackedKernel {
             return Err(PyValueError::new_err("invalid packed replay inputs"));
         }
         Ok(Self {
+            owner: Arc::new(()),
             image,
             hypotheses,
             rules,
             goal,
+        })
+    }
+
+    fn new_prefix_cache(&self, limit: usize) -> PyResult<EditedPrefix> {
+        if !(1..=16384).contains(&limit) {
+            return Err(PyValueError::new_err(
+                "expected a prefix budget of 1 to 16384 words",
+            ));
+        }
+        Ok(EditedPrefix {
+            owner: self.owner.clone(),
+            limit,
+            words: Vec::new(),
+            position: None,
+            capture: None,
+            restores: 0,
         })
     }
 
@@ -129,13 +215,13 @@ impl PackedKernel {
         suffix: bool,
     ) -> PyResult<Verdict> {
         let (checked, reused, fault, _) =
-            self.check_revision(py, begin, end, patch, warm, suffix, None)?;
+            self.check_revision(py, begin, end, patch, warm, suffix, None, None)?;
         Ok((checked, reused, fault))
     }
 
     // The adapter binds a seed stack to a current prefix only after exact
     // convergence on this image and truncates its validity on every edit.
-    #[pyo3(signature = (begin, end, patch, warm, suffix, resume=None))]
+    #[pyo3(signature = (begin, end, patch, warm, suffix, resume=None, prefix=None))]
     fn check_revision(
         &self,
         py: Python<'_>,
@@ -145,6 +231,7 @@ impl PackedKernel {
         warm: bool,
         suffix: bool,
         resume: Option<(usize, usize)>,
+        mut prefix: Option<PyRefMut<'_, EditedPrefix>>,
     ) -> PyResult<RevisionVerdict> {
         let image = self.open_image(py)?;
         let original = image.proof;
@@ -161,10 +248,19 @@ impl PackedKernel {
                 original[end + (pos - tail)].get()
             }
         };
-        self.replay(&image, begin..end, tail, warm, suffix, resume, label_at)
+        self.replay(
+            &image,
+            begin..end,
+            tail,
+            warm,
+            suffix,
+            resume,
+            prefix.as_deref_mut(),
+            label_at,
+        )
     }
 
-    #[pyo3(signature = (segments, warm, suffix, resume=None))]
+    #[pyo3(signature = (segments, warm, suffix, resume=None, prefix=None))]
     fn check_segments(
         &self,
         py: Python<'_>,
@@ -172,6 +268,7 @@ impl PackedKernel {
         warm: bool,
         suffix: bool,
         resume: Option<(usize, usize)>,
+        mut prefix: Option<PyRefMut<'_, EditedPrefix>>,
     ) -> PyResult<RevisionVerdict> {
         let image = self.open_image(py)?;
         let original = image.proof;
@@ -210,6 +307,7 @@ impl PackedKernel {
             warm,
             suffix,
             resume,
+            prefix.as_deref_mut(),
             label_at,
         )
     }
@@ -232,6 +330,7 @@ impl PackedKernel {
         warm: bool,
         suffix: bool,
         resume: Option<(usize, usize)>,
+        mut prefix: Option<&mut EditedPrefix>,
         label_at: impl Fn(usize) -> u32,
     ) -> PyResult<RevisionVerdict> {
         let original = image.proof;
@@ -260,18 +359,39 @@ impl PackedKernel {
             Some((pos, seed)) if pos > start => (pos, seed),
             _ => (start, start),
         };
-        let mut stack = Vec::new();
-        for id in image.checkpoint(seed_stack)? {
-            stack.push(
-                image
-                    .formulas
-                    .row(id.get() as usize)?
-                    .iter()
-                    .map(ReadOnlyCell::get)
-                    .collect::<Words>(),
-            );
+        if prefix
+            .as_ref()
+            .is_some_and(|p| !Arc::ptr_eq(&p.owner, &self.owner))
+        {
+            return Err(PyValueError::new_err("prefix belongs to another kernel"));
         }
+        let mut stack = Vec::new();
+        let mut start = start;
+        if let Some(saved) = prefix
+            .as_mut()
+            .filter(|p| warm && p.position.is_some_and(|pos| pos > start && pos <= length))
+        {
+            start = saved.position.unwrap();
+            stack = saved.restore();
+        } else {
+            for id in image.checkpoint(seed_stack)? {
+                stack.push(
+                    image
+                        .formulas
+                        .row(id.get() as usize)?
+                        .iter()
+                        .map(ReadOnlyCell::get)
+                        .collect::<Words>(),
+                );
+            }
+        }
+        let capture = prefix.as_ref().and_then(|p| p.capture);
         for pos in start..length {
+            if capture == Some(pos) {
+                if let Some(saved) = prefix.as_mut() {
+                    saved.save(pos, &stack);
+                }
+            }
             let id = label_at(pos) as usize;
             let fail = |code, expected, actual| {
                 Ok((

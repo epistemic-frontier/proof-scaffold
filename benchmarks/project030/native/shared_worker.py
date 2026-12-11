@@ -176,7 +176,17 @@ def replace_segments(
     return parts[:first] + middle + parts[last:]
 
 
+class EditedPrefix(Protocol):
+    position: int | None
+    allocated_words: int
+    restores: int
+
+    def before_edit(self, start: int, inserted: int) -> None: ...
+
+
 class Kernel(Protocol):
+    def new_prefix_cache(self, limit: int) -> EditedPrefix: ...
+
     def check(
         self, start: int, stop: int, steps: list[int], warm: bool, suffix: bool
     ) -> tuple[int, int, Fault | None]: ...
@@ -189,6 +199,7 @@ class Kernel(Protocol):
         warm: bool,
         suffix: bool,
         resume: tuple[int, int] | None,
+        prefix: EditedPrefix | None = None,
     ) -> tuple[int, int, Fault | None, int | None]: ...
 
     def check_segments(
@@ -197,6 +208,7 @@ class Kernel(Protocol):
         warm: bool,
         suffix: bool,
         resume: tuple[int, int] | None,
+        prefix: EditedPrefix | None = None,
     ) -> tuple[int, int, Fault | None, int | None]: ...
 
 
@@ -273,11 +285,16 @@ def shared_replay(
     trim_restored_prefix: bool = False,
     segmented_payload: bool | Literal["adaptive"] = False,
     timings: ReplayTimings | None = None,
+    edited_prefix_words: int = 0,
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
     if history_size != 1 and revisions != "resume":
         raise ValueError("checkpoint history requires resume mode")
+    if type(edited_prefix_words) is not int or not 0 <= edited_prefix_words <= 16384:
+        raise ValueError("expected an edited prefix budget of 0 to 16384 words")
+    if edited_prefix_words and revisions != "resume":
+        raise ValueError("edited prefix checkpoints require resume mode")
     trim = trim_restored_tail or trim_restored_prefix
     if type(segmented_payload) is not bool and segmented_payload != "adaptive":
         raise ValueError("expected a boolean or 'adaptive' for segmented_payload")
@@ -289,7 +306,14 @@ def shared_replay(
         raise ValueError("eager control only supports independent candidates")
     kernels: dict[ProofSession, tuple[Kernel, dict[str, int], list[str]]] = {}
 
+    def kernel_for(session: ProofSession) -> tuple[Kernel, dict[str, int], list[str]]:
+        if session not in kernels:
+            fd, digest = images[session.environment.target]
+            kernels[session] = attach(extension, fd, digest, session, private)
+        return kernels[session]
+
     class PackedAttempt(Attempt):
+        edited_prefix: EditedPrefix | None = None
         warm = False
         verified_tails: tuple[SeedTail, ...] = ()
         edit: _ProofSplice | None = None
@@ -334,6 +358,14 @@ def shared_replay(
                     base = base.base
                 if not 0 <= start <= stop <= len(base):
                     raise ValueError("invalid patch range")
+                if (
+                    edited_prefix_words
+                    and self.edited_prefix is None
+                    and len(steps) >= 64
+                ):
+                    self.edited_prefix = kernel_for(self._session)[0].new_prefix_cache(
+                        edited_prefix_words
+                    )
                 if timings is not None:
                     start_ns = perf_counter_ns()
                 edit = (
@@ -376,7 +408,17 @@ def shared_replay(
                     self._revision += 1
                     self._result = None
                 self.edit = edit
+                if self.edited_prefix is not None:
+                    self.edited_prefix.before_edit(start, len(steps))
                 return self._revision
+
+        def commit(self, *, revision: int) -> None:
+            super().commit(revision=revision)
+            self.edited_prefix = None
+
+        def rollback(self) -> None:
+            super().rollback()
+            self.edited_prefix = None
 
         def _check_rpn(self, max_checked_steps: int | None) -> LocalResult:
             session = self._session
@@ -385,10 +427,7 @@ def shared_replay(
                 raise ValueError(
                     "prototype requires unbudgeted independent seed attempts"
                 )
-            if session not in kernels:
-                fd, digest = images[env.target]
-                kernels[session] = attach(extension, fd, digest, session, private)
-            kernel, labels, symbols = kernels[session]
+            kernel, labels, symbols = kernel_for(session)
             error = None
             if self.edit is not None:
                 edit = self.edit
@@ -422,10 +461,13 @@ def shared_replay(
                 if timings is not None:
                     timings.encode_ns += perf_counter_ns() - start_ns
                     start_ns = perf_counter_ns()
+                prefix_args = (
+                    (self.edited_prefix,) if self.edited_prefix is not None else ()
+                )
                 matched = None
                 if use_segments:
                     checked, reused, fault, matched = kernel.check_segments(
-                        segments, self.warm, self._reuse_suffix, resume
+                        segments, self.warm, self._reuse_suffix, resume, *prefix_args
                     )
                 elif revisions is not None:
                     checked, reused, fault, matched = kernel.check_revision(
@@ -435,6 +477,7 @@ def shared_replay(
                         self.warm,
                         self._reuse_suffix,
                         resume,
+                        *prefix_args,
                     )
                 else:
                     checked, reused, fault = kernel.check(

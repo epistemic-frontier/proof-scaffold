@@ -129,3 +129,9 @@ descriptor encoding, and the call into the native checker (including PyO3
 argument and result conversion). Read deltas between checks to isolate one
 revision. The clock runs only when timings are supplied. Seed preparation,
 dependency bookkeeping and IPC lie outside these five intervals.
+
+### Private checkpoint inside an edited prefix
+
+The optional `edited_prefix_words` argument to `shared_replay` enables one private Rust stack per attempt in cumulative resume mode. Zero disables it. The maximum budget is 16,384 uint32 words (64 KiB of encoded stack). After a patch inserts at least 64 labels, replay can capture the validated stack immediately before the last inserted label. Each formula occupies one length word followed by its token IDs. A stack that exceeds the budget is skipped.
+
+Each edit truncates the checkpoint's validity at its start in current coordinates, including edits submitted before the next check. A checkpoint exactly at that offset still describes the unchanged prefix. Replay uses the furthest valid stack from the seed, a converged range or the edited prefix. Both contiguous and segmented payloads use the same restore path. The edited checkpoint belongs to its attempt and kernel; successful commit and rollback release the attempt's reference. The sealed seed image remains shared.

@@ -281,6 +281,24 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
                 trim_restored_prefix=prefix,
             ):
                 rows.append(run(ProofSession(env), reuse=True, trim=tail or prefix))
+        with adapter.shared_replay(
+            Path(extension),
+            {env.target: image},
+            revisions="resume",
+            history_size=8,
+            trim_restored_tail=True,
+            trim_restored_prefix=True,
+            segmented_payload=True,
+        ):
+            rows.append(run(ProofSession(env), reuse=True, trim=True))
+        kernel, _, _ = adapter.attach(Path(extension), *image, ProofSession(env), False)
+        for invalid in (
+            [(3, 5, []), (4, 5, [])],
+            [(4, 2, [])],
+            [(0, len(env.proof) + 1, [])],
+        ):
+            with pytest.raises(ValueError, match="seed segment"):
+                kernel.check_segments(invalid, True, True, None)
         for results in rows:
             assert [(r.status, r.diagnostic, r.revision) for r in results] == [
                 (r.status, r.diagnostic, r.revision) for r in expected
@@ -290,6 +308,39 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
         # A backward edit invalidated the certificate. The later edit still
         # reports the earlier missing label.
         assert rows[1][4].diagnostic == rows[1][3].diagnostic
+
+
+def test_segment_lookup_preserves_a_late_fault_after_length_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. theorem $p t x $= fx "
+        + "a " * 512
+        + "$."
+    )
+    session = ProofSession(env)
+    with adapter.checkpoint_image(session) as image:
+        kernel, labels, _ = adapter.attach(Path(extension), *image, session, False)
+        # Insert two steps, drop one, then introduce an unknown label beyond
+        # several checkpoints where the stack already agrees with the seed.
+        unknown = len(labels)
+        parts = [(5, 5, [labels["a"]] * 2), (91, 92, []), (399, 400, [unknown])]
+        begin, end = parts[0][0], parts[-1][1]
+        dense = [labels[label] for label in env.proof[begin:end]]
+        for left, right, words in reversed(parts):
+            dense[left - begin : right - begin] = words
+        for warm in (False, True):
+            for suffix in (False, True):
+                expected = kernel.check_revision(begin, end, dense, warm, suffix, None)
+                assert expected[2] is not None and expected[2][1] == 400
+                assert kernel.check_segments(parts, warm, suffix, None) == expected
 
 
 def test_bounded_history_reuses_older_seed_ranges(
@@ -448,3 +499,38 @@ def test_long_restored_prefix_is_absent_from_native_payload(
             attempt.replace_steps(end, end + 1, ("b",), revision=revision)
             assert attempt.check().status == "accepted_locally"
             attempt.rollback()
+
+
+def test_segment_composition_reconstructs_each_current_revision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from random import Random
+
+    pytest.importorskip("fcntl")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    compose = import_module("shared_worker").replace_segments
+    for seed in ((), tuple("abacaba" * 13)):
+        for trim in (False, True):
+            rng = Random(1703)
+            parts = ()
+            proof = seed
+            for _ in range(600):
+                start = rng.randrange(len(proof) + 1)
+                stop = rng.randrange(start, min(len(proof), start + 14) + 1)
+                labels = tuple(rng.choices("abc", k=rng.randrange(10)))
+                parts = compose(
+                    seed, parts, start, stop, labels, trim_tail=trim, trim_prefix=trim
+                )
+                proof = proof[:start] + labels + proof[stop:]
+                restored = seed
+                previous_end = 0
+                for part in parts:
+                    assert previous_end <= part.start <= part.stop <= len(seed)
+                    previous_end = part.stop
+                for part in reversed(parts):
+                    restored = (
+                        restored[: part.start] + part.steps + restored[part.stop :]
+                    )
+                assert restored == proof

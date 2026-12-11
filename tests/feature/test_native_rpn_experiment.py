@@ -648,3 +648,73 @@ def test_segment_composition_reconstructs_each_current_revision(
                         restored[: part.start] + part.steps + restored[part.stop :]
                     )
                 assert restored == proof
+
+
+@pytest.mark.parametrize("segments", [False, True, "adaptive"])
+@pytest.mark.parametrize("budget", [2, 3])
+def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
+    monkeypatch: pytest.MonkeyPatch, segments: bool | str, budget: int
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= fx "
+        + "a " * 1500
+        + "b $."
+    )
+    session = ProofSession(env)
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {env.target: image},
+        revisions="resume",
+        history_size=8,
+        segmented_payload=segments,
+        trim_restored_tail=True,
+        trim_restored_prefix=True,
+        edited_prefix_words=budget,
+    ):
+        attempt = session.start_attempt(reuse_suffix=True)
+        assert attempt.check().status == "accepted_locally"
+        sibling = attempt.fork(revision=0)
+        rev = attempt.replace_steps(16, 16, ("b",) * 192, revision=0)
+        assert attempt.check().status == "accepted_locally"
+        cache = getattr(attempt, "edited_prefix")
+        assert cache.allocated_words <= budget
+        assert cache.position == (207 if budget == 3 else None)
+
+        # An edit exactly at the saved boundary has an identical input stack.
+        rev = attempt.replace_steps(207, 208, ("missing",), revision=rev)
+        result = attempt.check()
+        assert result.diagnostic and result.diagnostic.offset == 207
+        assert (result.checked_steps == 1) == (budget == 3)
+        assert cache.restores == int(budget == 3)
+        rev = attempt.replace_steps(207, 208, ("b",), revision=rev)
+        assert attempt.check().status == "accepted_locally"
+
+        # Two writes before checking must retain the more restrictive boundary.
+        rev = attempt.replace_steps(1, 2, ("missing",), revision=rev)
+        attempt.replace_steps(1100, 1100, ("b",), revision=rev)
+        result = attempt.check()
+        assert result.diagnostic and result.diagnostic.offset == 1
+        assert cache.position is None
+        attempt.rollback()
+        assert getattr(attempt, "edited_prefix") is None
+
+        assert getattr(sibling, "edited_prefix") is None
+        rev = sibling.replace_steps(16, 16, ("missing",) + ("b",) * 191, revision=0)
+        assert sibling.check().status == "rejected"
+        assert getattr(sibling, "edited_prefix").position is None
+        rev = sibling.replace_steps(16, 17, ("b",), revision=rev)
+        assert sibling.check().status == "accepted_locally"
+        sibling.commit(revision=rev)
+        assert getattr(sibling, "edited_prefix") is None
+
+        first, *_ = adapter.attach(Path(extension), *image, ProofSession(env), False)
+        other, *_ = adapter.attach(Path(extension), *image, ProofSession(env), False)
+        with pytest.raises(ValueError, match="another kernel"):
+            other.check_segments([], True, True, None, first.new_prefix_cache(budget))

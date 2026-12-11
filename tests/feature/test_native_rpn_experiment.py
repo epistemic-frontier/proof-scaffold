@@ -520,6 +520,31 @@ def test_trim_seed_tail_preserves_splice_coordinates() -> None:
                     assert trimmed.trim_seed_tail() is trimmed
 
 
+@pytest.mark.parametrize("restored", [0, 1, 127, 128, 129, 255, 256, 257, 8192])
+def test_tail_blocks_stop_at_changed_hole(restored: int) -> None:
+    from skfd.proof.session import Hole, _ProofSplice
+
+    original = Hole("goal", 1, ("t",))
+    updated = Hole("goal", 2, ("t",))
+    # Independently allocated, equal holes must match across a full block.
+    tail = (original,) * restored
+    seed = ("outside", original, *tail, "end")
+    steps = ("inserted", updated) + (Hole("goal", 1, ("t",)),) * restored
+    edit = _ProofSplice(seed, 1, len(seed) - 1, steps)
+    trimmed = edit.trim_seed_tail()
+    assert trimmed == _ProofSplice(seed, 1, 2, ("inserted", updated))
+    assert trimmed.materialize() == edit.materialize()
+
+    # Each coordinate can run out first, even if the adjacent seed labels match.
+    seed = (original,) * (restored + 3)
+    for width in (restored, restored + 1, restored + 2):
+        edit = _ProofSplice(seed, 1, restored + 2, (original,) * width)
+        matched = min(restored + 1, width)
+        assert edit.trim_seed_tail() == _ProofSplice(
+            seed, 1, restored + 2 - matched, (original,) * (width - matched)
+        )
+
+
 def test_trim_seed_prefix_preserves_current_coordinates() -> None:
     from itertools import product
 

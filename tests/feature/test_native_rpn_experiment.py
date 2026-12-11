@@ -310,6 +310,74 @@ def test_revision_replay_uses_only_unchanged_certified_prefixes(
         assert rows[1][4].diagnostic == rows[1][3].diagnostic
 
 
+def test_adaptive_dispatch_switches_on_saved_labels_and_preserves_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from unittest.mock import Mock
+
+    from skfd.proof.session import Attempt, attempt_backend
+
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= fx "
+        + "a " * 1200
+        + "b $."
+    )
+    session = ProofSession(env)
+    oracle = ProofSession(env)
+    proof = env.proof
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {env.target: image},
+        revisions="resume",
+        history_size=8,
+        trim_restored_tail=True,
+        trim_restored_prefix=True,
+        segmented_payload="adaptive",
+    ):
+        kernel, labels, symbols = adapter.attach(
+            Path(extension), *image, session, False
+        )
+        calls = Mock(wraps=kernel)
+        monkeypatch.setattr(adapter, "attach", lambda *_: (calls, labels, symbols))
+        attempt = session.start_attempt(reuse_suffix=True)
+        assert attempt.check().status == "accepted_locally"
+        revision = 0
+        for start, stop, steps, segmented in (
+            (10, 10, ("b",), False),
+            (522, 522, ("missing",), False),  # 511 seed labels between insertions.
+            (522, 523, (), False),
+            (523, 523, ("missing",), True),  # Exactly 512 saved IDs.
+            (523, 524, ("b",), True),
+            (523, 524, (), False),
+            (10, 11, (), False),  # Restore the seed.
+            (10, 10, ("b",) * 600, False),  # Wide payload, zero seed gap.
+        ):
+            proof = proof[:start] + steps + proof[stop:]
+            with attempt_backend(Attempt):
+                cold = oracle.start_attempt(reuse_prefix=False)
+            cold.replace_steps(0, len(env.proof), proof, revision=0)
+            expected = cold.check()
+            calls.reset_mock()
+            revision = attempt.replace_steps(start, stop, steps, revision=revision)
+            observed = attempt.check()
+            assert (observed.status, observed.diagnostic) == (
+                expected.status,
+                expected.diagnostic,
+            )
+            assert calls.check_segments.call_count == int(segmented)
+            assert calls.check_revision.call_count == int(not segmented)
+            cold.rollback()
+        attempt.commit(revision=revision)
+        assert session.proof_tokens == proof
+
+
 def test_segment_lookup_preserves_a_late_fault_after_length_changes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

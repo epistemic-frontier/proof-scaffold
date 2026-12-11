@@ -32,6 +32,7 @@ ADD_SEALS = getattr(fcntl, "F_ADD_SEALS", 1033)
 GET_SEALS = getattr(fcntl, "F_GET_SEALS", 1034)
 SEALS = 0x0F  # SEAL | SHRINK | GROW | WRITE
 HEADER_SIZE = len(MAGIC) + 3 * 32
+SEGMENT_GAP_THRESHOLD = 512
 
 
 def binding(session: ProofSession) -> bytes:
@@ -258,13 +259,15 @@ def shared_replay(
     history_size: int = 1,
     trim_restored_tail: bool = False,
     trim_restored_prefix: bool = False,
-    segmented_payload: bool = False,
+    segmented_payload: bool | Literal["adaptive"] = False,
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
     if history_size != 1 and revisions != "resume":
         raise ValueError("checkpoint history requires resume mode")
     trim = trim_restored_tail or trim_restored_prefix
+    if type(segmented_payload) is not bool and segmented_payload != "adaptive":
+        raise ValueError("expected a boolean or 'adaptive' for segmented_payload")
     if segmented_payload and revisions is None:
         raise ValueError("segmented payloads require cumulative revision replay")
     if trim and revisions is None:
@@ -278,6 +281,16 @@ def shared_replay(
         verified_tails: tuple[SeedTail, ...] = ()
         edit: _ProofSplice | None = None
         segments: tuple[_ProofSplice, ...] = ()
+
+        @property
+        def uses_segmented_payload(self) -> bool:
+            if segmented_payload != "adaptive":
+                return segmented_payload
+            if self.edit is None or len(self.edit.steps) < SEGMENT_GAP_THRESHOLD:
+                return False
+            # Count exactly the label IDs a segmented call would omit.
+            literals = sum(len(part.steps) for part in self.segments)
+            return len(self.edit.steps) - literals >= SEGMENT_GAP_THRESHOLD
 
         def fork(self, *, revision: int) -> Attempt:
             if revision or self._revision:
@@ -358,9 +371,10 @@ def shared_replay(
             error = None
             if self.edit is not None:
                 edit = self.edit
+                use_segments = self.uses_segmented_payload
                 encoded = (
                     []
-                    if segmented_payload
+                    if use_segments
                     else [labels.get(str(step), len(labels)) for step in edit.steps]
                 )
                 if revisions is None:
@@ -372,7 +386,7 @@ def shared_replay(
                         (tail.last_checkpoint() for tail in self.verified_tails),
                         default=None,
                     )
-                    if segmented_payload:
+                    if use_segments:
                         segments = [
                             (
                                 part.start,

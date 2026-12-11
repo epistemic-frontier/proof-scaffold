@@ -113,3 +113,11 @@ check. Range lookup uses binary search. Python retains the contiguous splice
 for diagnostics, dependency bookkeeping and commit. This opt-in experiment
 compares the cost of sending a single interval with the cost of maintaining
 and sending its segments. The default uses the contiguous payload.
+
+With `segmented_payload="adaptive"`, the cumulative worker maintains both
+representations across revisions of the same attempt. For each check it sends
+segments when the contiguous splice would encode at least 512 more label IDs
+than the sum of the segment literals. It uses the contiguous splice below
+that threshold. Descriptors still cross PyO3 on every segmented call. Switching
+uses the same checkpoint history and stack checker as the fixed transports.
+This threshold comes from the Proof Lab Task 06 fixed-size edit experiment.

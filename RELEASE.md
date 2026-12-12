@@ -23,6 +23,7 @@ a version tag that matches `pyproject.toml`.
    uv run --frozen mypy .
    uv run --frozen python -m pytest
    uv build
+   tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
    ```
 
 5. Commit the version bump.
@@ -35,7 +36,13 @@ a version tag that matches `pyproject.toml`.
    ```
 
 The `Release` GitHub Actions workflow validates the tag, runs the release gate
-on supported Python versions, builds the wheel and sdist, and publishes to PyPI.
+on supported Python versions, and builds the wheel from the sdist. Before upload,
+the build job installs that wheel into a fresh Python 3.11 environment outside
+the checkout. It exercises the `skfd` command, the
+`skfd.proof.workspace.ProofWorkspace` Python API and the
+`python -m skfd.proof.agent_handoff` CLI. The two interfaces must reproduce the
+archived proof bytes, and both mmverify and metamath-knife must pass. For the
+local check, set `METAMATH_KNIFE` to the path of the native verifier.
 
 ## One-Time PyPI Trusted Publishing Setup
 

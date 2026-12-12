@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 
@@ -22,7 +23,8 @@ def test_init_package_mode(tmp_path: Path) -> None:
     root = tmp_path
     skfd_text = (root / ".skfd").read_text(encoding="utf-8")
     assert "active = ['mmverify']" in skfd_text
-    assert (root / "pyproject.toml").exists()
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["requires-python"] == ">=3.11"
     assert (root / "src" / "demo_pkg" / "__init__.py").exists()
     build_py = root / "src" / "demo_pkg" / "build.py"
     assert build_py.exists()

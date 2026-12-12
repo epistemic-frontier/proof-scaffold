@@ -1,0 +1,17 @@
+name: Install metamath-knife
+description: Install the pinned release verifier and export METAMATH_KNIFE
+runs:
+  using: composite
+  steps:
+    - id: cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cargo/bin/metamath-knife
+        key: metamath-knife-${{ runner.os }}-${{ runner.arch }}-5268bcfccbbea251e9b24568938c184ee17fb604
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: cargo install --locked --git https://github.com/metamath/metamath-knife --rev 5268bcfccbbea251e9b24568938c184ee17fb604 metamath-knife
+    - shell: bash
+      run: |
+        "$HOME/.cargo/bin/metamath-knife" --version
+        echo "METAMATH_KNIFE=$HOME/.cargo/bin/metamath-knife" >> "$GITHUB_ENV"

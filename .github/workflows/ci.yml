@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
 
     steps:
       - name: Checkout
@@ -41,6 +41,7 @@ jobs:
       - name: Install uv and set Python
         uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.14"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       
@@ -56,23 +57,16 @@ jobs:
         run: uv run --frozen mypy .
         working-directory: ${{ env.WORKDIR }}
 
-      - name: Cache native verifier for the handoff replay
+      - name: Install native replay verifier
         if: matrix.python-version == '3.12'
-        id: knife-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cargo/bin/metamath-knife
-          key: metamath-knife-${{ runner.os }}-${{ runner.arch }}-5268bcfccbbea251e9b24568938c184ee17fb604
+        uses: ./.github/actions/install-knife
 
-      - name: Install pinned native verifier
-        if: matrix.python-version == '3.12' && steps.knife-cache.outputs.cache-hit != 'true'
-        run: cargo install --locked --git https://github.com/metamath/metamath-knife --rev 5268bcfccbbea251e9b24568938c184ee17fb604 metamath-knife
-
-      - name: Require native replay in Python 3.12
+      - name: Verify the installed wheel on the minimum Python
         if: matrix.python-version == '3.12'
+        working-directory: ${{ env.WORKDIR }}
         run: |
-          "$HOME/.cargo/bin/metamath-knife" --version
-          echo "METAMATH_KNIFE=$HOME/.cargo/bin/metamath-knife" >> "$GITHUB_ENV"
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          tests/distribution/check-wheel.sh "$RUNNER_TEMP"/dist/*.whl 3.11 "$METAMATH_KNIFE"
 
       - name: Build the optional RPN experiment for differential tests
         if: matrix.python-version == '3.12' && github.event_name == 'workflow_dispatch'

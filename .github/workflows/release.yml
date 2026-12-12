@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -55,6 +55,7 @@ jobs:
       - name: Install uv and set Python
         uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.14"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
 
@@ -81,11 +82,18 @@ jobs:
       - name: Install uv and set Python
         uses: astral-sh/setup-uv@v7
         with:
+          version: "0.13.14"
           python-version: "3.14"
           enable-cache: true
 
       - name: Build wheel and sdist
         run: uv build
+
+      - name: Install native replay verifier
+        uses: ./.github/actions/install-knife
+
+      - name: Verify the wheel selected for publication on the minimum Python
+        run: tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
 
       - name: Upload distributions
         uses: actions/upload-artifact@v4

@@ -297,7 +297,7 @@ build-backend = \"setuptools.build_meta\"
 [project]
 name = \"{name}\"
 version = \"0.0.1\"
-requires-python = \">=3.10\"
+requires-python = \">=3.11\"
 
 dependencies = [
   \"proof-scaffold\",

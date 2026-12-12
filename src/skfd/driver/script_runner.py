@@ -14,8 +14,10 @@ from skfd.authoring.emit import emit_axioms, emit_lowered_lemmas
 from skfd.authoring.parsing import wff
 from skfd.builder_v2 import MMBuilderV2
 from skfd.config import load_config
+from skfd.core.lir import Theorem
 from skfd.core.origin import OriginTable
 from skfd.core.symbols import SymbolInterner
+from skfd.core.unit import ProofUnitIR
 from skfd.linker.api import LinkerV1
 from skfd.names import NameResolver
 from skfd.proof.ir import ProofBuilder, ProofRuleShapeError
@@ -75,6 +77,51 @@ def _get_or_create_system(module: ModuleType) -> Any:
         ) from err
 
 
+def _verify_unit(
+    unit: ProofUnitIR,
+    interner: SymbolInterner,
+    origins: OriginTable,
+    root: Path,
+    script: Path,
+) -> int:
+    linked = LinkerV1.link(
+        units=[unit], origin_table=origins, interner=interner, conformance_level=0
+    )
+    target = root / "target" / f"{script.stem}_script.mm"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(linked.mm_text, encoding="utf-8")
+
+    commands = load_config(root).get_active_commands()
+    if not commands:
+        print("No configured verifier is available.", file=sys.stderr)
+        return 1
+    results = run_all(target, commands)
+    print("\n" + "=" * 20 + " VERIFICATION SUMMARY " + "=" * 20)
+    print(summarize(results))
+    failures = [result for result in results if not result.passed]
+    for failure in failures:
+        print(f"\n❌ {failure.name} FAILED:\n{failure.output.strip()}")
+    return 1 if failures else 0
+
+
+def _verify_builder_script(
+    build: Callable[[MMBuilderV2], None], script: Path, root: Path
+) -> int:
+    origins = OriginTable()
+    mm = MMBuilderV2(
+        interner=SymbolInterner(),
+        origin_table=origins,
+        names=NameResolver(),
+        unit_id=script.stem,
+        origin_module_id=script.stem,
+    )
+    build(mm)
+    unit = mm.finish()
+    if not any(isinstance(stmt, Theorem) for stmt in unit.lir_stmts):
+        raise ValueError("build_proof must emit a theorem with mm.p()")
+    return _verify_unit(unit, mm.interner, origins, root, script)
+
+
 def verify_script(script_path: Path, project_root: Path | None = None) -> int:
     """
     Load a script, run proof functions, and verify results.
@@ -88,16 +135,28 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
     sys.modules["user_script"] = module
 
     try:
-        spec.loader.exec_module(module)
+        # Same-size edits within one timestamp tick can reuse a stale .pyc.
+        # Verify the current entry script, including its declared source encoding.
+        code = compile(script_path.read_bytes(), str(script_path), "exec", dont_inherit=True)
+        exec(code, module.__dict__)
     except Exception as e:
         print(f"Error executing script {script_path}: {e}", file=sys.stderr)
         if isinstance(e, ProofRuleShapeError):
             print(e.diag.to_json(), file=sys.stderr)
         return 1
 
+    root_dir = project_root or Path.cwd()
+
     # Discover proofs
     proof_funcs = _discover_proof_functions(module)
     if not proof_funcs:
+        build = getattr(module, "build_proof", None)
+        if callable(build):
+            try:
+                return _verify_builder_script(build, script_path, root_dir)
+            except Exception as e:
+                print(f"Verification process failed: {e}", file=sys.stderr)
+                return 1
         print(f"No 'prove_*' functions found in {script_path}")
         return 0
 
@@ -149,11 +208,6 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
     if not proofs:
         print("No proof objects returned to verify.")
         return 1
-
-    root_dir = project_root or Path.cwd()
-    target_dir = root_dir / "target"
-    target_dir.mkdir(parents=True, exist_ok=True)
-    mm_path = target_dir / f"{script_path.stem}_script.mm"
 
     try:
         print(f"Emitting {len(proofs)} proofs to Metamath...", end=" ", flush=True)
@@ -251,34 +305,7 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
             raise RuntimeError(f"unresolved lemma references: {sorted(unresolved)}")
 
         emit_lowered_lemmas(mm, hs, list(lemma_by_name.values()), label_ids=None)
-        unit = mm.finish()
-        res = LinkerV1.link(
-            units=[unit],
-            origin_table=origin_table,
-            interner=hs.interner,
-            conformance_level=0,
-        )
-        mm_path.write_text(res.mm_text, encoding="utf-8")
-        print("OK")
-
-        # Run Verifiers
-        cfg = load_config(root_dir)
-        active_cmds = cfg.get_active_commands()
-        if not active_cmds:
-            print("Warning: No active verifiers configured.")
-
-        results = run_all(mm_path, active_cmds)
-        print("\n" + "=" * 20 + " VERIFICATION SUMMARY " + "=" * 20)
-        print(summarize(results))
-
-        failed = any(not r.passed for r in results)
-        if failed:
-            for r in results:
-                if not r.passed:
-                    print(f"\n❌ {r.name} FAILED:\n{r.output.strip()}")
-            return 1
-
-        return 0
+        return _verify_unit(mm.finish(), hs.interner, origin_table, root_dir, script_path)
 
     except Exception as e:
         print(f"\nVerification process failed: {e}", file=sys.stderr)
@@ -288,8 +315,3 @@ def verify_script(script_path: Path, project_root: Path | None = None) -> int:
 
         traceback.print_exc()
         return 1
-    finally:
-        # Cleanup usually handled by OS / tempfile, but we explicit here if needed
-        # For debugging, we leave it or print it
-        # print(f"Artifact: {mm_path}")
-        pass

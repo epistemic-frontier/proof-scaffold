@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tomllib
@@ -43,7 +44,21 @@ def test_init_proof_mode(tmp_path: Path) -> None:
     assert "active = ['mmverify']" in skfd_text
     proof_py = root / "demo-proof.py"
     assert proof_py.exists()
-    text = proof_py.read_text(encoding="utf-8")
-    assert "SETMM_TO_HILBERT_LEMMAS" in text
-    assert "LemmaBuilder" not in text
-    assert "LemmaProof" not in text
+    stamp = proof_py.stat().st_mtime_ns
+    verify = _run_cli(tmp_path, "verify", proof_py.name)
+    assert verify.returncode == 0, (verify.stdout, verify.stderr)
+    assert "mmverify  OK  rc=0" in verify.stdout
+    artifact = (tmp_path / "target" / "demo-proof_script.mm").read_text()
+    assert "even-two $p |- Even S S 0 $=" in " ".join(artifact.split())
+
+    # Swapping the two premises keeps the labels visible and the proof length
+    # unchanged. The verifier must reject the resulting rule application.
+    source = proof_py.read_text(encoding="utf-8")
+    proof_py.write_text(
+        source.replace("[nat_zero, even_zero, even_step]", "[even_zero, nat_zero, even_step]"),
+        encoding="utf-8",
+    )
+    os.utime(proof_py, ns=(stamp, stamp))
+    rejected = _run_cli(tmp_path, "verify", proof_py.name)
+    assert rejected.returncode == 1, (rejected.stdout, rejected.stderr)
+    assert "mmverify  FAIL" in rejected.stdout

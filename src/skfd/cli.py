@@ -343,15 +343,29 @@ def _cmd_init_proof(args: argparse.Namespace) -> int:
 
     print(f"Creating proof script '{path}'...")
     path.write_text("""
-from __future__ import annotations
-
-from typing import Any
-
-from logic.propositional.hilbert.theorems import SETMM_TO_HILBERT_LEMMAS
+from skfd.builder_v2 import MMBuilderV2
 
 
-def prove_example(sys: Any) -> Any:
-    return SETMM_TO_HILBERT_LEMMAS["id"](sys)
+def build_proof(mm: MMBuilderV2) -> None:
+    # Zero is even, and taking two successors preserves evenness.
+    nat = mm.sym.const("nat")
+    provable = mm.sym.const("|-")
+    zero = mm.sym.const("0")
+    succ = mm.sym.const("S")
+    even = mm.sym.const("Even")
+    n = mm.sym.var("n")
+    mm.f(mm.sym.label("wn"), tc=nat, var=n)
+
+    nat_zero = mm.a(mm.sym.label("nat-zero"), tc=nat, expr=[zero])
+    even_zero = mm.a(mm.sym.label("even-zero"), tc=provable, expr=[even, zero])
+    with mm.block():
+        mm.e(mm.sym.label("even-step.1"), tc=provable, expr=[even, n])
+        even_step = mm.a(mm.sym.label("even-step"), tc=provable, expr=[even, succ, succ, n])
+
+    mm.p(
+        mm.sym.label("even-two"), tc=provable, expr=[even, succ, succ, zero],
+        proof=[nat_zero, even_zero, even_step],
+    )
 """.strip() + "\n", encoding="utf-8")
 
     print("Done. Run it with: skfd verify " + str(path))

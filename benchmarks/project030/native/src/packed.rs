@@ -92,17 +92,30 @@ impl<'a> Image<'a> {
     }
 }
 
+const EDIT_STRIDE: usize = 64;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Placement {
+    Last,
+    Middle,
+    Rolling,
+}
+
 // A private replay stack for one attempt. Each formula has a length word,
 // so the word budget bounds both the token payload and the stack shape.
 #[pyclass]
 struct EditedPrefix {
     owner: Arc<()>,
     limit: usize,
-    midpoint: bool,
+    placement: Placement,
     words: Words,
     #[pyo3(get)]
     position: Option<usize>,
-    capture: Option<usize>,
+    captures: std::ops::Range<usize>,
+    #[pyo3(get)]
+    saves: usize,
+    #[pyo3(get)]
+    copied_words: usize,
     #[pyo3(get)]
     restores: usize,
 }
@@ -115,15 +128,18 @@ impl EditedPrefix {
             self.position = None;
             self.words.clear();
         }
-        self.capture = if inserted >= 64 {
-            let offset = if self.midpoint {
-                inserted / 2
-            } else {
-                inserted - 1
-            };
-            start.checked_add(offset)
+        let end = start.saturating_add(inserted);
+        self.captures = if inserted < EDIT_STRIDE {
+            0..0
         } else {
-            None
+            match self.placement {
+                Placement::Last => end - 1..end,
+                Placement::Middle => {
+                    let mid = start.saturating_add(inserted / 2);
+                    mid..mid.saturating_add(1)
+                }
+                Placement::Rolling => start.saturating_add(EDIT_STRIDE)..end,
+            }
         };
     }
 
@@ -134,8 +150,15 @@ impl EditedPrefix {
 }
 
 impl EditedPrefix {
+    fn next_capture(&self, from: usize) -> Option<usize> {
+        let skip = from
+            .saturating_sub(self.captures.start)
+            .div_ceil(EDIT_STRIDE);
+        self.captures.clone().step_by(EDIT_STRIDE).nth(skip)
+    }
+
     fn save(&mut self, pos: usize, stack: &[Words]) {
-        self.capture = None;
+        self.captures.start = pos.saturating_add(EDIT_STRIDE);
         let mut size = 0;
         for row in stack {
             if row.len() >= self.limit - size {
@@ -150,6 +173,8 @@ impl EditedPrefix {
             self.words.extend_from_slice(row);
         }
         self.position = Some(pos);
+        self.saves += 1;
+        self.copied_words += size;
     }
 
     fn restore(&mut self) -> Vec<Words> {
@@ -225,20 +250,33 @@ impl PackedKernel {
         })
     }
 
-    #[pyo3(signature = (limit, *, midpoint=false))]
-    fn new_prefix_cache(&self, limit: usize, midpoint: bool) -> PyResult<EditedPrefix> {
+    #[pyo3(signature = (limit, *, midpoint=false, rolling=false))]
+    fn new_prefix_cache(
+        &self,
+        limit: usize,
+        midpoint: bool,
+        rolling: bool,
+    ) -> PyResult<EditedPrefix> {
         if !(1..=16384).contains(&limit) {
             return Err(PyValueError::new_err(
                 "expected a prefix budget of 1 to 16384 words",
             ));
         }
+        let placement = match (midpoint, rolling) {
+            (true, true) => return Err(PyValueError::new_err("select one checkpoint placement")),
+            (true, false) => Placement::Middle,
+            (false, true) => Placement::Rolling,
+            (false, false) => Placement::Last,
+        };
         Ok(EditedPrefix {
             owner: self.owner.clone(),
             limit,
-            midpoint,
+            placement,
             words: Vec::new(),
             position: None,
-            capture: None,
+            captures: 0..0,
+            saves: 0,
+            copied_words: 0,
             restores: 0,
         })
     }
@@ -423,11 +461,16 @@ impl PackedKernel {
                 );
             }
         }
-        let capture = prefix.as_ref().and_then(|p| p.capture);
+        let mut capture = prefix.as_ref().and_then(|p| {
+            // The seed or private checkpoint already supplies the stack at start.
+            let skip_restored = usize::from(p.placement == Placement::Rolling);
+            p.next_capture(start.saturating_add(skip_restored))
+        });
         for pos in start..length {
             if capture == Some(pos) {
                 if let Some(saved) = prefix.as_mut() {
                     saved.save(pos, &stack);
+                    capture = saved.next_capture(pos + 1);
                 }
             }
             let id = label_at(pos) as usize;

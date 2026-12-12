@@ -193,13 +193,15 @@ class EditedPrefix(Protocol):
     position: int | None
     allocated_words: int
     restores: int
+    saves: int
+    copied_words: int
 
     def before_edit(self, start: int, inserted: int) -> None: ...
 
 
 class Kernel(Protocol):
     def new_prefix_cache(
-        self, limit: int, *, midpoint: bool = False
+        self, limit: int, *, midpoint: bool = False, rolling: bool = False
     ) -> EditedPrefix: ...
 
     def check(
@@ -313,7 +315,7 @@ def shared_replay(
     segmented_payload: bool | Literal["adaptive"] = False,
     timings: ReplayTimings | None = None,
     edited_prefix_words: int = 0,
-    edited_prefix_placement: Literal["last", "middle"] = "last",
+    edited_prefix_placement: Literal["last", "middle", "rolling"] = "last",
 ) -> Iterator[None]:
     if type(history_size) is not int or history_size < 1:
         raise ValueError("history_size must be a positive integer")
@@ -321,8 +323,8 @@ def shared_replay(
         raise ValueError("checkpoint history requires resume mode")
     if type(edited_prefix_words) is not int or not 0 <= edited_prefix_words <= 16384:
         raise ValueError("expected an edited prefix budget of 0 to 16384 words")
-    if edited_prefix_placement not in ("last", "middle"):
-        raise ValueError("expected last or middle edited prefix placement")
+    if edited_prefix_placement not in ("last", "middle", "rolling"):
+        raise ValueError("expected last, middle or rolling edited prefix placement")
     if edited_prefix_words and revisions != "resume":
         raise ValueError("edited prefix checkpoints require resume mode")
     trim = trim_restored_tail or trim_restored_prefix
@@ -394,7 +396,11 @@ def shared_replay(
                     and len(steps) >= 64
                 ):
                     kernel = kernel_for(self._session)[0]
-                    if edited_prefix_placement == "middle":
+                    if edited_prefix_placement == "rolling":
+                        self.edited_prefix = kernel.new_prefix_cache(
+                            edited_prefix_words, rolling=True
+                        )
+                    elif edited_prefix_placement == "middle":
                         self.edited_prefix = kernel.new_prefix_cache(
                             edited_prefix_words, midpoint=True
                         )

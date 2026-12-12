@@ -98,6 +98,7 @@ const EDIT_STRIDE: usize = 64;
 enum Placement {
     Last,
     Middle,
+    ThreeQuarters,
     Rolling,
 }
 
@@ -134,9 +135,14 @@ impl EditedPrefix {
         } else {
             match self.placement {
                 Placement::Last => end - 1..end,
-                Placement::Middle => {
-                    let mid = start.saturating_add(inserted / 2);
-                    mid..mid.saturating_add(1)
+                Placement::Middle | Placement::ThreeQuarters => {
+                    let offset = if self.placement == Placement::Middle {
+                        inserted / 2
+                    } else {
+                        inserted - inserted.div_ceil(4)
+                    };
+                    let pos = start.saturating_add(offset);
+                    pos..pos.saturating_add(1)
                 }
                 Placement::Rolling => start.saturating_add(EDIT_STRIDE)..end,
             }
@@ -250,23 +256,29 @@ impl PackedKernel {
         })
     }
 
-    #[pyo3(signature = (limit, *, midpoint=false, rolling=false))]
+    #[pyo3(signature = (limit, *, midpoint=false, placement=None))]
     fn new_prefix_cache(
         &self,
         limit: usize,
         midpoint: bool,
-        rolling: bool,
+        placement: Option<&str>,
     ) -> PyResult<EditedPrefix> {
         if !(1..=16384).contains(&limit) {
             return Err(PyValueError::new_err(
                 "expected a prefix budget of 1 to 16384 words",
             ));
         }
-        let placement = match (midpoint, rolling) {
-            (true, true) => return Err(PyValueError::new_err("select one checkpoint placement")),
-            (true, false) => Placement::Middle,
-            (false, true) => Placement::Rolling,
-            (false, false) => Placement::Last,
+        // Older benchmark adapters request the midpoint with a boolean keyword.
+        let placement = match (midpoint, placement) {
+            (true, None) | (false, Some("middle")) => Placement::Middle,
+            (false, None | Some("last")) => Placement::Last,
+            (false, Some("three_quarters")) => Placement::ThreeQuarters,
+            (false, Some("rolling")) => Placement::Rolling,
+            _ => {
+                return Err(PyValueError::new_err(
+                    "expected one known checkpoint placement",
+                ))
+            }
         };
         Ok(EditedPrefix {
             owner: self.owner.clone(),

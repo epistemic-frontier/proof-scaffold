@@ -710,7 +710,8 @@ def test_segment_composition_reconstructs_each_current_revision(
 @pytest.mark.parametrize("segments", [False, True, "adaptive"])
 @pytest.mark.parametrize("budget", [2, 3])
 @pytest.mark.parametrize(
-    ("placement", "boundary"), [("last", 208), ("middle", 112), ("rolling", 208)]
+    ("placement", "boundary"),
+    [("last", 208), ("middle", 112), ("three_quarters", 160), ("rolling", 208)],
 )
 def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
     monkeypatch: pytest.MonkeyPatch,

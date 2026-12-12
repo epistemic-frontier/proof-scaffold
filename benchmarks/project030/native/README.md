@@ -140,4 +140,6 @@ Each edit truncates the checkpoint's validity at its start in current coordinate
 
 The experiment also accepts `edited_prefix_placement="middle"` to save the stack after `len(inserted) // 2` labels of the submitted replacement. The default placement is `"last"`. Both placements store a single stack, enforce the same word budget, and invalidate the checkpoint on any edit before its saved position.
 
+The `"three_quarters"` placement saves once after `(3 * len(inserted)) // 4` labels. It provides a single-copy control for later checkpoints.
+
 With `edited_prefix_placement="rolling"`, replay refreshes the same private stack every 64 validated labels from the start of a long insertion, while there are still inserted labels to check. Replay skips boundaries it has already resumed past or at. A failure leaves the last stack that fit the word budget available for the next edit. A correction before that checkpoint invalidates it. This placement can also copy stacks during a successful candidate. The cumulative `saves` and `copied_words` counters measure successful stack encodings and uint32 words written. `allocated_words` measures the retained buffer capacity.

@@ -14,7 +14,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from time import perf_counter_ns
-from typing import BinaryIO, Iterator, Literal, Protocol
+from typing import BinaryIO, Iterator, Literal
 
 from skfd.proof.agent_handoff import main
 from skfd.proof.session import (
@@ -26,7 +26,7 @@ from skfd.proof.session import (
     _ProofSplice,
     attempt_backend,
 )
-from skfd.proof.slice import TheoremSlice
+from skfd.proof._packed import EditedPrefix, Kernel, build_kernel, image_sections
 
 MAGIC = b"SKFDCP01"
 # Linux UAPI constants, also used by Python builds without the fcntl aliases.
@@ -43,24 +43,6 @@ def binding(session: ProofSession) -> bytes:
     )
 
 
-def dictionary(entries: list[str]) -> dict[str, int]:
-    return {name: i for i, name in enumerate(sorted(set(entries)))}
-
-
-def frame_symbols(env: TheoremSlice) -> dict[str, int]:
-    symbols = dictionary([*env.constants, *env.variables])
-    # A provider can have a floating variable whose scope ended before the target.
-    formal = {
-        h.formula[1]
-        for r in env.imports.values()
-        for h in r.hypotheses
-        if h.kind == "$f"
-    }
-    for name in sorted(formal - symbols.keys()):
-        symbols[name] = len(symbols)
-    return symbols
-
-
 def _write_seed(session: ProofSession, stream: BinaryIO) -> None:
     if sys.byteorder != "little" or array("I").itemsize != 4:
         raise ValueError("expected little-endian uint32")
@@ -70,29 +52,8 @@ def _write_seed(session: ProofSession, stream: BinaryIO) -> None:
     parent = session.start_attempt()
     if parent.check().status != "accepted_locally":
         raise ValueError("seed rejected")
-    labels = dictionary([*env.hypotheses, *env.imports])
-    symbols = frame_symbols(env)
-    proof = array("I", (labels[label] for label in env.proof))
-    formula_offsets, tokens = array("I", [0]), array("I")
-    checkpoint_offsets, ids = array("I", [0]), array("I")
-    interned: dict[tuple[str, ...], int] = {}
-    for position in sorted(parent._points):
-        stack, opened = parent._points[position]
-        if opened:
-            raise ValueError("open checkpoint")
-        for formula in stack:
-            if formula not in interned:
-                interned[formula] = len(interned)
-                tokens.extend(symbols[s] for s in formula)
-                formula_offsets.append(len(tokens))
-            ids.append(interned[formula])
-        checkpoint_offsets.append(len(ids))
-    parts = [proof, formula_offsets, tokens, checkpoint_offsets, ids]
-    offsets = array("I", [len(parts) + 1])
-    for part in parts:
-        offsets.append(offsets[-1] + len(part))
     stream.write(binding(session))
-    for part in [offsets, *parts]:
+    for part in image_sections(env, parent._points):
         part.tofile(stream)
 
 
@@ -137,9 +98,6 @@ class SeedTail:
     def last_checkpoint(self) -> tuple[int, int]:
         distance = (self.end - self.begin) // 64 * 64
         return self.begin + distance, self.seed_begin + distance
-
-
-Fault = tuple[str, int, list[int], list[int]]
 
 
 def replace_segments(
@@ -189,48 +147,6 @@ def replace_segments(
     return parts[:first] + middle + parts[last:]
 
 
-class EditedPrefix(Protocol):
-    position: int | None
-    allocated_words: int
-    restores: int
-    saves: int
-    copied_words: int
-
-    def before_edit(
-        self, start: int, inserted: int, *, prefix_unchanged: bool = False
-    ) -> None: ...
-
-
-class Kernel(Protocol):
-    def new_prefix_cache(
-        self, limit: int, *, midpoint: bool = False, placement: str | None = None
-    ) -> EditedPrefix: ...
-
-    def check(
-        self, start: int, stop: int, steps: list[int], warm: bool, suffix: bool
-    ) -> tuple[int, int, Fault | None]: ...
-
-    def check_revision(
-        self,
-        start: int,
-        stop: int,
-        steps: list[int],
-        warm: bool,
-        suffix: bool,
-        resume: tuple[int, int] | None,
-        prefix: EditedPrefix | None = None,
-    ) -> tuple[int, int, Fault | None, int | None]: ...
-
-    def check_segments(
-        self,
-        segments: list[tuple[int, int, list[int]]],
-        warm: bool,
-        suffix: bool,
-        resume: tuple[int, int] | None,
-        prefix: EditedPrefix | None = None,
-    ) -> tuple[int, int, Fault | None, int | None]: ...
-
-
 def attach(
     module_path: Path, fd: int, digest: str, session: ProofSession, private: bool
 ) -> tuple[Kernel, dict[str, int], list[str]]:
@@ -247,49 +163,12 @@ def attach(
         for offset in range(0, len(mapping), mmap.PAGESIZE):
             mapping[offset] = mapping[offset]
     words = memoryview(mapping)[HEADER_SIZE:].cast("I").toreadonly()
-    env = session.environment
-    symbols = frame_symbols(env)
-    labels = dictionary([*env.hypotheses, *env.imports])
-    rules = []
-    rule_pairs = {}
-    hyps = []
-    for label in labels:
-        hyp = env.hypotheses.get(label)
-        hyps.append([symbols[t] for t in hyp.formula] if hyp else None)
-        rule = env.imports.get(label)
-        if rule and rule.disjoint:
-            slots = {
-                h.formula[1]: i for i, h in enumerate(rule.hypotheses) if h.kind == "$f"
-            }
-            rule_pairs[labels[label]] = [
-                (slots[x], slots[y]) for x, y in sorted(rule.disjoint)
-            ]
-        rules.append(
-            (
-                [
-                    (h.kind == "$f", [symbols[t] for t in h.formula])
-                    for h in rule.hypotheses
-                ],
-                [symbols[t] for t in rule.conclusion],
-            )
-            if rule
-            else None
-        )
     spec = importlib.util.spec_from_file_location("skfd_rpn_experiment", module_path)
     if not spec or not spec.loader:
         raise ValueError("cannot load packed kernel")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    goal = [symbols[t] for t in env.conclusion]
-    if rule_pairs:
-        variables = {symbols[v] for v in env.variables}
-        active = {(symbols[x], symbols[y]) for x, y in env.disjoint}
-        kernel = module.PackedKernel(
-            words, hyps, rules, goal, dv=(variables, active, rule_pairs)
-        )
-    else:
-        kernel = module.PackedKernel(words, hyps, rules, goal)
-    return kernel, labels, list(symbols)
+    return build_kernel(module, words, session.environment)
 
 
 @dataclass(slots=True)

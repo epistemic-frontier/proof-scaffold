@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Literal, cast
 from .slice import Formula, TheoremAnchors, TheoremSlice, fingerprint
 
 if TYPE_CHECKING:
+    from ._packed import Kernel
     from .workspace import ProofWorkspace
 
 
@@ -338,6 +339,9 @@ class ProofSession:
         self._env = env
         self._proof: tuple[str, ...] = env.proof
         self._version = 0
+        self._packed_seed: (
+            tuple[bool, tuple[Kernel, dict[str, int], list[str]]] | None
+        ) = None
         self._workspace = _workspace
         self._lock = _workspace._lock if _workspace is not None else RLock()
 
@@ -418,7 +422,12 @@ class ProofSession:
                 )
             if reuse_suffix and not reuse_prefix:
                 raise ValueError("suffix reuse requires prefix checkpoints")
-            return _attempt_backend.get()(
+            implementation = _attempt_backend.get()
+            if implementation is None:
+                from ._native_attempt import NativeAttempt, extension
+
+                implementation = NativeAttempt if extension() is not None else Attempt
+            return implementation(
                 self, self._proof, self._version, reuse_prefix, reuse_suffix
             )
 
@@ -440,7 +449,9 @@ class Attempt:
         self._reuse_suffix = reuse_suffix
         self._suffix: tuple[int, dict[int, Checkpoint]] | None = None
         self._revision = 0
+        self.last_check_backend: Literal["python", "native", "cache"] | None = None
         self._closed = False
+        self._terminal_check = False
         self._result: LocalResult | None = None
         self._dependencies: frozenset[str] = frozenset()
         # Forks may share this index. Patches always replace it, never mutate it in place.
@@ -580,6 +591,7 @@ class Attempt:
             )
 
     def _check_rpn(self, max_checked_steps: int | None) -> LocalResult:
+        self.last_check_backend = "python"
         env = self._session._env
         proof = self._proof
         start = max(self._points)
@@ -711,6 +723,8 @@ class Attempt:
                 if cache is None
                 else cache._check_rpn(self, max_checked_steps)
             )
+            if shared_hit:
+                self.last_check_backend = "cache"
             workspace = self._session._workspace
             if workspace is not None and result.status == "accepted_locally":
                 if self._dependency_counts is None:
@@ -743,6 +757,7 @@ class Attempt:
             # A local acceptance implies every step is a closed label reference.
             self._session._proof = cast(tuple[str, ...], self._proof)
             self._session._version += 1
+            self._session._packed_seed = None
             self._closed = True
 
     def rollback(self) -> None:
@@ -752,7 +767,9 @@ class Attempt:
             self._points.clear()
 
 
-_attempt_backend = ContextVar("proof_attempt_backend", default=Attempt)
+_attempt_backend: ContextVar[type[Attempt] | None] = ContextVar(
+    "proof_attempt_backend", default=None
+)
 
 
 @contextmanager

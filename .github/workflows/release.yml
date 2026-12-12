@@ -60,7 +60,7 @@ jobs:
           enable-cache: true
 
       - name: Install project
-        run: uv sync --locked --all-extras --dev
+        run: uv sync --locked --extra dev
 
       - name: Ruff check
         run: uv run --frozen ruff check .
@@ -95,6 +95,14 @@ jobs:
       - name: Verify the wheel selected for publication on the minimum Python
         run: tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
 
+      - name: Build the native companion wheel
+        uses: ./.github/actions/build-native
+
+      - name: Verify the optional installation from release wheels
+        run: |
+          tests/distribution/check-native.sh dist 3.11
+          tests/distribution/check-native.sh dist 3.15
+
       - name: Upload distributions
         uses: actions/upload-artifact@v4
         with:
@@ -119,6 +127,16 @@ jobs:
         with:
           name: python-distributions
           path: dist
+
+      - name: Stage the companion separately
+        run: |
+          mkdir native-dist
+          mv dist/proof_scaffold_native-*.whl native-dist/
+
+      - name: Publish the native dependency first
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: native-dist/
 
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

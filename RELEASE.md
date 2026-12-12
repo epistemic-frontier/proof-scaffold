@@ -26,8 +26,15 @@ a version tag that matches `pyproject.toml`.
    tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
    ```
 
-5. Commit the version bump.
-6. Tag and push:
+5. For releases with native support, set the core version, the `native` extra
+   pin and the companion version in `benchmarks/project030/native/pyproject.toml`
+   together. Run `uv lock`. The release workflow builds a Linux x86-64
+   manylinux_2_34 wheel using the CPython 3.11 stable ABI. It tests an offline
+   pip install of the extra on 3.11 and 3.15 and publishes the companion first.
+   For a first release, register a pending publisher for `proof-scaffold-native`
+   on PyPI using the identifiers below.
+6. Commit the version bump.
+7. Tag and push:
 
    ```bash
    git tag v0.0.6
@@ -50,7 +57,7 @@ local check, set `METAMATH_KNIFE` to the path of the native verifier.
 The release workflow uses PyPI Trusted Publishing, so it does not need a PyPI
 API token or GitHub secret. Configure this once on PyPI:
 
-- PyPI project: `proof-scaffold`
+- PyPI projects: `proof-scaffold` and `proof-scaffold-native` (configure each separately)
 - Publisher: GitHub Actions
 - Owner: `epistemic-frontier`
 - Repository: `proof-scaffold`

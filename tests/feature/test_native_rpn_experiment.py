@@ -192,7 +192,7 @@ def test_shared_worker_only_materializes_at_commit(
     from hashlib import sha256
 
     from skfd.proof.scheduler import CandidateQueue
-    from skfd.proof.session import Attempt, Step, _ProofSplice
+    from skfd.proof.session import Step, _ProofSplice
     from skfd.proof.workspace import ProofWorkspace
 
     extension = os.environ.get("SKFD_RPN_EXPERIMENT")
@@ -214,10 +214,11 @@ def test_shared_worker_only_materializes_at_commit(
         materialized.append(edit)
         return original(edit)
 
+    default_backend = type(session.start_attempt())
     monkeypatch.setattr(_ProofSplice, "materialize", observe)
     with adapter.checkpoint_image(session) as image:
         with adapter.shared_replay(Path(extension), {"A": image}):
-            assert type(Context().run(session.start_attempt)) is Attempt
+            assert type(Context().run(session.start_attempt)) is default_backend
             parent = session.start_attempt(reuse_suffix=True)
             assert parent.check().status == "accepted_locally"
             queue = CandidateQueue(parent, revision=0, max_pending=1, cache_size=0)
@@ -251,7 +252,7 @@ def test_shared_worker_only_materializes_at_commit(
             assert b"A $p t $= right $." in workspace.emit_full()
             with pytest.raises(ValueError, match="stale"):
                 parent.commit(revision=0)
-    assert type(session.start_attempt()) is Attempt
+    assert type(session.start_attempt()) is default_backend
 
 
 def test_revision_replay_uses_only_unchanged_certified_prefixes(

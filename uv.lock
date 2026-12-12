@@ -252,7 +252,7 @@ wheels = [
 
 [[package]]
 name = "proof-scaffold"
-version = "0.0.14"
+version = "0.0.15"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -263,16 +263,25 @@ dev = [
     { name = "ruff" },
     { name = "types-setuptools" },
 ]
+native = [
+    { name = "proof-scaffold-native" },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.8" },
+    { name = "proof-scaffold-native", marker = "extra == 'native'", directory = "benchmarks/project030/native" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.5.7" },
     { name = "types-setuptools", marker = "extra == 'dev'" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["native", "dev"]
+
+[[package]]
+name = "proof-scaffold-native"
+version = "0.0.15"
+source = { directory = "benchmarks/project030/native" }
 
 [[package]]
 name = "pygments"

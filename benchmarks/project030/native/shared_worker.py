@@ -26,6 +26,7 @@ from skfd.proof.session import (
     _ProofSplice,
     attempt_backend,
 )
+from skfd.proof.slice import TheoremSlice
 
 MAGIC = b"SKFDCP01"
 # Linux UAPI constants, also used by Python builds without the fcntl aliases.
@@ -46,19 +47,31 @@ def dictionary(entries: list[str]) -> dict[str, int]:
     return {name: i for i, name in enumerate(sorted(set(entries)))}
 
 
+def frame_symbols(env: TheoremSlice) -> dict[str, int]:
+    symbols = dictionary([*env.constants, *env.variables])
+    # A provider can have a floating variable whose scope ended before the target.
+    formal = {
+        h.formula[1]
+        for r in env.imports.values()
+        for h in r.hypotheses
+        if h.kind == "$f"
+    }
+    for name in sorted(formal - symbols.keys()):
+        symbols[name] = len(symbols)
+    return symbols
+
+
 def _write_seed(session: ProofSession, stream: BinaryIO) -> None:
     if sys.byteorder != "little" or array("I").itemsize != 4:
         raise ValueError("expected little-endian uint32")
     env = session.environment
-    if session.proof_tokens != env.proof or any(
-        r.disjoint for r in env.imports.values()
-    ):
-        raise ValueError("expected an unedited seed with DV-free imports")
+    if session.proof_tokens != env.proof:
+        raise ValueError("expected an unedited seed")
     parent = session.start_attempt()
     if parent.check().status != "accepted_locally":
         raise ValueError("seed rejected")
     labels = dictionary([*env.hypotheses, *env.imports])
-    symbols = dictionary([*env.constants, *env.variables])
+    symbols = frame_symbols(env)
     proof = array("I", (labels[label] for label in env.proof))
     formula_offsets, tokens = array("I", [0]), array("I")
     checkpoint_offsets, ids = array("I", [0]), array("I")
@@ -231,16 +244,22 @@ def attach(
             mapping[offset] = mapping[offset]
     words = memoryview(mapping)[HEADER_SIZE:].cast("I").toreadonly()
     env = session.environment
-    symbols = dictionary([*env.constants, *env.variables])
+    symbols = frame_symbols(env)
     labels = dictionary([*env.hypotheses, *env.imports])
     rules = []
+    rule_pairs = {}
     hyps = []
     for label in labels:
         hyp = env.hypotheses.get(label)
         hyps.append([symbols[t] for t in hyp.formula] if hyp else None)
         rule = env.imports.get(label)
         if rule and rule.disjoint:
-            raise ValueError("prototype requires DV-free imports")
+            slots = {
+                h.formula[1]: i for i, h in enumerate(rule.hypotheses) if h.kind == "$f"
+            }
+            rule_pairs[labels[label]] = [
+                (slots[x], slots[y]) for x, y in sorted(rule.disjoint)
+            ]
         rules.append(
             (
                 [
@@ -257,9 +276,15 @@ def attach(
         raise ValueError("cannot load packed kernel")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    kernel = module.PackedKernel(
-        words, hyps, rules, [symbols[t] for t in env.conclusion]
-    )
+    goal = [symbols[t] for t in env.conclusion]
+    if rule_pairs:
+        variables = {symbols[v] for v in env.variables}
+        active = {(symbols[x], symbols[y]) for x, y in env.disjoint}
+        kernel = module.PackedKernel(
+            words, hyps, rules, goal, dv=(variables, active, rule_pairs)
+        )
+    else:
+        kernel = module.PackedKernel(words, hyps, rules, goal)
     return kernel, labels, list(symbols)
 
 

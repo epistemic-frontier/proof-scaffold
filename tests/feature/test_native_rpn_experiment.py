@@ -91,9 +91,66 @@ def test_packed_seed_and_private_patch_isolation(
                 Path(extension), {env.target: (fd, digest)}, private
             ):
                 assert outcomes() == expected
-    with pytest.raises(ValueError, match="DV"):
-        with adapter.checkpoint_image(ProofSession(environment())):
-            pytest.fail("unexpected image")
+
+
+@pytest.mark.parametrize("segmented", [False, True])
+def test_packed_disjoint_substitutions(
+    monkeypatch: pytest.MonkeyPatch, segmented: bool
+) -> None:
+    from hashlib import sha256
+
+    from skfd.proof.workspace import ProofWorkspace
+
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    # a and b are mandatory at the provider but out of scope at the caller.
+    data = b"""
+    $c t + $. $v x y z $. fx $f t x $. fy $f t y $. fz $f t z $.
+    ground $a t + $.
+    ${ $v a b $. fa $f t a $. fb $f t b $. pair $a t a + b $.
+       $d a b $. sep $a t a + b $. $}
+    ${ $d x y $. theorem $p t x + y $= fx fy sep $. $}
+    """
+    session = ProofWorkspace(
+        data,
+        verified_sha256=sha256(data).hexdigest(),
+        helpers={"theorem": {"ground", "pair"}},
+    ).session("theorem")
+    cases = [
+        (("fx", "fy", "sep"), None),
+        (("fy", "fx", "sep"), "conclusion_mismatch"),
+        (("fx", "fx", "sep"), "disjoint_violation"),
+        (("fy", "fx", "pair", "fz", "sep"), "disjoint_violation"),
+        (("ground", "ground", "sep"), "conclusion_mismatch"),
+    ]
+
+    def results():
+        attempt = session.start_attempt(reuse_suffix=True)
+        length = len(session.proof_tokens)
+        out = []
+        for revision, (tokens, code) in enumerate(cases):
+            attempt.replace_steps(0, length, tokens, revision=revision)
+            result = attempt.check()
+            assert (result.diagnostic.code if result.diagnostic else None) == code
+            out.append((result.status, result.diagnostic))
+            length = len(tokens)
+        return out
+
+    expected = results()
+    assert expected[3][1].expected == ("a", "b")
+    assert expected[3][1].actual == ("x", "z")
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {"theorem": image},
+        revisions="resume",
+        segmented_payload=segmented,
+    ):
+        assert results() == expected
 
 
 def test_packed_replay_at_shifted_checkpoints(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -38,8 +38,9 @@ a version tag that matches `pyproject.toml`.
 The `Release` GitHub Actions workflow validates the tag, runs the release gate
 on supported Python versions, and builds the wheel from the sdist. Before upload,
 the build job installs that wheel into a fresh Python 3.11 environment outside
-the checkout. It exercises the `skfd` command, the
-`skfd.proof.workspace.ProofWorkspace` Python API and the
+the checkout. It generates and verifies a standalone theorem with the installed
+`skfd init-proof` and `skfd verify` commands. It also exercises the bundled
+agent skill, the `skfd.proof.workspace.ProofWorkspace` Python API and the
 `python -m skfd.proof.agent_handoff` CLI. The two interfaces must reproduce the
 archived proof bytes, and both mmverify and metamath-knife must pass. For the
 local check, set `METAMATH_KNIFE` to the path of the native verifier.

@@ -73,6 +73,9 @@ def test_verify_script_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) 
                 self.statement = statement
                 self.steps = steps
 
+        def build_proof(mm):
+            raise AssertionError("existing prove_* scripts take precedence")
+
         def prove_x(sys):
             # minimal proof object (structure only, contents won't be verified here)
             wff = sys.compile('ph', ctx='t')
@@ -279,3 +282,37 @@ def test_verify_script_returns_failure_when_verifier_fails(
     monkeypatch.setattr(script_runner, "run_all", failed_run_all)
 
     assert script_runner.verify_script(script, project_root=tmp_path) == 1
+
+
+def test_builder_script_requires_a_theorem(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = tmp_path / "only_axioms.py"
+    _write(
+        script,
+        """
+        def build_proof(mm):
+            mm.a(mm.sym.label("ax"), tc=mm.sym.const("|-"), expr=[mm.sym.const("A")])
+        """,
+    )
+    assert script_runner.verify_script(script, project_root=tmp_path) == 1
+    assert "must emit a theorem" in capsys.readouterr().err
+
+
+def test_builder_script_requires_a_runnable_verifier(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    script = tmp_path / "checked.py"
+    _write(
+        script,
+        """
+        def build_proof(mm):
+            tc = mm.sym.const("|-")
+            a = mm.sym.const("A")
+            ax = mm.a(mm.sym.label("ax"), tc=tc, expr=[a])
+            mm.p(mm.sym.label("th"), tc=tc, expr=[a], proof=[ax])
+        """,
+    )
+    (tmp_path / ".skfd").write_text("active = ['missing']\n", encoding="utf-8")
+    assert script_runner.verify_script(script, project_root=tmp_path) == 1
+    assert "No configured verifier" in capsys.readouterr().err

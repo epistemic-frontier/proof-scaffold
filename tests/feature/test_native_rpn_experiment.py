@@ -652,8 +652,13 @@ def test_segment_composition_reconstructs_each_current_revision(
 
 @pytest.mark.parametrize("segments", [False, True, "adaptive"])
 @pytest.mark.parametrize("budget", [2, 3])
+@pytest.mark.parametrize(("placement", "boundary"), [("last", 208), ("middle", 112)])
 def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
-    monkeypatch: pytest.MonkeyPatch, segments: bool | str, budget: int
+    monkeypatch: pytest.MonkeyPatch,
+    segments: bool | str,
+    budget: int,
+    placement: str,
+    boundary: int,
 ) -> None:
     extension = os.environ.get("SKFD_RPN_EXPERIMENT")
     if not extension:
@@ -677,23 +682,24 @@ def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
         trim_restored_tail=True,
         trim_restored_prefix=True,
         edited_prefix_words=budget,
+        edited_prefix_placement=placement,
     ):
         attempt = session.start_attempt(reuse_suffix=True)
         assert attempt.check().status == "accepted_locally"
         sibling = attempt.fork(revision=0)
-        rev = attempt.replace_steps(16, 16, ("b",) * 192, revision=0)
+        rev = attempt.replace_steps(16, 16, ("b",) * 193, revision=0)
         assert attempt.check().status == "accepted_locally"
         cache = getattr(attempt, "edited_prefix")
         assert cache.allocated_words <= budget
-        assert cache.position == (207 if budget == 3 else None)
+        assert cache.position == (boundary if budget == 3 else None)
 
         # An edit exactly at the saved boundary has an identical input stack.
-        rev = attempt.replace_steps(207, 208, ("missing",), revision=rev)
+        rev = attempt.replace_steps(boundary, boundary + 1, ("missing",), revision=rev)
         result = attempt.check()
-        assert result.diagnostic and result.diagnostic.offset == 207
+        assert result.diagnostic and result.diagnostic.offset == boundary
         assert (result.checked_steps == 1) == (budget == 3)
         assert cache.restores == int(budget == 3)
-        rev = attempt.replace_steps(207, 208, ("b",), revision=rev)
+        rev = attempt.replace_steps(boundary, boundary + 1, ("b",), revision=rev)
         assert attempt.check().status == "accepted_locally"
 
         # Two writes before checking must retain the more restrictive boundary.

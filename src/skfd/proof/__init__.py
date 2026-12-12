@@ -7,7 +7,9 @@ from .coverage import (
     build_proof_coverage_report,
 )
 from .ir import Proof, ProofBuilder, Step
+from .session import RuleApplicationError, apply_rule
 from .signature import LemmaSignature, SignatureCache, extract_signature
+from .slice import TheoremSlice
 from .validate import (
     ProofConstructor,
     ProofLike,
@@ -34,12 +36,15 @@ __all__ = [
     "ProofRegistryIssue",
     "ProofRegistryValidationError",
     "ProofRegistryValidationResult",
+    "RuleApplicationError",
     "SignatureCache",
     "Step",
     "StepLike",
     "SystemCore",
     "Tactic",
     "TacticRegistry",
+    "TheoremSlice",
+    "apply_rule",
     "assert_valid_proof_registry",
     "build_proof_coverage_report",
     "extract_signature",

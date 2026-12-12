@@ -47,7 +47,7 @@ where = ["src"]
 include = ["skfd*"]
 
 [tool.setuptools.package-data]
-skfd = ["py.typed"]
+skfd = ["py.typed", "skills/proofscaffold-prove/*.md", "skills/proofscaffold-prove/references/*.md"]
 
 [tool.setuptools.exclude-package-data]
 "*" = ["__pycache__/*", "*.pyc", "*.pyo"]

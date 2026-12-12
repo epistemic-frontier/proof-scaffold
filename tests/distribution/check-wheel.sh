@@ -17,6 +17,7 @@ python="$run/env/bin/python"
 uv pip install --python "$python" "$wheel"
 uv pip check --python "$python"
 
+env/bin/skfd skill install
 env/bin/skfd smoke --no-write
 "$python" -I -m skfd.proof.agent_handoff integrate "$fixture/task.json" \
   "$fixture/replay/mp3.json" "$fixture/replay/mp2.json" --knife "$knife" --out final
@@ -24,6 +25,7 @@ env/bin/skfd smoke --no-write
 "$python" -I - "$fixture" <<'PY'
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -31,6 +33,15 @@ from skfd.proof.workspace import ProofWorkspace
 
 fixture = Path(sys.argv[1])
 task = json.loads((fixture / "task.json").read_bytes())
+skill = Path(".agents/skills/proofscaffold-prove")
+for ref in re.findall(r"\]\((references/[^)]+)\)", (skill / "SKILL.md").read_text()):
+    assert (skill / ref).is_file(), ref
+guide = (skill / "references/authoring.md").read_text()
+example = {"seed": (fixture / task["base"]).read_bytes(), "verified_digest": task["base_sha256"]}
+for code in re.findall(r"```python\n(.*?)```", guide, flags=re.S):
+    exec(code, example)
+assert example["result"].status == "accepted_locally"
+
 workspace = ProofWorkspace(
     (fixture / task["base"]).read_bytes(),
     verified_sha256=task["base_sha256"],

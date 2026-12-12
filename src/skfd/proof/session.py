@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -255,7 +255,7 @@ def _advance(
     for i, h in enumerate(rule.hypotheses, start):
         if h.kind == "$f":
             typecode, variable = h.formula
-            if stack[i][0] != typecode:
+            if not stack[i] or stack[i][0] != typecode:
                 return Diagnostic(
                     "floating_type", offset, label, (typecode,), stack[i][:1]
                 )
@@ -278,6 +278,46 @@ def _advance(
     del stack[start:]
     stack.append(_substitute(rule.conclusion, subst))
     return None
+
+
+class RuleApplicationError(ValueError):
+    """A single rule application failed in the supplied local environment."""
+
+    def __init__(self, diagnostic: Diagnostic) -> None:
+        self.diagnostic = diagnostic
+        super().__init__(
+            f"{diagnostic.rule} at offset {diagnostic.offset}: {diagnostic.code}"
+        )
+
+
+def apply_rule(
+    env: TheoremSlice,
+    label: str,
+    operands: Sequence[Sequence[str]] = (),
+    *,
+    offset: int = 0,
+) -> Formula:
+    """Derive one formula from exactly the ordered operands, without mutating them.
+
+    An active hypothesis takes no operands. An imported assertion takes one formula
+    per mandatory hypothesis. RuleApplicationError carries the local diagnostic.
+    Operand derivations are checked when their complete proof is submitted.
+    """
+    if isinstance(operands, str) or any(isinstance(expr, str) for expr in operands):
+        raise TypeError("supply each operand as a sequence of formula tokens")
+    rule = env.imports.get(label)
+    if rule is not None or label in env.hypotheses:
+        arity = len(rule.hypotheses) if rule is not None else 0
+        if len(operands) != arity:
+            code = "stack_underflow" if len(operands) < arity else "excess_operands"
+            raise RuleApplicationError(
+                Diagnostic(code, offset, label, (str(arity),), (str(len(operands)),))
+            )
+    stack = [tuple(expr) for expr in operands]
+    error = _advance(env, label, stack, offset)
+    if error is not None:
+        raise RuleApplicationError(error)
+    return stack[0]
 
 
 class AnchorMismatch(ValueError):

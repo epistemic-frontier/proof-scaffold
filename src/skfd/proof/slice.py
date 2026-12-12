@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import combinations
@@ -153,6 +153,28 @@ class TheoremSlice:
         return cls._extract(data, target, digest, None)
 
     @classmethod
+    def for_authoring(
+        cls,
+        data: bytes,
+        target: str,
+        *,
+        verified_sha256: str,
+        references: Collection[str] = (),
+    ) -> TheoremSlice:
+        """Open an empty candidate at target in a pinned normal or compressed database.
+
+        The caller supplies the digest from independent verification. Active hypotheses
+        are available by default. Each requested label must be an active hypothesis or
+        an earlier assertion. Source proofs are skipped, including the target proof.
+        """
+        if isinstance(references, str):
+            raise TypeError("references must be a collection of labels")
+        digest = hashlib.sha256(data).hexdigest()
+        if digest != verified_sha256:
+            raise ValueError("verified artifact digest mismatch")
+        return cls._extract(data, target, digest, None, frozenset(references))
+
+    @classmethod
     def for_compressed_replay(
         cls, data: bytes, target: str, normal_proof: tuple[str, ...]
     ) -> TheoremSlice:
@@ -163,9 +185,16 @@ class TheoremSlice:
 
     @classmethod
     def _extract(
-        cls, data: bytes, target: str, digest: str, normal_proof: tuple[str, ...] | None
+        cls,
+        data: bytes,
+        target: str,
+        digest: str,
+        normal_proof: tuple[str, ...] | None,
+        authoring_refs: frozenset[str] | None = None,
     ) -> TheoremSlice:
-        for env in cls._scan(data, {target}, digest, normal_proof, {}, None):
+        for env in cls._scan(
+            data, {target}, digest, normal_proof, {}, None, authoring_refs
+        ):
             return env
         raise ValueError(f"unknown theorem {target}")
 
@@ -178,6 +207,7 @@ class TheoremSlice:
         normal_proof: tuple[str, ...] | None,
         previous: dict[str, Contract],
         edges: dict[str, frozenset[str]] | None,
+        authoring_refs: frozenset[str] | None = None,
     ) -> Iterator[TheoremSlice]:
         if b"DEV_STUBBED" in data:
             raise ValueError("a development stub cannot supply a base snapshot")
@@ -216,13 +246,10 @@ class TheoremSlice:
                 if kind in {"$f", "$e"}:
                     scope.hypotheses.append(Hypothesis(kind, label, expr))
                     continue
-                variables = frozenset(v for s in scopes for v in s.variables)
-                hyps = tuple(h for s in scopes for h in s.hypotheses)
-                dv = frozenset(pair for s in scopes for pair in s.disjoint)
                 proof: tuple[str, ...] = ()
                 if kind == "$p":
                     stream = until("$.")
-                    if edges is not None or label in targets:
+                    if edges is not None or (label in targets and authoring_refs is None):
                         proof = tuple(stream)
                     else:
                         for _ in stream:
@@ -231,6 +258,15 @@ class TheoremSlice:
                         if not proof or proof[0] == "(":
                             raise ValueError("workspace requires verified normal RPN")
                         edges[label] = frozenset(t for t in proof if t in previous)
+                if (
+                    authoring_refs is not None
+                    and label not in targets
+                    and label not in authoring_refs
+                ):
+                    continue
+                variables = frozenset(v for s in scopes for v in s.variables)
+                hyps = tuple(h for s in scopes for h in s.hypotheses)
+                dv = frozenset(pair for s in scopes for pair in s.disjoint)
                 if kind == "$p" and label in targets:
                     if normal_proof is not None:
                         if not proof or proof[0] != "(":
@@ -238,14 +274,14 @@ class TheoremSlice:
                                 "replay target requires a compressed proof"
                             )
                         proof = normal_proof
-                    if not proof or proof[0] == "(":
+                    if authoring_refs is None and (not proof or proof[0] == "("):
                         raise ValueError("target requires normal RPN")
                     active = {h.label: h for h in hyps}
-                    # Restrict edits to the target's original direct imports. Their
-                    # definitions precede it, so they cannot depend on this target.
-                    imports = {
-                        key: previous[key] for key in sorted(set(proof) - active.keys())
-                    }
+                    requested = set(proof) if authoring_refs is None else authoring_refs
+                    imported = requested - active.keys()
+                    if authoring_refs is not None and (missing := imported - previous.keys()):
+                        raise ValueError(f"{label}: references not visible: {sorted(missing)}")
+                    imports = {key: previous[key] for key in sorted(imported)}
                     yield cls(
                         digest,
                         label,

@@ -5,7 +5,7 @@ A layered, sanity-checked scaffold for building **modular Metamath** artifacts.
 ProofScaffold treats **Python as the builder** (compiler/linker) and **Metamath as the verifier** (semantic authority).
 It follows a **Transient Monolith** strategy: build modular packages into IR (LIR), then concatenate them into an **ephemeral `.mm`** file for verification by one or more verifiers (e.g. `metamath-exe`, `mmverify`, `metamath-knife`).
 
-The development branch requires Python 3.11 or newer.
+ProofScaffold 0.0.14 requires Python 3.11 or newer.
 
 Install: `pip install proof-scaffold`  
 Import: `import skfd`  
@@ -14,6 +14,12 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 > Note: the PyPI distribution name is `proof-scaffold`, while the Python import package is `skfd`.
 
 ---
+
+## Changes in 0.0.14
+
+- Generate a self-contained example with `skfd init-proof my_proof.py`, then run `skfd verify my_proof.py`. The generated script derives that two is even, emits a Metamath theorem and verifies it with the bundled mmverify.
+- Install the `proofscaffold-prove` skill with `skfd skill install`. For pinned databases, use `TheoremSlice.for_authoring` and `apply_rule` from `skfd.proof` to inspect visible contracts and check individual rule applications. Project 030 supports incremental candidate checks, cold rebuilds and independent release verification.
+- For Python 3.10, the last compatible core release is 0.0.13. Check the version pins before upgrading an existing logic project. At the time of this release, `metamath-logic==0.0.7` requires `proof-scaffold==0.0.10` and `metamath-prelude==0.0.7` requires `proof-scaffold==0.0.13`. The self-contained starter needs only the core package. [Logic metadata](https://pypi.org/pypi/metamath-logic/0.0.7/json) · [Prelude metadata](https://pypi.org/pypi/metamath-prelude/0.0.7/json)
 
 ## Why ProofScaffold
 
@@ -217,11 +223,14 @@ cd my-proofs
 python -m skfd.cli init-pkg my-proofs
 ```
 
-**Standalone proof script:** creates `my_proof.py` (no `src/`)
+**Standalone proof script**
 
 ```bash
 python -m skfd.cli init-proof my_proof.py
+python -m skfd.cli verify my_proof.py
 ```
+
+Edit `build_proof(mm)` and rerun `verify` to update `target/my_proof_script.mm`.
 
 ### Build & verify a project
 

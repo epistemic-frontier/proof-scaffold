@@ -853,11 +853,29 @@ def _print_friendly_hint(exc: Exception) -> None:
         )
 
 
+def _cmd_skill_install(args: argparse.Namespace) -> int:
+    from skfd.skill_install import install_skill
+
+    if args.user and args.root is not None:
+        raise ValueError("choose either --user or --root")
+    root = Path.home() if args.user else args.root or Path.cwd()
+    print(install_skill(root, host=args.host, force=args.force))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     _configure_logging()
     p = argparse.ArgumentParser(prog="skfd", description="ProofScaffold CLI")
     p.add_argument("--root", type=Path, help="Project root", default=None)
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    skill = sub.add_parser("skill", help="Manage the bundled proof-authoring skill")
+    skill_commands = skill.add_subparsers(dest="skill_cmd", required=True)
+    install = skill_commands.add_parser("install", help="Install proofscaffold-prove in this project")
+    install.add_argument("--host", choices=("codex", "claude"), default="codex")
+    install.add_argument("--user", action="store_true", help="Install for the current user")
+    install.add_argument("--force", action="store_true", help="Replace differing bundled files")
+    install.set_defaults(func=_cmd_skill_install)
 
     # --- init-pkg ---
     p_init_pkg = sub.add_parser("init-pkg", help="Initialize a new logic package")

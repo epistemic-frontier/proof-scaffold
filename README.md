@@ -61,10 +61,17 @@ This will:
 
 ---
 
-## Coordinate theorem edits
+## Install the proof-authoring skill
 
-Dispatch pinned contracts, check worker replies, and audit the integrated
-artifact with both verifiers. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
+From a proof project, use the CLI from the same Python environment that will run your proofs:
+
+```sh
+skfd skill install
+```
+
+This copies `proofscaffold-prove` and its reference pages into `.agents/skills/`. Invoke it as `$proofscaffold-prove` in Codex. For Claude Code use `skfd skill install --host claude` and invoke `/proofscaffold-prove`. Add `--user` for a personal installation across projects. After upgrading the package, run the installer again. It reports differing local files. Use `--force` to update the bundled pages and preserve unrelated files.
+
+The skill covers single-author rule application, worker replies and independent final review. Dispatch and integration also require the project's metamath-knife executable. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
 
 ## Example: a tiny proof script
 

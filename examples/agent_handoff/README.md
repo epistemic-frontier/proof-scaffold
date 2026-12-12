@@ -39,7 +39,7 @@ and original normal RPN proof. Copy its `response_template`, fill the
 integrate replies in any delivery order. `commit_order` defaults to sorted
 target labels. Choose helper-first order in the task when an intermediate
 graph requires it. Keep the host's actual worker attribution with the run.
-The repository skill is in `.agents/skills/proofscaffold-prove/SKILL.md`.
+Install the bundled instructions into a consumer project with `skfd skill install` (or `--host claude`). The [repository skill](../../src/skfd/skills/proofscaffold-prove/SKILL.md) contains the same references.
 
 ## Policy and evidence
 

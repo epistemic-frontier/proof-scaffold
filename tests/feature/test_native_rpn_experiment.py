@@ -709,7 +709,10 @@ def test_segment_composition_reconstructs_each_current_revision(
 
 @pytest.mark.parametrize("segments", [False, True, "adaptive"])
 @pytest.mark.parametrize("budget", [2, 3])
-@pytest.mark.parametrize(("placement", "boundary"), [("last", 208), ("middle", 112)])
+@pytest.mark.parametrize(
+    ("placement", "boundary"),
+    [("last", 208), ("middle", 112), ("three_quarters", 160), ("rolling", 208)],
+)
 def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
     monkeypatch: pytest.MonkeyPatch,
     segments: bool | str,
@@ -781,3 +784,51 @@ def test_edited_prefix_is_bounded_and_invalidated_on_every_edit(
         other, *_ = adapter.attach(Path(extension), *image, ProofSession(env), False)
         with pytest.raises(ValueError, match="another kernel"):
             other.check_segments([], True, True, None, first.new_prefix_cache(budget))
+
+
+@pytest.mark.parametrize(
+    ("budget", "position", "saves", "words"), [(3, 64, 1, 3), (6, 128, 2, 9)]
+)
+def test_rolling_prefix_keeps_the_last_stack_that_fits(
+    monkeypatch: pytest.MonkeyPatch, budget: int, position: int, saves: int, words: int
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= fx a b $."
+    )
+    session = ProofSession(env)
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {env.target: image},
+        revisions="resume",
+        edited_prefix_words=budget,
+        edited_prefix_placement="rolling",
+    ):
+        attempt = session.start_attempt(reuse_suffix=True)
+        assert attempt.check().status == "accepted_locally"
+        # The stack holds one formula at 64 and two at 128. The last label fails.
+        bad = ("fx",) + ("b",) * 69 + ("fx",) + ("b",) * 69 + ("missing",)
+        revision = attempt.replace_steps(0, len(env.proof), bad, revision=0)
+        error = attempt.check().diagnostic
+        assert error and error.code == "invisible_reference" and error.offset == 140
+        cache = getattr(attempt, "edited_prefix")
+        assert (cache.position, cache.saves, cache.copied_words) == (
+            position,
+            saves,
+            words,
+        )
+        assert cache.allocated_words <= budget
+
+        # This edit restores a single-formula proof. It preserves position 64 but invalidates 128.
+        attempt.replace_steps(70, len(bad), ("b",), revision=revision)
+        result = attempt.check()
+        assert result.status == "accepted_locally"
+        assert result.reused_steps == (64 if budget == 3 else 0)
+        assert cache.restores == int(budget == 3)
+        assert cache.copied_words == words

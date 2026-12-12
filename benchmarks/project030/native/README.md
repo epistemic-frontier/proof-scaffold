@@ -28,6 +28,8 @@ original archived repairs in each mode for cold rebuild and dual verification.
 
 ## Sealed checkpoint image experiment on Linux
 
+The packed kernel checks each mandatory distinct-variable pair against the caller’s active variables and distinct-variable declarations after matching the essential hypotheses. Scoped provider variables have their own symbol IDs. On failure the diagnostic identifies the provider pair and the first offending pair of caller variables in lexical order.
+
 `shared_worker.py` prepares a per-target, little-endian uint32 image from a
 checked seed. The header binds the artifact, checking environment and proof
 digests. Section offsets locate the seed RPN, a deduplicated formula arena

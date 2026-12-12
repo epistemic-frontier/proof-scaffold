@@ -2,11 +2,18 @@
 use pyo3::buffer::{PyBuffer, ReadOnlyCell};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 type Words = Vec<u32>;
 type Rule = (Vec<(bool, Words)>, Words);
 type Fault = (&'static str, usize, Words, Words);
+// Slots index the two mandatory floating hypotheses of an imported DV pair.
+type DvSpec = (
+    HashSet<u32>,
+    HashSet<(u32, u32)>,
+    HashMap<usize, Vec<(usize, usize)>>,
+);
 type SeedEdit = (usize, usize, Words);
 type Verdict = (usize, usize, Option<Fault>);
 type RevisionVerdict = (usize, usize, Option<Fault>, Option<usize>);
@@ -165,16 +172,19 @@ pub struct PackedKernel {
     hypotheses: Vec<Option<Words>>,
     rules: Vec<Option<Rule>>,
     goal: Words,
+    dv: Option<DvSpec>,
 }
 
 #[pymethods]
 impl PackedKernel {
     #[new]
+    #[pyo3(signature = (image, hypotheses, rules, goal, *, dv=None))]
     fn new(
         image: PyBuffer<u32>,
         hypotheses: Vec<Option<Words>>,
         rules: Vec<Option<Rule>>,
         goal: Words,
+        dv: Option<DvSpec>,
     ) -> PyResult<Self> {
         if !image.readonly()
             || hypotheses.len() != rules.len()
@@ -186,7 +196,27 @@ impl PackedKernel {
         {
             return Err(PyValueError::new_err("invalid packed replay inputs"));
         }
+        if let Some((_, active, pairs)) = &dv {
+            if active.iter().any(|(x, y)| x >= y) {
+                return Err(PyValueError::new_err("invalid active DV pair"));
+            }
+            for (id, slots) in pairs {
+                let Some(Some((hyps, _))) = rules.get(*id) else {
+                    return Err(PyValueError::new_err("invalid DV rule"));
+                };
+                for &(x, y) in slots {
+                    if x == y
+                        || ![x, y]
+                            .iter()
+                            .all(|&i| matches!(hyps.get(i), Some((true, _))))
+                    {
+                        return Err(PyValueError::new_err("invalid DV hypothesis slot"));
+                    }
+                }
+            }
+        }
         Ok(Self {
+            dv,
             owner: Arc::new(()),
             image,
             hypotheses,
@@ -444,6 +474,31 @@ impl PackedKernel {
                         let expected = subst(formal);
                         if expected != *value {
                             return fail("essential_mismatch", expected, value.clone());
+                        }
+                    }
+                }
+                if let Some((variables, allowed, pairs)) = &self.dv {
+                    if let Some(slots) = pairs.get(&id) {
+                        let vars = |slot: usize| {
+                            stack[base + slot][1..]
+                                .iter()
+                                .copied()
+                                .filter(|t| variables.contains(t))
+                                .collect::<BTreeSet<_>>()
+                        };
+                        for &(x, y) in slots {
+                            let right = vars(y);
+                            for a in vars(x) {
+                                for &b in &right {
+                                    if !allowed.contains(&(a.min(b), a.max(b))) {
+                                        return fail(
+                                            "disjoint_violation",
+                                            vec![hyps[x].1[1], hyps[y].1[1]],
+                                            vec![a, b],
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }

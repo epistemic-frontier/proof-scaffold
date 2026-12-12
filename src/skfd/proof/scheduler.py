@@ -24,6 +24,7 @@ class ScheduledResult:
     result: LocalResult
     cache_hit: bool
     shared_cache_hit: bool = False
+    backend: str | None = None
 
 
 class CandidateSubmissionLimit(OverflowError):
@@ -232,7 +233,10 @@ class CandidateQueue:
                     self._revision,
                     replace(previous, checked_steps=0, reused_steps=0),
                     True,
+                    backend="cache",
                 )
+            # An unbudgeted queue child is always rolled back after its verdict.
+            child._terminal_check = max_checked_steps is None
             result, shared_hit = child._check_with_cache(
                 self._shared_cache, max_checked_steps
             )
@@ -240,7 +244,14 @@ class CandidateQueue:
                 self._results[key] = result
                 if len(self._results) > self._cache_size:
                     self._results.popitem(last=False)
-            return ScheduledResult(ticket, self._revision, result, False, shared_hit)
+            return ScheduledResult(
+                ticket,
+                self._revision,
+                result,
+                False,
+                shared_hit,
+                child.last_check_backend,
+            )
         except ProofStepLimit as error:
             resumable = child._reuse and len(self._suspended) < self._max_suspended
             if resumable:

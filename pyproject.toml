@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proof-scaffold"
-version = "0.0.14"
+version = "0.0.15"
 description = "A layered, sanity-checked scaffold for building modular Metamath artifacts."
 readme = "README.md"
 license = "GPL-2.0-only"
@@ -34,6 +34,7 @@ Issues = "https://github.com/epistemic-frontier/proof-scaffold/issues"
 skfd = "skfd.cli:main"
 
 [project.optional-dependencies]
+native = ["proof-scaffold-native==0.0.15"]
 dev = [
   "mypy>=1.8",
   "pytest>=8.0",
@@ -51,3 +52,6 @@ skfd = ["py.typed", "skills/proofscaffold-prove/*.md", "skills/proofscaffold-pro
 
 [tool.setuptools.exclude-package-data]
 "*" = ["__pycache__/*", "*.pyc", "*.pyo"]
+
+[tool.uv.sources]
+proof-scaffold-native = { path = "benchmarks/project030/native" }

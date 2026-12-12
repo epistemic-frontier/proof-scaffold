@@ -5,7 +5,7 @@ A layered, sanity-checked scaffold for building **modular Metamath** artifacts.
 ProofScaffold treats **Python as the builder** (compiler/linker) and **Metamath as the verifier** (semantic authority).
 It follows a **Transient Monolith** strategy: build modular packages into IR (LIR), then concatenate them into an **ephemeral `.mm`** file for verification by one or more verifiers (e.g. `metamath-exe`, `mmverify`, `metamath-knife`).
 
-ProofScaffold 0.0.14 requires Python 3.11 or newer.
+ProofScaffold requires Python 3.11 or newer.
 
 Install: `pip install proof-scaffold`  
 Import: `import skfd`  
@@ -14,6 +14,27 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 > Note: the PyPI distribution name is `proof-scaffold`, while the Python import package is `skfd`.
 
 ---
+
+## Optional native checker (0.0.15 release candidate)
+
+On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
+3.11–3.15, the optional companion wheel installs alongside the core package:
+
+```sh
+python -m pip install 'proof-scaffold[native]==0.0.15'
+```
+
+This command resolves from PyPI after publication. From a checkout, use
+`uv sync --extra native` to build the companion locally with Cargo.
+For other platforms use `pip install proof-scaffold`.
+
+`ProofSession` and `check-stream` automatically use the packed checker for
+the first closed, unbudgeted edit against the original proof with prefix reuse.
+A session reuses its packed seed across independent candidates. Holes, step
+budgets, later revisions of an attempt and edits on a committed base use Python.
+Read `attempt.last_check_backend`, or add `--show-backend` to `check-stream`
+to see which checker handled a verdict. All local verdicts are provisional.
+Full artifact acceptance requires mmverify, metamath-knife and the release audit.
 
 ## Changes in 0.0.14
 

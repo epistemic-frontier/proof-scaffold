@@ -1,7 +1,7 @@
 # Batch RPN replay experiment
 
 This Linux benchmark loads a PyO3 extension into a dedicated worker process.
-The normal package, CLI and release verifier use the existing Python implementation.
+The optional `proof-scaffold-native` wheel builds the same packed kernel. Its installed adapter handles independent seed edits in the public session and CLI. The worker below also exercises experimental checkpoint sharing and revision strategies.
 Use the locked Rust dependencies and the same Python environment for building
 and running the experiment:
 

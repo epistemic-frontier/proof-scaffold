@@ -298,6 +298,7 @@ class Handoff:
         max_checked_steps: int | None = None,
         max_suspended: int = 0,
         compact_suspended: bool = False,
+        show_backend: bool = False,
         resume_steps: int | None = None,
     ) -> None:
         _validate_step_limit(max_checked_steps)
@@ -349,17 +350,20 @@ class Handoff:
                             queue.cancel(ticket)
                             feedback = {"target": target, "status": "cancelled"}
                         else:
-                            feedback = asdict(
-                                queue.resume(
-                                    ticket, max_checked_steps=resume_steps
-                                ).result
+                            resumed = queue.resume(
+                                ticket, max_checked_steps=resume_steps
                             )
+                            feedback = asdict(resumed.result)
+                            if show_backend:
+                                feedback["backend"] = resumed.backend
                     else:
                         patch = self._validated_patch(target, response, template)
                         queue.submit(*patch, max_checked_steps=max_checked_steps)
                         scheduled = queue.run_next()
                         assert scheduled is not None
                         feedback = asdict(scheduled.result)
+                        if show_backend:
+                            feedback["backend"] = scheduled.backend
                 except CandidateStepLimit as limit:
                     feedback = {
                         "target": target,
@@ -367,6 +371,8 @@ class Handoff:
                         "checked_steps": limit.checked_steps,
                         "next_offset": limit.next_offset,
                     }
+                    if show_backend:
+                        feedback["backend"] = "python"
                     if limit.resumable:
                         token = uuid4().hex
                         tickets[token] = limit.ticket
@@ -399,6 +405,7 @@ def run(args: argparse.Namespace) -> None:
         handoff.check_stream(
             args.target,
             reuse_suffix=args.reuse_suffix,
+            show_backend=args.show_backend,
             max_checked_steps=args.max_checked_steps,
             max_suspended=args.max_suspended,
             compact_suspended=args.compact_suspended,
@@ -478,6 +485,11 @@ def main(argv: list[str] | None = None) -> None:
         sub.add_argument("task", type=Path)
         if action == "check-stream":
             sub.add_argument("target")
+            sub.add_argument(
+                "--show-backend",
+                action="store_true",
+                help="include the checker used in candidate verdicts",
+            )
             sub.add_argument(
                 "--compact-suspended",
                 action="store_true",

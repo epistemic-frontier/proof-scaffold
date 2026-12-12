@@ -1,0 +1,11 @@
+name: Build Project 030 native wheel
+description: Build the locked abi3 extension for Linux x86-64
+runs:
+  using: composite
+  steps:
+    - uses: PyO3/maturin-action@86b9d133d34bc1b40018696f782949dac11bd380 # v1.49.4
+      with:
+        maturin-version: v1.16.0
+        manylinux: "2_34"
+        target: x86_64
+        args: --release --locked --manifest-path benchmarks/project030/native/Cargo.toml -i python3.11 --out dist

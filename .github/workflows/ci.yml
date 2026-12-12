@@ -46,7 +46,7 @@ jobs:
           enable-cache: true
       
       - name: Install project (locked)
-        run: uv sync --locked --all-extras --dev
+        run: uv sync --locked --extra dev
         working-directory: ${{ env.WORKDIR }}
 
       - name: Ruff check
@@ -67,6 +67,18 @@ jobs:
         run: |
           uv build --out-dir "$RUNNER_TEMP/dist"
           tests/distribution/check-wheel.sh "$RUNNER_TEMP"/dist/*.whl 3.11 "$METAMATH_KNIFE"
+
+      - name: Build the native companion wheel
+        if: matrix.python-version == '3.12'
+        uses: ./.github/actions/build-native
+
+      - name: Resolve and exercise the native extra on both supported endpoints
+        if: matrix.python-version == '3.12'
+        run: |
+          cp "$RUNNER_TEMP"/dist/*.whl dist/
+          tests/distribution/check-native.sh dist 3.11
+          tests/distribution/check-native.sh dist 3.15
+          uv pip install --python .venv/bin/python dist/proof_scaffold_native-*.whl
 
       - name: Build the optional RPN experiment for differential tests
         if: matrix.python-version == '3.12' && github.event_name == 'workflow_dispatch'

@@ -14,6 +14,39 @@ type DvSpec = (
     HashSet<(u32, u32)>,
     HashMap<usize, Vec<(usize, usize)>>,
 );
+type StackRows = Vec<(usize, Vec<usize>)>;
+
+#[derive(Default)]
+struct Checkpoints {
+    // Every Python checkpoint can share the same immutable formula tuple.
+    formulas: HashMap<Words, usize>,
+    stacks: StackRows,
+}
+
+impl Checkpoints {
+    fn record(&mut self, offset: usize, stack: &[Words]) {
+        let ids = stack
+            .iter()
+            .map(|row| {
+                if let Some(id) = self.formulas.get(row) {
+                    return *id;
+                }
+                let id = self.formulas.len();
+                self.formulas.insert(row.clone(), id);
+                id
+            })
+            .collect();
+        self.stacks.push((offset, ids));
+    }
+
+    fn into_rows(self) -> (Vec<Words>, StackRows) {
+        let mut formulas = vec![Words::new(); self.formulas.len()];
+        for (formula, id) in self.formulas {
+            formulas[id] = formula;
+        }
+        (formulas, self.stacks)
+    }
+}
 type SeedEdit = (usize, usize, Words);
 type Verdict = (usize, usize, Option<Fault>);
 type RevisionVerdict = (usize, usize, Option<Fault>, Option<usize>);
@@ -322,31 +355,42 @@ impl PackedKernel {
         resume: Option<(usize, usize)>,
         mut prefix: Option<PyRefMut<'_, EditedPrefix>>,
     ) -> PyResult<RevisionVerdict> {
-        let image = self.open_image(py)?;
-        let original = image.proof;
-        if begin > end || end > original.len() {
-            return Err(PyValueError::new_err("bad patch range"));
-        }
-        let tail = begin + patch.len();
-        let label_at = |pos: usize| {
-            if pos < begin {
-                original[pos].get()
-            } else if pos < tail {
-                patch[pos - begin]
-            } else {
-                original[end + (pos - tail)].get()
-            }
-        };
-        self.replay(
-            &image,
-            begin..end,
-            tail,
+        self.replay_edit(
+            py,
+            begin,
+            end,
+            patch,
             warm,
             suffix,
             resume,
             prefix.as_deref_mut(),
-            label_at,
+            None,
         )
+    }
+
+    // Return the checkpoints that a Python Attempt needs for its next edit or budget.
+    fn check_recording(
+        &self,
+        py: Python<'_>,
+        begin: usize,
+        end: usize,
+        patch: Words,
+        warm: bool,
+        suffix: bool,
+    ) -> PyResult<(RevisionVerdict, (Vec<Words>, StackRows))> {
+        let mut points = Checkpoints::default();
+        let verdict = self.replay_edit(
+            py,
+            begin,
+            end,
+            patch,
+            warm,
+            suffix,
+            None,
+            None,
+            Some(&mut points),
+        )?;
+        Ok((verdict, points.into_rows()))
     }
 
     #[pyo3(signature = (segments, warm, suffix, resume=None, prefix=None))]
@@ -397,12 +441,53 @@ impl PackedKernel {
             suffix,
             resume,
             prefix.as_deref_mut(),
+            None,
             label_at,
         )
     }
 }
 
 impl PackedKernel {
+    fn replay_edit(
+        &self,
+        py: Python<'_>,
+        begin: usize,
+        end: usize,
+        patch: Words,
+        warm: bool,
+        suffix: bool,
+        resume: Option<(usize, usize)>,
+        prefix: Option<&mut EditedPrefix>,
+        points: Option<&mut Checkpoints>,
+    ) -> PyResult<RevisionVerdict> {
+        let image = self.open_image(py)?;
+        let original = image.proof;
+        if begin > end || end > original.len() {
+            return Err(PyValueError::new_err("bad patch range"));
+        }
+        let tail = begin + patch.len();
+        let label_at = |pos: usize| {
+            if pos < begin {
+                original[pos].get()
+            } else if pos < tail {
+                patch[pos - begin]
+            } else {
+                original[end + (pos - tail)].get()
+            }
+        };
+        self.replay(
+            &image,
+            begin..end,
+            tail,
+            warm,
+            suffix,
+            resume,
+            prefix,
+            points,
+            label_at,
+        )
+    }
+
     fn open_image<'a>(&'a self, py: Python<'a>) -> PyResult<Image<'a>> {
         Image::open(
             self.image
@@ -420,6 +505,7 @@ impl PackedKernel {
         suffix: bool,
         resume: Option<(usize, usize)>,
         mut prefix: Option<&mut EditedPrefix>,
+        mut points: Option<&mut Checkpoints>,
         label_at: impl Fn(usize) -> u32,
     ) -> PyResult<RevisionVerdict> {
         let original = image.proof;
@@ -565,11 +651,18 @@ impl PackedKernel {
                 return fail("invisible_reference", vec![], vec![]);
             }
             let next = pos + 1;
-            if suffix && warm && next >= tail && next < length {
+            let aligned_tail =
+                suffix && warm && next >= tail && (end + (next - tail)).is_multiple_of(64);
+            if aligned_tail && next < length {
                 let old = end + (next - tail);
-                if old.is_multiple_of(64) && image.matches(old, &stack)? {
+                if image.matches(old, &stack)? {
                     let checked = next - start;
                     return Ok((checked, length - checked, None, Some(old)));
+                }
+            }
+            if let Some(out) = points.as_deref_mut() {
+                if next.is_multiple_of(64) || next == length || aligned_tail {
+                    out.record(next, &stack);
                 }
             }
         }

@@ -123,9 +123,10 @@ struct EditedPrefix {
 
 #[pymethods]
 impl EditedPrefix {
-    fn before_edit(&mut self, start: usize, inserted: usize) {
+    #[pyo3(signature = (start, inserted, *, prefix_unchanged=false))]
+    fn before_edit(&mut self, start: usize, inserted: usize, prefix_unchanged: bool) {
         // position counts completed steps. An edit exactly there preserves them.
-        if self.position.is_some_and(|position| position > start) {
+        if !prefix_unchanged && self.position.is_some_and(|position| position > start) {
             self.position = None;
             self.words.clear();
         }

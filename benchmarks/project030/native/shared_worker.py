@@ -196,7 +196,9 @@ class EditedPrefix(Protocol):
     saves: int
     copied_words: int
 
-    def before_edit(self, start: int, inserted: int) -> None: ...
+    def before_edit(
+        self, start: int, inserted: int, *, prefix_unchanged: bool = False
+    ) -> None: ...
 
 
 class Kernel(Protocol):
@@ -299,6 +301,31 @@ class ReplayTimings:
     select_ns: int = 0
     encode_ns: int = 0
     kernel_ns: int = 0
+    prefix_compare_ns: int = 0
+
+
+def _matches_saved_prefix(
+    previous: tuple[Step, ...] | _ProofSplice,
+    current: _ProofSplice,
+    start: int,
+    stop: int,
+    position: int,
+) -> bool:
+    if position > len(current):
+        return False
+    # At equal length the suffix beyond the submitted range did not move.
+    # With a length change it may supply labels on either side of the checkpoint.
+    end = min(stop, position) if len(previous) == len(current) else position
+    for left in range(start, end, 128):
+        right = min(left + 128, end)
+        old = (
+            previous.segment(left, right)
+            if isinstance(previous, _ProofSplice)
+            else previous[left:right]
+        )
+        if old != current.segment(left, right):
+            return False
+    return True
 
 
 @contextmanager
@@ -315,6 +342,7 @@ def shared_replay(
     segmented_payload: bool | Literal["adaptive"] = False,
     timings: ReplayTimings | None = None,
     edited_prefix_words: int = 0,
+    compare_edited_prefix: bool = False,
     edited_prefix_placement: Literal[
         "last", "middle", "three_quarters", "rolling"
     ] = "last",
@@ -423,6 +451,19 @@ def shared_replay(
                     edit = edit.trim_seed_prefix()
                 if timings is not None:
                     timings.splice_ns += perf_counter_ns() - start_ns
+                cache = self.edited_prefix
+                preserve = False
+                if (
+                    compare_edited_prefix
+                    and cache is not None
+                    and (position := cache.position) is not None
+                    and start < position
+                ):
+                    if timings is not None:
+                        start_ns = perf_counter_ns()
+                    preserve = _matches_saved_prefix(base, edit, start, stop, position)
+                    if timings is not None:
+                        timings.prefix_compare_ns += perf_counter_ns() - start_ns
                 if segmented_payload:
                     if timings is not None:
                         start_ns = perf_counter_ns()
@@ -452,8 +493,11 @@ def shared_replay(
                     self._revision += 1
                     self._result = None
                 self.edit = edit
-                if self.edited_prefix is not None:
-                    self.edited_prefix.before_edit(start, len(steps))
+                if cache is not None:
+                    if preserve:
+                        cache.before_edit(start, len(steps), prefix_unchanged=True)
+                    else:
+                        cache.before_edit(start, len(steps))
                 return self._revision
 
         def commit(self, *, revision: int) -> None:

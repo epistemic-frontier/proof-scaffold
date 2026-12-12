@@ -832,3 +832,75 @@ def test_rolling_prefix_keeps_the_last_stack_that_fits(
         assert result.reused_steps == (64 if budget == 3 else 0)
         assert cache.restores == int(budget == 3)
         assert cache.copied_words == words
+
+
+@pytest.mark.parametrize("segments", [False, True])
+@pytest.mark.parametrize(
+    "change",
+    [
+        "repair",
+        "insert",
+        "delete",
+        "noop",
+        "different",
+        "shifted_tail",
+        "truncate",
+        "two_writes",
+    ],
+)
+def test_saved_stack_tracks_exact_prefix_of_each_revision(
+    monkeypatch: pytest.MonkeyPatch, segments: bool, change: str
+) -> None:
+    extension = os.environ.get("SKFD_RPN_EXPERIMENT")
+    if not extension:
+        pytest.skip("set SKFD_RPN_EXPERIMENT to the built prototype library")
+    monkeypatch.syspath_prepend(
+        str(Path(__file__).resolve().parents[2] / "benchmarks/project030/native")
+    )
+    adapter = import_module("shared_worker")
+    env = environment(
+        "$c t $. $v x $. fx $f t x $. a $a t x $. b $a t x $. theorem $p t x $= fx a b $."
+    )
+    failed = ("fx",) + ("b",) * 188 + ("missing",) + ("b",) * 10
+    if change == "shifted_tail":
+        failed = failed[:145] + ("a",) + failed[146:]
+    edits = {
+        "repair": [(32, 190, failed[32:189] + ("a",))],
+        "insert": [(64, 64, ("b",))],
+        "delete": [(64, 66, ())],
+        "noop": [(10, 11, ("b",))],
+        "different": [(149, 150, ("missing",))],
+        "shifted_tail": [(64, 64, ("b",))],
+        "truncate": [(10, 190, ())],
+        "two_writes": [(3, 4, ("missing",)), (3, 4, ("b",))],
+    }[change]
+    expected = failed
+    for start, stop, labels in edits:
+        expected = expected[:start] + labels + expected[stop:]
+    cold = ProofSession(env).start_attempt(reuse_prefix=False)
+    cold.replace_steps(0, len(env.proof), expected, revision=0)
+    oracle = cold.check()
+
+    session = ProofSession(env)
+    with adapter.checkpoint_image(session) as image, adapter.shared_replay(
+        Path(extension),
+        {env.target: image},
+        revisions="resume",
+        segmented_payload=segments,
+        edited_prefix_words=1024,
+        edited_prefix_placement="three_quarters",
+        compare_edited_prefix=True,
+    ):
+        attempt = session.start_attempt(reuse_suffix=True)
+        assert attempt.check().status == "accepted_locally"
+        revision = attempt.replace_steps(0, len(env.proof), failed, revision=0)
+        assert attempt.check().status == "rejected"
+        cache = getattr(attempt, "edited_prefix")
+        assert cache.position == 150
+        for start, stop, labels in edits:
+            revision = attempt.replace_steps(start, stop, labels, revision=revision)
+        keep = change in {"repair", "insert", "delete", "noop"}
+        assert cache.position == (150 if keep else None)
+        result = attempt.check()
+        assert (result.status, result.diagnostic) == (oracle.status, oracle.diagnostic)
+        assert cache.restores == int(keep)

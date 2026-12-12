@@ -91,6 +91,7 @@ impl<'a> Image<'a> {
 struct EditedPrefix {
     owner: Arc<()>,
     limit: usize,
+    midpoint: bool,
     words: Words,
     #[pyo3(get)]
     position: Option<usize>,
@@ -108,7 +109,12 @@ impl EditedPrefix {
             self.words.clear();
         }
         self.capture = if inserted >= 64 {
-            start.checked_add(inserted - 1)
+            let offset = if self.midpoint {
+                inserted / 2
+            } else {
+                inserted - 1
+            };
+            start.checked_add(offset)
         } else {
             None
         };
@@ -189,7 +195,8 @@ impl PackedKernel {
         })
     }
 
-    fn new_prefix_cache(&self, limit: usize) -> PyResult<EditedPrefix> {
+    #[pyo3(signature = (limit, *, midpoint=false))]
+    fn new_prefix_cache(&self, limit: usize, midpoint: bool) -> PyResult<EditedPrefix> {
         if !(1..=16384).contains(&limit) {
             return Err(PyValueError::new_err(
                 "expected a prefix budget of 1 to 16384 words",
@@ -198,6 +205,7 @@ impl PackedKernel {
         Ok(EditedPrefix {
             owner: self.owner.clone(),
             limit,
+            midpoint,
             words: Vec::new(),
             position: None,
             capture: None,

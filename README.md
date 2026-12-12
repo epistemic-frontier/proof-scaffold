@@ -5,6 +5,8 @@ A layered, sanity-checked scaffold for building **modular Metamath** artifacts.
 ProofScaffold treats **Python as the builder** (compiler/linker) and **Metamath as the verifier** (semantic authority).
 It follows a **Transient Monolith** strategy: build modular packages into IR (LIR), then concatenate them into an **ephemeral `.mm`** file for verification by one or more verifiers (e.g. `metamath-exe`, `mmverify`, `metamath-knife`).
 
+The development branch requires Python 3.11 or newer.
+
 Install: `pip install proof-scaffold`  
 Import: `import skfd`  
 CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)

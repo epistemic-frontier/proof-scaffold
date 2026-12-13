@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import subprocess
+import sys
+from io import StringIO
 from pathlib import Path
 
 import pytest
@@ -311,10 +314,103 @@ def test_reject_reordered_frame(tmp_path: Path) -> None:
         mmverify.MM().read(mmverify.toks(stream))
 
 
-def test_reject_duplicate_active_floating_type(tmp_path: Path) -> None:
-    path = tmp_path / "duplicate.mm"
-    _write_mm(path, "$c t u $. $v x $. fx $f t x $. ${ gx $f u x $. $}")
-    with path.open() as stream, pytest.raises(
-        mmverify.MMError, match="already defined"
-    ):
-        mmverify.MM().read(mmverify.toks(stream))
+@pytest.mark.parametrize("kind", ["t", "u"])
+def test_reject_duplicate_active_floating_type(kind: str) -> None:
+    text = "$c t u $. $v x $. fx $f t x $. ${ gx $f " + kind + " x $. $}"
+    with pytest.raises(mmverify.MMError, match="already defined"):
+        mmverify.MM().read(mmverify.toks(StringIO(text)))
+
+
+@pytest.mark.parametrize(
+    "statement", ["a $a t x $.", "e $e t x $. a $a t $.", "p $p t x $= old $."]
+)
+def test_statement_requires_active_floating(statement: str) -> None:
+    # x remains declared, but its only floating hypothesis has expired.
+    prefix = "$c t $. $v x $. ${ old $f t x $. $} "
+    with pytest.raises(mmverify.MMError, match=r"active \$f.*x"):
+        mmverify.MM().read(mmverify.toks(StringIO(prefix + statement)))
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("${ $v x $. fx $f t x $. $} a $a t x $.", "symbol.*x"),
+        ("$v x $. ${ $c x $. a $a t x $. $}", r"\$c.*outermost"),
+        ("$v x $. fx $f t x $. a $a x $.", "typecode"),
+        ("${ $v x $. $} $v y $. $d x y $.", r"\$d.*x"),
+        ("$v x $. $d x x $.", r"\$d.*distinct"),
+        ("$v x $. ${ $v x $. $}", "already defined"),
+        ("${ h $e t $. $} h $a t $.", "duplicate label.*h"),
+        ("th $p t $= unknown $.", "unknown.*label.*unknown"),
+        ("$} th $p t $= unknown $.", r"unexpected \$}"),
+        ("${ a $a t $.", r"unclosed \$\{"),
+    ],
+)
+def test_scope_errors(source: str, error: str) -> None:
+    with pytest.raises(mmverify.MMError, match=error):
+        mmverify.MM().read(mmverify.toks(StringIO("$c t $. " + source)))
+
+
+def test_disjoint_variables_do_not_need_types_until_used() -> None:
+    text = "$c t $. $v x y $. $d x y $. fx $f t x $. fy $f t y $. ax $a t x y $."
+    database = mmverify.MM()
+    database.read(mmverify.toks(StringIO(text)))
+    assert database.labels["ax"][1][0] == {("x", "y")}
+
+
+@pytest.mark.parametrize(
+    ("rules", "conclusion", "proof"),
+    [
+        ("$v x $. ${ old $f t x $. $} live $f t x $.", "t x", "old"),
+        ("$v x $. ${ old $f t x $. $} live $f t x $.", "t x", "( old ) A"),
+        ("${ old $e t $. $} live $e t $.", "t", "old"),
+        ("${ old $e t $. $} live $e t $.", "t", "( old ) A"),
+        ("${ old $e t $. $}", "t", "old"),
+    ],
+)
+def test_inactive_hypothesis_label(rules: str, conclusion: str, proof: str) -> None:
+    # A new hypothesis with the same formula cannot revive an old label.
+    # Even unused entries in a compressed label table must be in scope.
+    text = f"$c t $. {rules} th $p {conclusion} $= {proof} $."
+    with pytest.raises(mmverify.MMError, match="inactive.*old"):
+        mmverify.MM().read(mmverify.toks(StringIO(text)))
+
+
+@pytest.mark.parametrize("proof", ["live live consume", "( live consume ) AAB"])
+def test_discharge_hypotheses_and_reuse_local_variable(proof: str) -> None:
+    text = """
+    $c t $.
+    ${ $v x $. old $f t x $. h $e t x $. consume $a t $. $}
+    ${ $v x $. live $f t x $.
+       ${ result $p t $= PROOF $. $}
+    $}
+    final $p t $= result $.
+    """
+    database = mmverify.MM()
+    database.read(mmverify.toks(StringIO(text.replace("PROOF", proof))))
+    assert database.hypothesis_order["result"] == []
+    assert database.hypothesis_order["final"] == []
+
+
+@pytest.mark.parametrize(
+    ("source", "error"),
+    [
+        ("$v ph $. wph $f t ph $. ${ other $f t ph $. $}", "already defined"),
+        ("${ lost $e t $. $} th $p t $= lost $.", "inactive"),
+        ("$v x $. ${ vx $f t x $. $} th $p t x $= vx $.", "active $f"),
+        ("a $a t $. th $p t $= ( a ) A $.", ""),
+    ],
+)
+def test_mmverify_cli_scope(tmp_path: Path, source: str, error: str) -> None:
+    path = tmp_path / "scope.mm"
+    _write_mm(path, "$c t $. " + source)
+    script = Path(__file__).resolve().parents[2] / "verifier" / "mmverify.py"
+    for args in (["-m", "skfd.verifier.mmverify"], ["-I", str(script)]):
+        result = subprocess.run(
+            [sys.executable, *args, str(path)],
+            capture_output=True,
+            text=True,
+            cwd=tmp_path,
+        )
+        assert result.returncode == int(bool(error)), result.stderr
+        assert error in result.stderr

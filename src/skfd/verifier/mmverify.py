@@ -15,8 +15,10 @@ import argparse
 import collections
 import itertools
 import os.path
+import re
 import sys
 from collections.abc import Iterator, Sequence
+from typing import TextIO
 
 verbosity = 1
 
@@ -35,52 +37,71 @@ def vprint(vlevel, *args):
 
 
 class toks:
-    def __init__(self, lines):
+    def __init__(self, lines: TextIO) -> None:
         self.lines_buf = [lines]
-        self.tokbuf = []
-        self.imported_files = set()
+        self.tokbuf: list[str] = []
+        self.imported_files: set[str] = set()
+        self._resume: list[tuple[list[str], int]] = []
         self.line_num = 0
 
-    def read(self):
-        while self.tokbuf == []:
+    def read(self) -> str | None:
+        while not self.tokbuf:
+            if not self.lines_buf:
+                return None
             line = self.lines_buf[-1].readline()
-            self.line_num += 1
             if not line:
                 self.lines_buf.pop().close()
-                if not self.lines_buf:
+                if not self._resume:
                     return None
+                self.tokbuf, self.line_num = self._resume.pop()
             else:
+                self.line_num += 1
                 self.tokbuf = line.split()
                 self.tokbuf.reverse()
         return self.tokbuf.pop()
 
-    def readf(self):
+    def _skip_comment(self) -> None:
+        # Read raw tokens so an inclusion inside a comment stays inert.
+        while True:
+            tok = self.read()
+            if tok is None:
+                raise MMError("unclosed comment at end of file")
+            if tok == "$)":
+                return
+            if "$(" in tok or "$)" in tok:
+                raise MMError(f"unexpected comment delimiter in {tok!r}")
+
+    def _include_token(self) -> str:
+        while (tok := self.read()) == "$(":
+            self._skip_comment()
+        if tok is None:
+            raise MMError("unclosed inclusion at end of file")
+        return tok
+
+    def readf(self) -> str | None:
         tok = self.read()
         while tok == "$[":
-            filename = self.read()
-            endbracket = self.read()
-            if endbracket != "$]":
-                raise MMError("Incusion command not terminated")
+            filename = self._include_token()
+            if filename == "$]" or self._include_token() != "$]":
+                raise MMError("expected a filename followed by $] in inclusion")
             filename = os.path.realpath(filename)
             if filename not in self.imported_files:
+                # Resume the parent line only after the included file ends.
                 self.lines_buf.append(open(filename))
                 self.imported_files.add(filename)
+                self._resume.append((self.tokbuf, self.line_num))
+                self.tokbuf = []
+                self.line_num = 0
             tok = self.read()
         return tok
 
-    def readc(self):
-        while 1:
-            tok = self.readf()
-            if tok is None:
-                return None
-            if tok == "$(":
-                while tok != "$)":
-                    tok = self.read()
-            else:
-                return tok
+    def readc(self) -> str | None:
+        while (tok := self.readf()) == "$(":
+            self._skip_comment()
+        return tok
 
-    def readstat(self):
-        stat = []
+    def readstat(self) -> tuple[list[str], int]:
+        stat: list[str] = []
         start_line = self.line_num
         tok = self.readc()
         while tok != "$.":
@@ -222,21 +243,24 @@ class MM:
         essential = [list(expr) for _, k, expr in hypotheses if k == "$e"]
         self.labels[label] = (kind, (distinct, floating, essential, stat))
 
-    def read(self, toks):
+    def read(self, toks: toks) -> None:
         self.fs.push()
         label = None
         tok = toks.readc()
-        while tok not in (None, "$}"):
-            if tok == "$c":
-                if len(self.fs) > 1:
+        while tok is not None and tok != "$}":
+            if tok in ("$c", "$v"):
+                if tok == "$c" and len(self.fs) > 1:
                     raise MMError("$c is allowed only in the outermost scope")
                 stat, _ = toks.readstat()
-                for tok in stat:
-                    self.fs.add_c(tok)
-            elif tok == "$v":
-                stat, _ = toks.readstat()
-                for tok in stat:
-                    self.fs.add_v(tok)
+                if not stat:
+                    raise MMError(f"empty {tok} declaration")
+                declare = self.fs.add_c if tok == "$c" else self.fs.add_v
+                for symbol in stat:
+                    if "$" in symbol:
+                        raise MMError(
+                            f"unexpected token {symbol!r} in {tok} declaration"
+                        )
+                    declare(symbol)
             elif tok == "$f":
                 stat, _ = toks.readstat()
                 if not label:
@@ -290,12 +314,16 @@ class MM:
             elif tok == "${":
                 self.read(toks)
             elif tok[0] != "$":
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", tok):
+                    raise MMError(f"invalid label: {tok}")
                 if tok in self.labels:
                     raise MMError(f"duplicate label: {tok}")
                 label = tok
             else:
-                print("tok:", tok)
+                raise MMError(f"unexpected directive: {tok}")
             tok = toks.readc()
+            if label is not None and tok not in ("$f", "$e", "$a", "$p"):
+                raise MMError(f"expected $f, $e, $a or $p after label {label}")
         if tok == "$}" and len(self.fs) == 1:
             raise MMError("unexpected $}")
         if tok is None and len(self.fs) > 1:

@@ -64,14 +64,14 @@ wph $f wff ph $.
 wps $f wff ps $. 
 $d ph ps $. 
 ax1 $a wff ( ph -> ps ) $. 
-# violate disjoint by substituting same var
+$( Violate the disjoint restriction by substituting the same variable. $)
 th1 $p wff ( ph -> ph ) $= wph wph ax1 $. 
 """,
     )
 
     mm = mmverify.MM()
     with mm_file.open() as f:
-        with pytest.raises(mmverify.MMError):
+        with pytest.raises(mmverify.MMError, match="disjoint violation"):
             mm.read(mmverify.toks(f))
 
 
@@ -100,6 +100,78 @@ th1 $p wff ph $= wph ax1 $.
         t = mmverify.toks(f)
         mm.read(t)
     assert len(t.imported_files) == 1
+
+
+def test_nested_includes_resume_each_line_in_order(tmp_path: Path) -> None:
+    inner = tmp_path / "inner.mm"
+    outer = tmp_path / "outer.mm"
+    _write_mm(inner, "$c t $. ax $a t $.")
+    _write_mm(outer, f"$[ {inner} $] mid $p t $= ax $.")
+    source = f"$[ {outer} $] $[ {inner} $] th $p t $= mid $."
+    database = mmverify.MM()
+    database.read(mmverify.toks(StringIO(source)))
+    assert list(database.labels) == ["ax", "mid", "th"]
+
+
+def test_include_restores_proof_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    inc = tmp_path / "inc.mm"
+    _write_mm(inc, "$c t u $.\nax $a t $.")
+    source = f"$( parent $)\n$[ {inc} $]\nth $p u $= ax $."
+    with pytest.raises(mmverify.MMError, match="assertion proved"):
+        mmverify.MM().read(mmverify.toks(StringIO(source)))
+    assert "?Error at line 3:" in capsys.readouterr().err
+
+
+def test_comments_in_include_do_not_expand_files(tmp_path: Path) -> None:
+    inc = tmp_path / "inc.mm"
+    _write_mm(inc, "$c t $. ax $a t $.")
+    source = f"$[ $( $[ missing.mm $] $) {inc} $( after $) $]\nth $p t $= ax $."
+    database = mmverify.MM()
+    database.read(mmverify.toks(StringIO(source)))
+    assert "th" in database.labels
+
+
+@pytest.mark.parametrize(
+    "source", ["$( unfinished", "$[ $( unfinished", "$( $( nested $) $)"]
+)
+def test_malformed_comments_raise_mmerror(source: str) -> None:
+    with pytest.raises(mmverify.MMError, match="comment"):
+        mmverify.MM().read(mmverify.toks(StringIO(source)))
+
+
+@pytest.mark.parametrize("label", ["bad!", "a:b", "label$", "é"])
+def test_reject_illegal_labels(label: str) -> None:
+    with pytest.raises(mmverify.MMError, match="label"):
+        mmverify.MM().read(mmverify.toks(StringIO(f"$c t $. {label} $a t $.")))
+
+
+def test_legal_label_and_comment_before_statement() -> None:
+    source = "$c t $. ax_1-a.b $( $[ missing.mm $] $) $a t $. th $p t $= ax_1-a.b $."
+    database = mmverify.MM()
+    database.read(mmverify.toks(StringIO(source)))
+    assert "th" in database.labels
+
+
+@pytest.mark.parametrize("source", ["$q", "$)", "$]", "$c t $q $.", "$v x $q $."])
+def test_reject_unexpected_directives(source: str) -> None:
+    with pytest.raises(mmverify.MMError, match="unexpected"):
+        mmverify.MM().read(mmverify.toks(StringIO(source)))
+
+
+@pytest.mark.parametrize("source", ["$c $.", "$v $( empty $) $."])
+def test_reject_empty_declarations(source: str) -> None:
+    with pytest.raises(mmverify.MMError, match="empty"):
+        mmverify.MM().read(mmverify.toks(StringIO(source)))
+
+
+@pytest.mark.parametrize(
+    "source", ["lost", "${ lost $}", "lost next $a t $.", "lost $v x $.", "lost ${ $}"]
+)
+def test_reject_orphan_labels(source: str) -> None:
+    with pytest.raises(mmverify.MMError, match="label.*lost"):
+        mmverify.MM().read(mmverify.toks(StringIO("$c t $. " + source)))
 
 
 def test_mmverify_include_not_terminated_raises(tmp_path: Path) -> None:

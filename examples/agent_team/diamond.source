@@ -1,0 +1,40 @@
+$( Two derived rules and a consumer in the implicational calculus.
+   The initial proofs use two admissible legacy inference rules. $)
+$c wff |- ( -> ) $.
+$v p q r s $.
+wp $f wff p $.
+wq $f wff q $.
+wr $f wff r $.
+ws $f wff s $.
+wi $a wff ( p -> q ) $.
+ax-1 $a |- ( p -> ( q -> p ) ) $.
+ax-2 $a |- ( ( p -> ( q -> r ) ) -> ( ( p -> q ) -> ( p -> r ) ) ) $.
+${ mp.1 $e |- p $.
+   mp.2 $e |- ( p -> q ) $.
+   mp $a |- q $.
+$}
+${ lift.1 $e |- ( q -> r ) $.
+   old-lift $a |- ( ( p -> q ) -> ( p -> r ) ) $.
+$}
+${ dist.1 $e |- ( p -> ( q -> r ) ) $.
+   old-dist $a |- ( ( p -> q ) -> ( p -> r ) ) $.
+$}
+
+${ syl.1 $e |- ( p -> q ) $.
+   syl.2 $e |- ( q -> r ) $.
+   syl $p |- ( p -> r ) $=
+     wp wq wi wp wr wi syl.1 wp wq wr syl.2 old-lift mp $.
+$}
+${ mpd.1 $e |- ( p -> q ) $.
+   mpd.2 $e |- ( p -> ( q -> r ) ) $.
+   mpd $p |- ( p -> r ) $=
+     wp wq wi wp wr wi mpd.1 wp wq wr mpd.2 old-dist mp $.
+$}
+${ diamond.1 $e |- ( p -> q ) $.
+   diamond.2 $e |- ( p -> r ) $.
+   diamond.3 $e |- ( q -> ( r -> s ) ) $.
+   diamond $p |- ( p -> s ) $=
+     wp wr wi wp ws wi diamond.2 wp wr ws
+     wp wq wi wp wr ws wi wi diamond.1
+     wp wq wr ws wi diamond.3 old-lift mp old-dist mp $.
+$}

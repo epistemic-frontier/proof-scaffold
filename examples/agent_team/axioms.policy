@@ -1,0 +1,12 @@
+$( Syntax, Hilbert axioms, detachment and two legacy rules. $)
+$c wff |- ( -> ) $.
+$v a b c $.
+fa $f wff a $.
+fb $f wff b $.
+fc $f wff c $.
+wi $a wff ( a -> b ) $.
+ax-1 $a |- ( a -> ( b -> a ) ) $.
+ax-2 $a |- ( ( a -> ( b -> c ) ) -> ( ( a -> b ) -> ( a -> c ) ) ) $.
+${ premise $e |- a $. arrow $e |- ( a -> b ) $. mp $a |- b $. $}
+${ arrow2 $e |- ( b -> c ) $. old-lift $a |- ( ( a -> b ) -> ( a -> c ) ) $. $}
+${ nested $e |- ( a -> ( b -> c ) ) $. old-dist $a |- ( ( a -> b ) -> ( a -> c ) ) $. $}

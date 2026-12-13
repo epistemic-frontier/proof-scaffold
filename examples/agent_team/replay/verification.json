@@ -1,0 +1,40 @@
+{
+  "artifact_bytes": 1045,
+  "artifact_sha256": "abd6e550a4c14d24d7c8ee2c61b5cb71c95509748c86282ef04e2a66b62d3e13",
+  "audit": {
+    "approved_axioms_sha256": "83bf12f5fec508c401a8085ec6f83c931c9202f6fe7bf37845382cb854e1a382",
+    "axiom_frames": 6,
+    "expected_exports_sha256": "cd87d14d1de1f4f78acb291c4e2c47a90d6ad51ab40af17e608921bbdbdf0a1d",
+    "export_frames": 3,
+    "forbidden_dependencies": {
+      "diamond": [
+        "old-dist",
+        "old-lift"
+      ],
+      "mpd": [
+        "old-dist",
+        "old-lift"
+      ],
+      "syl": [
+        "old-dist",
+        "old-lift"
+      ]
+    }
+  },
+  "base_sha256": "42c6698f75a148fca6fa37f7f46ec8fdf7aebb12f8c38e42b09287ee3922a2fc",
+  "cold_rebuild_sha256": "abd6e550a4c14d24d7c8ee2c61b5cb71c95509748c86282ef04e2a66b62d3e13",
+  "committed_edits_sha256": "89f6417a10d730b9ef8f75914d436033124972345e9028745a0ff1404da0f39d",
+  "encoding": "normal",
+  "python_version": "3.12.16",
+  "schema": "proof-scaffold.workspace-verification.v1",
+  "verifiers": {
+    "knife": {
+      "returncode": 0,
+      "sha256": "43b2302accb24131de0f34a036ae2d9f55f99a37c2115b3759a5cb63ec0ac023"
+    },
+    "mmverify": {
+      "returncode": 0,
+      "sha256": "6a6512f3c0a043c9507510e13b87e517e431eab4f7c76587ce5efe5b35636911"
+    }
+  }
+}

@@ -100,6 +100,10 @@ This copies `proofscaffold-prove` and its reference pages into `.agents/skills/`
 
 The skill covers single-author rule application, worker replies and independent final review. Dispatch and integration also require the project's metamath-knife executable. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
 
+## Coordinate a proof team
+
+Use the [three-author implication example](examples/agent_team/README.md) to replace two lemmas and their caller in parallel. The host can use its own workers or start separate Codex CLI sessions. Each author receives one verified contract. A coordinator checks the replies, retries rejected candidates within a budget and integrates the selected bytes in the task's commit order. The example includes a separate offline replay.
+
 ## Example: a tiny proof script
 
 ```python

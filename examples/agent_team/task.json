@@ -1,0 +1,28 @@
+{
+  "schema": "skfd.agent-task.v1",
+  "base": "diamond.source",
+  "base_sha256": "42c6698f75a148fca6fa37f7f46ec8fdf7aebb12f8c38e42b09287ee3922a2fc",
+  "approved_axioms": "axioms.policy",
+  "expected_exports": "exports.policy",
+  "targets": {
+    "syl": ["wi", "ax-1", "ax-2", "mp"],
+    "mpd": ["wi", "ax-2", "mp"],
+    "diamond": ["wi", "syl", "mpd"]
+  },
+  "commit_order": ["syl", "mpd", "diamond"],
+  "required_references": {
+    "syl": ["ax-1", "ax-2", "mp"],
+    "mpd": ["ax-2", "mp"],
+    "diamond": ["syl", "mpd"]
+  },
+  "forbidden_references": {
+    "syl": ["old-lift"],
+    "mpd": ["old-dist"],
+    "diamond": ["old-lift", "old-dist"]
+  },
+  "final_forbidden_dependencies": {
+    "syl": ["old-lift", "old-dist"],
+    "mpd": ["old-lift", "old-dist"],
+    "diamond": ["old-lift", "old-dist"]
+  }
+}

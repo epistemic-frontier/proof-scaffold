@@ -1,0 +1,20 @@
+$( Public inference rules, in mandatory hypothesis order. $)
+$c wff |- ( -> ) $.
+$v a b c d $.
+fa $f wff a $.
+fb $f wff b $.
+fc $f wff c $.
+fd $f wff d $.
+${ first $e |- ( a -> b ) $.
+   second $e |- ( b -> c ) $.
+   syl $a |- ( a -> c ) $.
+$}
+${ antecedent $e |- ( a -> b ) $.
+   implication $e |- ( a -> ( b -> c ) ) $.
+   mpd $a |- ( a -> c ) $.
+$}
+${ left $e |- ( a -> b ) $.
+   right $e |- ( a -> c ) $.
+   combine $e |- ( b -> ( c -> d ) ) $.
+   diamond $a |- ( a -> d ) $.
+$}

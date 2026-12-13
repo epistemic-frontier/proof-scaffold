@@ -1,0 +1,33 @@
+{
+  "assignments": [
+    {
+      "attempt": 1,
+      "packet_sha256": "be6221a4bc252f8ea337c2dac7e15dfeb3994fb77f167fc452d8f33217e3b9cd",
+      "request": "b50b325736fa433ca9258d357d4ee612",
+      "response_sha256": "cf66e295c297526628582df28d259a4cb90b00b7a23a6f78285a6a44a58d9fd3",
+      "target": "syl",
+      "worker_id": "/root/syl"
+    },
+    {
+      "attempt": 1,
+      "packet_sha256": "9550e8f51adff03cd744962adabb25cb6c201e280556b55869480df8f2125d1d",
+      "request": "8caf37974919407995b28c175c7f4a1e",
+      "response_sha256": "c428a7f975328650eeb3aba9e0cfb1574284ac1a7dfd950cc31a087bacbfb824",
+      "target": "mpd",
+      "worker_id": "/root/mpd"
+    },
+    {
+      "attempt": 1,
+      "packet_sha256": "f918db97475e03f49c2eb0001c11f80ead2615a6aa5765b1ea503ece81fbe09f",
+      "request": "2380e60608d744449cb29d81a0cdb639",
+      "response_sha256": "222b4e918c169d9cfff79acddb91415adde048cbe2c4be6649e8904446289d2b",
+      "target": "diamond",
+      "worker_id": "/root/diamond"
+    }
+  ],
+  "events_sha256": "539838f2c2002ad9b49556ab8ffd6dcb9e7bc164e319176cc14899137a0df526",
+  "handoff_sha256": "a2cf333c745d6e4cc606404fdf00872932049066e5edf09183d732e2ca7514c0",
+  "schema": "skfd.agent-team.v1",
+  "task_sha256": "3bba60b4548cfd2e3867a172e9dd088fc8f7bcfee7bdd16a0eee0a43b4c40ffd",
+  "transport": "host"
+}

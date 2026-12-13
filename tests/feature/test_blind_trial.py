@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from benchmarks.project030 import blind_audit
 from benchmarks.project030 import blind_trial as trial
 
 
@@ -78,8 +80,6 @@ def test_holdout_alone_cannot_change_freeze(initial: Path, knife: Path) -> None:
 
 
 def test_prediction_and_controls_without_key(initial: Path, knife: Path) -> None:
-    from benchmarks.project030 import blind_audit
-
     for name in ("freeze", "B", "prediction"):
         shutil.copy(trial.TRIAL / f"{name}.json", initial)
     out = initial.parent / "audit"
@@ -106,7 +106,7 @@ def test_prediction_and_controls_without_key(initial: Path, knife: Path) -> None
         folder = out / f"alternative-{i}/final"
         data = (folder / "artifact.mm").read_bytes()
         record = json.loads((folder / "verification.json").read_bytes())
-        assert trial.d._sha(data) == record["cold_rebuild_sha256"]
+        assert hashlib.sha256(data).hexdigest() == record["cold_rebuild_sha256"]
         assert record["audit"]["export_frames"] == 2
         assert record["audit"]["axiom_frames"] == 4
         assert {k: v["returncode"] for k, v in record["verifiers"].items()} == {
@@ -117,3 +117,44 @@ def test_prediction_and_controls_without_key(initial: Path, knife: Path) -> None
             sum(len(p.split(b"$.", 1)[0].split()) for p in data.split(b"$=")[1:])
             == cost
         )
+
+
+@pytest.mark.parametrize("name", ["A", "B", "key"])
+def test_each_opening_is_independently_bound(name: str, tmp_path: Path) -> None:
+    shutil.copy(trial.TRIAL / "commitment.json", tmp_path)
+    path = tmp_path / f"{name}.json"
+    data = json.loads((trial.TRIAL / path.name).read_bytes())
+    data["nonce"] = "0" * 64
+    path.write_text(json.dumps(data, sort_keys=True, separators=(",", ":")))
+    with pytest.raises(ValueError, match="wrong opening"):
+        trial._open(tmp_path, name)
+
+
+@pytest.mark.parametrize(
+    "word", ["23S@S@@2@", "23S@S@@", "21@3@", "23@1@", "234@@", "@"]
+)
+def test_reject_invalid_reference_proofs(word: str) -> None:
+    with pytest.raises(ValueError):
+        blind_audit._reference(trial.Question.load(trial.TRIAL, "A"), word)
+
+
+def test_key_replay_and_primary_outcome(tmp_path: Path, knife: Path) -> None:
+    out = tmp_path / "replay"
+    blind_audit.run(out, knife, reveal=True)
+    trial._match(trial.TRIAL, out, "reveal.json")
+    report = json.loads((out / "reveal.json").read_bytes())
+    assert report["challenge_valid"]
+    assert report["primary_outcome"] == "no_transfer"
+    assert report["identical_expansions"] == ["alternative-1", "alternative-2"]
+    evidence = json.loads((out / "reference-verification.json").read_bytes())
+    assert evidence["cold_rebuild_sha256"] == report["reference_sha256"]
+    assert evidence["audit"]["axiom_frames"] == 4
+    assert evidence["audit"]["export_frames"] == 2
+    assert {k: v["returncode"] for k, v in evidence["verifiers"].items()} == {
+        "knife": 0,
+        "mmverify": 0,
+    }
+    for name in report["identical_expansions"]:
+        assert (out / name / "inline.mm").read_bytes() == (
+            out / "reference.mm"
+        ).read_bytes()

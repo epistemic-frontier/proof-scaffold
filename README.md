@@ -15,17 +15,22 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
-## Optional native checker (0.0.15 release candidate)
+## Changes in 0.0.16
+
+- Both mmverify entry points now enforce hypothesis and variable scope consistently. Proofs that cite expired hypotheses or use variables without an active type declaration are rejected.
+- The bundled verifier processes included files before resuming the parent line, preserves the parent's line numbers, and accepts comments around an included filename.
+- Malformed comments, invalid labels, unknown directives, empty declarations, and labels without a statement now produce explicit verification errors.
+
+## Optional native checker
 
 On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
 3.11–3.15, the optional companion wheel installs alongside the core package:
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.0.15'
+python -m pip install 'proof-scaffold[native]==0.0.16'
 ```
 
-This command resolves from PyPI after publication. From a checkout, use
-`uv sync --extra native` to build the companion locally with Cargo.
+From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
 For other platforms use `pip install proof-scaffold`.
 
 `ProofSession` and `check-stream` automatically use the packed checker for

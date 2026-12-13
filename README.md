@@ -329,6 +329,7 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for development workflow and contribu
 
 Start here:
 
+* [Project 031 · Proof engineering and program verification](projects/031-program-verification-boundary.en.md) ([中文](projects/031-program-verification-boundary.zh.md)) — how downstream projects use ProofScaffold and own their application claims.
 * `projects/009-logic_driver.md` — driver design, IR, and the Transient Monolith strategy.
 * `examples/` — minimal and larger proof examples.
 * `src/skfd/` — core toolchain implementation.

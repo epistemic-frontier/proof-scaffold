@@ -1,0 +1,63 @@
+{
+  "A": {
+    "countermodels_true_atoms": {
+      "1": [
+        "p",
+        "s"
+      ],
+      "2": [
+        "s"
+      ],
+      "3": [
+        "p",
+        "q",
+        "s"
+      ]
+    },
+    "plans": {
+      "automatic_plus_mp": 1,
+      "frozen_plus_mp": 1,
+      "full": 1,
+      "mp": 0,
+      "pilot_plus_mp": 0,
+      "remove_from_frozen": {
+        "h1": 0
+      }
+    },
+    "steps": [
+      "cut-xySaSaa ( ( p -> q ) -> r )",
+      "mp ( s -> t )"
+    ],
+    "tree": [
+      "mp",
+      [
+        "h1",
+        2,
+        3
+      ],
+      1
+    ]
+  },
+  "automatic": [
+    "cut-xySaSaa"
+  ],
+  "inputs": {
+    "A.json": "10e62780c1e53dff530031780bdda477849139954d5f32a80e7451e3e58f2f40",
+    "commitment.json": "1e01faeb48d903b3e31bc0a28ccf27f2a2ec804bd85a73a7a96713bbe5144efa",
+    "planner.json": "7a2002701abae5cc6fe694df449e4d29817963ff08fc453e5128c9355bfaa5b5",
+    "proofs.json": "86d258b9c889161bf0a21e6880df4c0e07fe6fe8b1f69a3b7c22219d3992fd1a"
+  },
+  "lemmas": {
+    "h1": "cut-xySaSaa"
+  },
+  "proofs": {
+    "caller_labels": {
+      "A": 16
+    },
+    "helper_labels": 55,
+    "inline_labels": 65,
+    "inline_sha256": "637e712a844390af59536b09a42651e0e36ec73edaab0af791caceb65f56a662",
+    "modular_including_helpers": 71,
+    "modular_sha256": "93fbabbdefb75380c14437c268607282d907c1b3890703a506416f9d60971960"
+  }
+}

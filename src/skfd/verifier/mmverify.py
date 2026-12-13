@@ -92,12 +92,13 @@ class toks:
 
 
 class Frame:
-    def __init__(self):
-        self.c = set()
-        self.v = set()
-        self.d = set()
-        self.hypotheses = []
-        self.f_labels = {}
+    def __init__(self) -> None:
+        self.c: set[str] = set()
+        self.v: set[str] = set()
+        self.d: set[tuple[str, str]] = set()
+        # Insertion order gives the mandatory proof order, keys identify scope.
+        self.hypotheses: dict[str, tuple[str, tuple[str, ...]]] = {}
+        self.f_labels: dict[str, str] = {}
 
 
 class FrameStack(list):
@@ -112,30 +113,35 @@ class FrameStack(list):
             raise MMError("const already defined as var in scope")
         frame.c.add(tok)
 
-    def add_v(self, tok):
+    def add_v(self, tok: str) -> None:
         frame = self[-1]
-        if tok in frame.v:
+        if self.lookup_v(tok):
             raise MMError("var already defined in scope")
-        if tok in frame.c:
+        if self.lookup_c(tok):
             raise MMError("var already defined as const in scope")
         frame.v.add(tok)
 
-    def add_f(self, var, kind, label):
+    def add_f(self, var: str, kind: str, label: str) -> None:
         if not self.lookup_v(var):
             raise MMError(f"var in $f not defined: {var}")
         if not self.lookup_c(kind):
             raise MMError(f"const in $f not defined {kind}")
         frame = self[-1]
         if any(var in fr.f_labels for fr in self):
-            raise MMError("var in $f already defined in scope")
-        frame.hypotheses.append((label, "$f", (kind, var)))
+            raise MMError(f"var in $f already defined in scope: {var} ({label})")
+        frame.hypotheses[label] = ("$f", (kind, var))
         frame.f_labels[var] = label
 
-    def add_e(self, stat, label):
+    def add_e(self, stat: list[str], label: str) -> None:
         frame = self[-1]
-        frame.hypotheses.append((label, "$e", tuple(stat)))
+        frame.hypotheses[label] = ("$e", tuple(stat))
 
-    def add_d(self, stat):
+    def add_d(self, stat: list[str]) -> None:
+        if len(stat) < 2 or len(set(stat)) != len(stat):
+            raise MMError("$d requires at least two distinct variables without repeats")
+        for var in stat:
+            if not self.lookup_v(var):
+                raise MMError(f"$d requires an active variable: {var}")
         frame = self[-1]
         frame.d.update(
             ((min(x, y), max(x, y)) for x, y in itertools.product(stat, stat) if x != y)
@@ -158,9 +164,25 @@ class FrameStack(list):
     def lookup_d(self, x, y):
         return any((min(x, y), max(x, y)) in fr.d for fr in reversed(self))
 
+    def check_statement(self, label: str, stat: list[str]) -> None:
+        if not stat or not self.lookup_c(stat[0]):
+            raise MMError(f"{label}: expected an active constant as typecode")
+        for symbol in dict.fromkeys(stat[1:]):
+            if self.lookup_c(symbol):
+                continue
+            if not self.lookup_v(symbol):
+                raise MMError(f"{label}: undeclared or inactive symbol {symbol}")
+            try:
+                self.lookup_f(symbol)
+            except MMKeyError:
+                raise MMError(f"{label}: no active $f for variable {symbol}") from None
+
     def assertion_frame(self, stat):
         e_hyps = (
-            formula for fr in self for _, kind, formula in fr.hypotheses if kind == "$e"
+            formula
+            for fr in self
+            for kind, formula in fr.hypotheses.values()
+            if kind == "$e"
         )
         mand_vars = {
             tok
@@ -176,10 +198,10 @@ class FrameStack(list):
         }
 
         hypotheses = [
-            h
+            (label, kind, formula)
             for frame in self
-            for h in frame.hypotheses
-            if h[1] == "$e" or h[2][1] in mand_vars
+            for label, (kind, formula) in frame.hypotheses.items()
+            if kind == "$e" or formula[1] in mand_vars
         ]
         return dvs, hypotheses
 
@@ -206,6 +228,8 @@ class MM:
         tok = toks.readc()
         while tok not in (None, "$}"):
             if tok == "$c":
+                if len(self.fs) > 1:
+                    raise MMError("$c is allowed only in the outermost scope")
                 stat, _ = toks.readstat()
                 for tok in stat:
                     self.fs.add_c(tok)
@@ -227,12 +251,14 @@ class MM:
                 stat, _ = toks.readstat()
                 if not label:
                     raise MMError("$a must have label")
+                self.fs.check_statement(label, stat)
                 self.record_assertion(label, "$a", stat)
                 label = None
             elif tok == "$e":
                 stat, _ = toks.readstat()
                 if not label:
                     raise MMError("$e must have label")
+                self.fs.check_statement(label, stat)
                 self.fs.add_e(stat, label)
                 self.labels[label] = ("$e", stat)
                 label = None
@@ -249,6 +275,7 @@ class MM:
                     raise MMError("$p must contain proof after $=") from None
                 vprint(1, "verifying", label)
                 try:
+                    self.fs.check_statement(label, stat)
                     self.verify(label, stat, proof)
                 except MMError as e:
                     # Enrich error with line number
@@ -263,10 +290,16 @@ class MM:
             elif tok == "${":
                 self.read(toks)
             elif tok[0] != "$":
+                if tok in self.labels:
+                    raise MMError(f"duplicate label: {tok}")
                 label = tok
             else:
                 print("tok:", tok)
             tok = toks.readc()
+        if tok == "$}" and len(self.fs) == 1:
+            raise MMError("unexpected $}")
+        if tok is None and len(self.fs) > 1:
+            raise MMError("unclosed ${")
         self.fs.pop()
 
     def apply_subst(
@@ -288,6 +321,15 @@ class MM:
                 vars.append(x)
         return vars
 
+    def check_proof_label(self, label: str) -> None:
+        # Assertions retain their recorded frames. Only hypotheses expire.
+        if label not in self.labels:
+            raise MMError(f"unknown proof label: {label}")
+        if self.labels[label][0] in ("$e", "$f") and not any(
+            label in frame.hypotheses for frame in reversed(self.fs)
+        ):
+            raise MMError(f"inactive hypothesis: {label}")
+
     def compressed_steps(
         self, stat: list[str], proof: list[str]
     ) -> Iterator[str | int | None]:
@@ -301,11 +343,9 @@ class MM:
         labels = [label for label, _, _ in hypotheses]
         mandatory = set(labels)
         for label in proof[1:end]:
-            if label not in self.labels or label in mandatory:
+            self.check_proof_label(label)
+            if label in mandatory:
                 raise MMError(f"invalid compressed label: {label}")
-            kind, data = self.labels[label]
-            if kind == "$e" or (kind == "$f" and self.fs.lookup_f(data[1]) != label):
-                raise MMError(f"inactive or mandatory hypothesis: {label}")
             labels.append(label)
 
         prefix = 0
@@ -344,7 +384,8 @@ class MM:
             raise MMError("empty proof")
         stack: list[tuple[str, ...]] = []
         saved: list[tuple[str, ...]] = []
-        steps = self.compressed_steps(stat, proof) if proof[0] == "(" else proof
+        compressed = proof[0] == "("
+        steps = self.compressed_steps(stat, proof) if compressed else proof
         for label in steps:
             if label is None:
                 saved.append(stack[-1])
@@ -352,6 +393,8 @@ class MM:
             if isinstance(label, int):
                 stack.append(saved[label])
                 continue
+            if not compressed:
+                self.check_proof_label(label)
             steptyp, stepdat = self.labels[label]
             vprint(10, label, ":", self.labels[label])
 

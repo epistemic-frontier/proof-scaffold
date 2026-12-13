@@ -1,0 +1,10 @@
+$( The only approved declarations for the implication experiment. $)
+$c wff |- ( -> ) $.
+$v a b c $.
+fa $f wff a $.
+fb $f wff b $.
+fc $f wff c $.
+wi $a wff ( a -> b ) $.
+ax-1 $a |- ( a -> ( b -> a ) ) $.
+ax-2 $a |- ( ( a -> ( b -> c ) ) -> ( ( a -> b ) -> ( a -> c ) ) ) $.
+${ premise $e |- a $. arrow $e |- ( a -> b ) $. mp $a |- b $. $}

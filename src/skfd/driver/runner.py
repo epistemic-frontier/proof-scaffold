@@ -145,6 +145,12 @@ class DriverRunner:
             self.deps_graph[name] = list(manifest.dependencies)
             for dep in manifest.dependencies:
                 self._resolve_dependency(dep)
+                expected = manifest.dependency_sha256.get(dep)
+                selected = self.installed.get(dep)
+                if expected is not None and (
+                    selected is None or selected[1].sha256 != expected
+                ):
+                    raise ValueError(f"{name} requires {dep} with payload SHA-256 {expected}")
             return
 
         pyproject = project_root / "pyproject.toml"

@@ -15,9 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
-import tomllib
-
 from .mm import collect
+from .project import read_project, wheel_project
 from .store import NAME, Manifest, digest, pin_differences, roots, validate_name
 
 
@@ -187,6 +186,7 @@ def install(args: argparse.Namespace) -> int:
         revision = "local"
         reqs: list[str] = []
         explicit: list[str] | None = None
+        pins: dict[str, str] = {}
         suggested = ""
         entry = args.entry
         github = source.startswith(("github:", "https://github.com/"))
@@ -214,23 +214,20 @@ def install(args: argparse.Namespace) -> int:
             else:
                 if src.resolve() == parent:
                     raise ValueError("Install target must differ from source")
+                project = read_project(src)
+                if project is not None:
+                    suggested = project.name
+                    reqs = project.requires_dist
+                    explicit = project.imports
+                    if not entry or entry == project.entry:
+                        entry = project.entry or entry
+                        pins = project.pins
                 if args.kind == "mm" or (entry and entry.endswith(".mm")):
                     chosen = _entry(src, entry, "mm")
                     entry = chosen.relative_to(src).as_posix()
                     edges = collect(chosen, src, folder)
                 else:
                     _copy(src, folder)
-            project = folder / "pyproject.toml"
-            if project.is_file() and not project.is_symlink():
-                data = tomllib.loads(project.read_text(encoding="utf-8"))
-                metadata = data.get("project", {})
-                suggested = metadata.get("name", "")
-                reqs = metadata.get("dependencies", [])
-                explicit = (
-                    data.get("tool", {}).get("skfd", {}).get("build-dependencies")
-                )
-                if explicit is not None and not isinstance(explicit, list):
-                    raise ValueError("Invalid tool.skfd.build-dependencies")
         else:
             if (
                 not source.startswith("pypi:")
@@ -242,6 +239,18 @@ def install(args: argparse.Namespace) -> int:
             spec = str(local) if wheel else source.removeprefix("pypi:")
             suggested, revision, reqs = _wheel(spec, folder, args.index_url)
             source = "wheel:" + local.name if wheel else "pypi:" + suggested
+            packaged = wheel_project(folder, suggested) if not entry else None
+            if packaged:
+                base, project = packaged
+                chosen = _entry(base, project.entry, "mm")
+                entry = chosen.relative_to(base).as_posix()
+                explicit, pins = project.imports, project.pins
+                # Peel off the distribution folder so source and wheel have
+                # identical proof payloads, including relative include paths.
+                trimmed = work / "closure"
+                edges = collect(chosen, base, trimmed)
+                shutil.rmtree(folder)
+                trimmed.rename(folder)
         file = _entry(folder, entry, args.kind)
         if file.suffix == ".mm" and edges is None:
             # Wheels and auto-detected directories use the same include closure.
@@ -276,6 +285,8 @@ def install(args: argparse.Namespace) -> int:
             )
         )
         deps = list(dict.fromkeys(validate_name(n) for n in dependencies))
+        if not pins.keys() <= set(deps):
+            raise ValueError("Cannot omit a pinned proof dependency")
         foundation = args.foundation or name.replace("_", "-") == "metamath-prelude"
         if name in deps or (foundation and deps):
             raise ValueError(
@@ -293,6 +304,7 @@ def install(args: argparse.Namespace) -> int:
             reqs,
             tree,
             edges or [],
+            dependency_sha256=pins,
         )
         manifest.write(stage)
         directory = parent / name

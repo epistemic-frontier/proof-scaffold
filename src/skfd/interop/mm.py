@@ -49,7 +49,7 @@ class _Tokens(toks):
 
 
 @dataclass
-class _Includes:
+class IncludeGraph:
     root: Path
     seen: set[Path] = field(default_factory=set)
     active: list[Path] = field(default_factory=list)
@@ -81,8 +81,8 @@ class _Includes:
         raise ValueError(f"{parent}:{line}: missing inclusion {filename!r}")
 
 
-def _statements(
-    path: Path, graph: _Includes
+def iter_statements(
+    path: Path, graph: IncludeGraph
 ) -> Iterator[tuple[Path, int, str, str, list[str]]]:
     if path in graph.active:
         chain = " -> ".join(graph.relative(p) for p in [*graph.active, path])
@@ -99,7 +99,7 @@ def _statements(
                 filename = tokens.readc()
                 if not filename or "$" in filename or tokens.readc() != "$]":
                     raise ValueError(f"{path}:{line}: invalid inclusion")
-                yield from _statements(graph.resolve(path, filename, line), graph)
+                yield from iter_statements(graph.resolve(path, filename, line), graph)
                 continue
             if word in ("${", "$}"):
                 yield path, line, "", word, []
@@ -127,8 +127,8 @@ def collect(entry: Path, root: Path, dest: Path) -> list[dict[str, object]]:
     root = root.resolve()
     if entry.is_symlink() or not entry.resolve().is_relative_to(root):
         raise ValueError("Invalid Metamath entry")
-    graph = _Includes(root)
-    for _ in _statements(entry.resolve(), graph):
+    graph = IncludeGraph(root)
+    for _ in iter_statements(entry.resolve(), graph):
         pass
     for source in sorted(graph.seen):
         target = dest / source.relative_to(root)
@@ -212,8 +212,8 @@ def read_unit(
         return sid
 
     try:
-        for file, line, label, op, body in _statements(
-            path.resolve(), _Includes((root or path.parent).resolve())
+        for file, line, label, op, body in iter_statements(
+            path.resolve(), IncludeGraph((root or path.parent).resolve())
         ):
             origin = origins.intern(OriginRecord(name, str(file), line))
             i = len(statements)

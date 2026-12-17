@@ -453,3 +453,65 @@ def test_compressed_and_uncompressed_relocation(tmp_path: Path) -> None:
     )
     out = (tmp_path / "target/check_full.mm").read_text()
     assert "( a0 )" in out and "b0" in out
+
+
+def test_raw_project_entry_takes_precedence_and_locks_import(tmp_path: Path) -> None:
+    install(write(tmp_path / "base.mm", "$c T $. ax $a T $."))
+    digest = Manifest.read(tmp_path / ".skfd-packages/base").sha256
+    project = tmp_path / "math"
+    write(project / "main.mm", "$[ child.mm $]")
+    write(project / "child.mm", "lemma $p T $= ax $.")
+    write(project / "unused.mm", "?")
+    write(project / "build.py", "raise RuntimeError('must not run')")
+    config = write(
+        project / "pyproject.toml",
+        '[project]\nname="sample"\n[tool.skfd]\nentry="main.mm"\n'
+        'build-dependencies=["base"]\n[tool.skfd.dependency-sha256]\n'
+        f'base="{digest}"\n',
+    )
+    install(project)
+    metadata = Manifest.read(tmp_path / ".skfd-packages/sample")
+    assert metadata.dependencies == ["base"] and metadata.entry == "main.mm"
+    assert not (tmp_path / ".skfd-packages/sample/files/unused.mm").exists()
+    assert main(["verify", "sample"]) == 0
+    config.write_text(config.read_text().replace(digest, "0" * 64))
+    install(project, "--name", "mismatch")
+    assert main(["verify", "mismatch"]) == 1
+    config.write_text(config.read_text().replace("0" * 64, "invalid"))
+    assert main(["install", str(project), "--name", "bad"]) == 1
+
+
+def test_packed_descriptor_uses_the_same_tree_as_checkout(tmp_path: Path) -> None:
+    import zipfile
+
+    source = tmp_path / "src-unit"
+    meta = '[project]\nname="proof-demo"\n[tool.skfd]\nentry="main.mm"\nbuild-dependencies=["db"]\n'
+    payload = {
+        "pyproject.toml": meta,
+        "main.mm": "$[ lib.mm $]",
+        "lib.mm": "th $p T $= ax $.",
+    }
+    for filename, value in payload.items():
+        write(source / filename, value)
+    install(source, "--target", "checkout")
+    wheel = tmp_path / "proof_demo-1.0-py3-none-any.whl"
+    info = "proof_demo-1.0.dist-info"
+    contents = {f"proof_demo/{k}": v for k, v in payload.items()}
+    contents[f"{info}/METADATA"] = (
+        "Metadata-Version: 2.1\nName: proof-demo\nVersion: 1.0\n"
+    )
+    contents[f"{info}/WHEEL"] = (
+        "Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    )
+    contents[f"{info}/RECORD"] = (
+        "".join(f"{f},,\n" for f in contents) + f"{info}/RECORD,,\n"
+    )
+    with zipfile.ZipFile(wheel, "w") as stream:
+        for name, data in contents.items():
+            stream.writestr(name, data)
+    install(wheel)
+    a = Manifest.read(tmp_path / "checkout/proof-demo")
+    b = Manifest.read(tmp_path / ".skfd-packages/proof-demo")
+    assert a.sha256 == b.sha256 and b.dependencies == ["db"]
+    install(write(tmp_path / "db.mm", "$c T $. ax $a T $."))
+    assert main(["verify", "proof-demo"]) == 0

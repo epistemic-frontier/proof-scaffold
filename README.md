@@ -18,6 +18,7 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 ## Changes in 0.1.0
 
 - Link [native Metamath and Python units](src/skfd/skills/proofscaffold-prove/references/interop.md) in either direction. Install proof sources from PyPI, GitHub, wheels or local files with `skfd install`. Explicit dependencies and `SKFD_PATH` select the build environment.
+- Run `skfd lint` for static diagnostics and `skfd format --check` to preview source changes. The [style guide](src/skfd/skills/proofscaffold-prove/references/style.md) covers project directories, explicit widths and the optional Ruff integration.
 - Multi-file databases preserve inclusion order, scope, compressed proof sharing and source locations. The driver records selected inputs and exact pin differences beside the monolith.
 - Use `skfd index build` for a shared proof and concept index, `skfd serve` for the browser, `skfd mcp` for stdio queries and `skfd harness doctor` for a local preflight.
 - Compare proof costs, audit callers and preview reusable lemmas with `skfd proof-cost`. Browse the bundled guides with `skfd skill list`.
@@ -52,7 +53,7 @@ Full artifact acceptance requires mmverify, metamath-knife and the release audit
 
 - Generate a self-contained example with `skfd init-proof my_proof.py`, then run `skfd verify my_proof.py`. The generated script derives that two is even, emits a Metamath theorem and verifies it with the bundled mmverify.
 - Install the `proofscaffold-prove` skill with `skfd skill install`. For pinned databases, use `TheoremSlice.for_authoring` and `apply_rule` from `skfd.proof` to inspect visible contracts and check individual rule applications. Project 030 supports incremental candidate checks, cold rebuilds and independent release verification.
-- For Python 3.10, the last compatible core release is 0.0.13. Check the version pins before upgrading an existing logic project. At the time of this release, `metamath-logic==0.0.7` requires `proof-scaffold==0.0.10` and `metamath-prelude==0.0.7` requires `proof-scaffold==0.0.13`. The self-contained starter needs only the core package. [Logic metadata](https://pypi.org/pypi/metamath-logic/0.0.7/json) · [Prelude metadata](https://pypi.org/pypi/metamath-prelude/0.0.7/json)
+- For Python 3.10, the last compatible core release is 0.0.13. Check the version pins before upgrading an existing logic project. Both downstream 0.0.8 candidates pin `proof-scaffold==0.1.0`. Earlier pins differ. `metamath-logic==0.0.7` requires `proof-scaffold==0.0.10` and `metamath-prelude==0.0.7` requires `proof-scaffold==0.0.13`. The self-contained starter needs only the core package. [Logic metadata](https://pypi.org/pypi/metamath-logic/0.0.7/json) · [Prelude metadata](https://pypi.org/pypi/metamath-prelude/0.0.7/json)
 
 ## Why ProofScaffold
 
@@ -111,6 +112,7 @@ skfd skill show proof-cost
 skfd skill show extract
 skfd skill show knowledge
 skfd skill show interop
+skfd skill show style
 ```
 
 Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

@@ -12,6 +12,7 @@ For an existing Metamath database, start with the target label, its public state
 Choose the entry point that matches the task. For a worker packet or manifest, read the assigned protocol first. A cost suggestion cannot expand the assignment.
 
 - **A database and a target.** Read [Authoring a proof](references/authoring.md) to load visible contracts, derive a formula one rule at a time and check a complete candidate. This path also reads contracts from compressed databases.
+- **Check or format source files.** Read [Lint and formatting](references/style.md) for static checks, safe previews, formatting and the final verification step.
 - **Use Python and Metamath together.** Read [Installation and interoperability](references/interop.md) for `SKFD_PATH`, multi-file imports, explicit exports, scope and verification.
 - **Inspect dependencies or find relevant mathematics.** Read [Shared index, MCP and harness](references/knowledge.md). Use `skfd harness doctor` to check the local setup. Keep direct proof references separate from class implications and suggested laws. In a blind task use only the information permitted by the benchmark.
 - **Choose a rule, shorten a proof or audit a change.** Read [Proof costs and reuse](references/proof-cost.md). Compare allowed rules at the actual premise costs. Try an earlier lemma before introducing a new one. Check effects on callers, including those whose text did not change.

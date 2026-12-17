@@ -61,6 +61,7 @@ class Manifest:
     sha256: str
     includes: list[dict[str, object]] = field(default_factory=list)
     schema: str = SCHEMA
+    dependency_sha256: dict[str, str] = field(default_factory=dict)
 
     def write(self, directory: Path) -> None:
         (directory / "unit.json").write_text(
@@ -78,6 +79,8 @@ class Manifest:
             or m.name != directory.name
             or m.language not in ("mm", "py")
             or not isinstance(m.dependencies, list)
+            or not isinstance(m.dependency_sha256, dict)
+            or not m.dependency_sha256.keys() <= set(m.dependencies)
             or not isinstance(m.foundation, bool)
             or not m.entry.endswith("." + m.language)
         ):

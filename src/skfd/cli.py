@@ -826,8 +826,13 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     from skfd.interop.install import register as register_install
+    from skfd.interop.style_cli import register as register_style
     from skfd.proof.cost_cli import register as register_cost
 
+    register_style(
+        sub.add_parser("lint", help="Check proof sources without executing Python"),
+        sub.add_parser("format", help="Format proof sources or check a proposed change"),
+    )
     register_install(
         sub.add_parser(
             "install", help="Install a Python or Metamath proof unit into SKFD_PATH"
@@ -1023,7 +1028,7 @@ def main(argv: list[str] | None = None) -> int:
     standalone = args.cmd in ("serve", "index") and (
         not args.package or args.package.endswith(".mm")
     )
-    if args.cmd not in ("mcp", "harness", "install") and not standalone:
+    if args.cmd not in ("mcp", "harness", "install", "lint", "format") and not standalone:
         _configure_path(root)
 
     try:

@@ -22,11 +22,12 @@ env/bin/skfd verify first_proof.py | tee first-proof.log
 env/bin/skfd skill show extract > extract.md
 env/bin/skfd skill show proof-cost > proof-cost.md
 env/bin/skfd skill show interop > interop.md
+env/bin/skfd skill show style > style.md
 env/bin/skfd skill show knowledge > knowledge.md
 env/bin/skfd skill install
 env/bin/skfd skill install --host claude
 for host in .agents .claude; do
-  for topic in extract proof-cost knowledge interop; do
+  for topic in extract proof-cost knowledge interop style; do
     cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
   done
 done
@@ -45,6 +46,9 @@ def build(ctx):
     ctx.mm.p(out, tc=b["T"], expr=[], proof=[b["first"]])
     ctx.mm.export(out)
 PY
+env/bin/skfd lint base
+env/bin/skfd lint lift.py --require base
+env/bin/skfd format --check base
 env/bin/skfd install lift.py --require base
 echo 'finish $p T $= lift $.' > goal.mm
 env/bin/skfd verify goal.mm --require lift --level 1 --compressed

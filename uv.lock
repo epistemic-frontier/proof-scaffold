@@ -266,6 +266,9 @@ dev = [
 native = [
     { name = "proof-scaffold-native" },
 ]
+style = [
+    { name = "ruff" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -274,9 +277,10 @@ requires-dist = [
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = ">=5" },
     { name = "ruff", marker = "extra == 'dev'", specifier = "==0.5.7" },
+    { name = "ruff", marker = "extra == 'style'", specifier = ">=0.5.7" },
     { name = "types-setuptools", marker = "extra == 'dev'" },
 ]
-provides-extras = ["native", "dev"]
+provides-extras = ["style", "native", "dev"]
 
 [[package]]
 name = "proof-scaffold-native"

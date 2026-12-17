@@ -80,3 +80,20 @@ Read `target/check_full.compressed.units.json` for selected inputs and `target/c
 - A raw consumer uses unqualified imported names when unique. Resolve ambiguity with `unit::symbol` in the input. Only the linked result with relocated standard labels goes to a Metamath verifier.
 - A single-file `build_proof(mm, deps)` can use the same imports with `--require`. Existing standalone `build_proof(mm)` and `prove_*` scripts retain their original workflow.
 - Flat Python proofs can be compressed during emission. Imported compressed proofs keep their encoded stream, including saved steps, and relocate their header labels. Unused header slots require visibility but do not count as actual proof calls.
+
+## Ship a native Metamath package
+
+Place the entry beside pyproject.toml. List proof inputs in the order used by the project. The following example depends on a separately installed foundation.
+
+```toml
+[tool.skfd]
+entry = "package.mm"
+build-dependencies = ["setmm"]
+
+[tool.skfd.dependency-sha256]
+setmm = "0bb0d48597ef21fe52ee35ff4ffe571247a184d84060e8fac7698a76ad417153"
+```
+
+The optional digest above pins the installed tree for the set.mm revision in this guide, with the file named set.mm. It covers relative names and content. A raw file checksum is a separate value. Use the digest of a trusted installation. A build with a different payload fails.
+
+For a wheel, ship pyproject.toml, the entry and reachable files under a single package directory with the distribution's name in project.name. The installer removes this directory prefix. Installing a local checkout, a fixed GitHub revision or its wheel then yields identical proof trees. The two example distributions are parallel-postulate and riemann-mapping-theorem. Install setmm first, then each package into the same proof path and run `skfd lint riemann-mapping-theorem` and `skfd verify riemann-mapping-theorem --level 1 --compressed`.

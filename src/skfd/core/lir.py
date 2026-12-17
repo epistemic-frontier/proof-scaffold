@@ -56,6 +56,14 @@ class Axiom:
 
 
 @dataclass(frozen=True)
+class CompressedProof:
+    """Stored slots are relocatable labels. The encoded operations include saved steps."""
+
+    table: TokenSeq
+    code: str
+
+
+@dataclass(frozen=True)
 class Theorem:
     stmt_id: StmtId
     origin_ref: OriginRef
@@ -63,6 +71,16 @@ class Theorem:
     typecode: SymbolId
     expr: TokenSeq
     proof: TokenSeq
+    compressed: CompressedProof | None = None
+
+    def __post_init__(self) -> None:
+        if self.compressed is not None and self.proof:
+            raise ValueError("Expected exactly one proof representation")
+
+    @property
+    def references(self) -> TokenSeq:
+        """All labels that must be in scope, including unused compressed slots."""
+        return self.compressed.table if self.compressed is not None else self.proof
 
 
 @dataclass(frozen=True)

@@ -49,7 +49,11 @@ def run(units: list[ProofUnitIR], contracts: ContractIndex) -> list[ProofUnitIR]
                 # If stage 2 ran correctly, details should exist.
                 det = contracts.details.get(st.label)
                 if det:
-                    for dep_label in det.direct_dependencies:
+                    # Compressed header labels must be visible even when unused.
+                    dependencies = (
+                        st.references if st.compressed else det.direct_dependencies
+                    )
+                    for dep_label in dependencies:
                         if dep_label in label_owner:
                             owner = label_owner[dep_label]
                             # Self-dependency is fine (and ignored by topo sort usually)

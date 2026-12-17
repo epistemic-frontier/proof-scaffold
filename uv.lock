@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 
 [[package]]
@@ -252,7 +252,7 @@ wheels = [
 
 [[package]]
 name = "proof-scaffold"
-version = "0.0.16"
+version = "0.1.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
@@ -280,7 +280,7 @@ provides-extras = ["native", "dev"]
 
 [[package]]
 name = "proof-scaffold-native"
-version = "0.0.16"
+version = "0.1.0"
 source = { directory = "benchmarks/project030/native" }
 
 [[package]]

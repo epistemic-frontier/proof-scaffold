@@ -113,9 +113,8 @@ def load_external_build_module(package_name: str) -> PackageModule | None:
 
 def get_package_deps(build_path: Path) -> list[str]:
     """
-    Determine dependencies for a package.
-    Priority:
-    1. pyproject.toml [project.dependencies] (Safe & Preferred)
+    Read direct proof imports from tool.skfd.build-dependencies.
+    Only infer imports from project.dependencies when the explicit list is absent.
     """
     package_dir = build_path.parent
     

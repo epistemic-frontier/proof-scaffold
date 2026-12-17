@@ -366,9 +366,24 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # Check if 'package' argument looks like a file script
     compressed = getattr(args, "compressed", False)
     target_arg = args.package
-    target_path = Path(target_arg)
+    from skfd.interop.runtime import source_target
+    from skfd.interop.store import locate
 
-    if target_path.suffix == ".py" or (target_path.exists() and target_path.is_file()):
+    project = (args.root or Path.cwd()).resolve()
+    target_path = project / target_arg
+    requires = tuple(getattr(args, "require", ()))
+    source = source_target(project, target_arg, requires)
+    installed = (
+        source is None
+        and not target_path.is_file()
+        and Path(target_arg).name == target_arg
+        and locate(project, target_arg) is not None
+    )
+    if (
+        source is None
+        and not installed
+        and (target_path.suffix == ".py" or target_path.is_file())
+    ):
         if compressed:
             print("--compressed requires a package build", file=sys.stderr)
             return 1
@@ -380,7 +395,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     root = (args.root or Path.cwd()) / "src"
     target = (args.root or Path.cwd()) / "target"
 
-    if not root.exists():
+    if not root.exists() and source is None and not installed:
         print(f"Error: Source directory not found: {root}", file=sys.stderr)
         return 1
 
@@ -395,11 +410,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     try:
         # Build phase
-        print("Building all packages...")
-        runner.execute_all()
+        pkg = source.stem if source is not None else args.package
+        if source is not None or installed:
+            runner.execute_target(pkg, source, requires)
+        else:
+            print("Building all packages...")
+            runner.execute_all()
 
         # Verify phase
-        pkg = args.package
         if pkg not in runner.lirs and "." in pkg:
             root_pkg = pkg.split(".", 1)[0]
             if root_pkg in runner.lirs:
@@ -438,7 +456,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if not active_cmds:
             print("Warning: No active verifiers configured.", file=sys.stderr)
 
-            if compressed:
+            if (
+                compressed
+                or installed
+                or source is not None
+                or getattr(runner, "installed", {})
+            ):
                 return 1
 
         all_passed = True
@@ -802,7 +825,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--root", type=Path, help="Project root", default=None)
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    from skfd.interop.install import register as register_install
     from skfd.proof.cost_cli import register as register_cost
+
+    register_install(
+        sub.add_parser(
+            "install", help="Install a Python or Metamath proof unit into SKFD_PATH"
+        )
+    )
 
     register_cost(
         sub.add_parser("proof-cost", help="Measure proofs, advise edits or extract lemmas")
@@ -902,7 +932,7 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument(
         "package",
         metavar="TARGET",
-        help="Project name from pyproject.toml ([project].name), or a .py proof script",
+        help="Project or installed unit, .mm file or .py proof script",
     )
     p_verify.add_argument(
         "--level",
@@ -923,6 +953,13 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument(
         "--compressed", action="store_true",
         help="Verify the compressed package artifact and diagnose a rejected theorem",
+    )
+    p_verify.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="UNIT",
+        help="Import a proof unit into a .mm or .py source, repeatable",
     )
     p_verify.set_defaults(func=_cmd_verify)
 
@@ -986,7 +1023,7 @@ def main(argv: list[str] | None = None) -> int:
     standalone = args.cmd in ("serve", "index") and (
         not args.package or args.package.endswith(".mm")
     )
-    if args.cmd not in ("mcp", "harness") and not standalone:
+    if args.cmd not in ("mcp", "harness", "install") and not standalone:
         _configure_path(root)
 
     try:

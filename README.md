@@ -15,6 +15,13 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Changes in 0.1.0
+
+- Link [native Metamath and Python units](src/skfd/skills/proofscaffold-prove/references/interop.md) in either direction. Install proof sources from PyPI, GitHub, wheels or local files with `skfd install`. Explicit dependencies and `SKFD_PATH` select the build environment.
+- Multi-file databases preserve inclusion order, scope, compressed proof sharing and source locations. The driver records selected inputs and exact pin differences beside the monolith.
+- Use `skfd index build` for a shared proof and concept index, `skfd serve` for the browser, `skfd mcp` for stdio queries and `skfd harness doctor` for a local preflight.
+- Compare proof costs, audit callers and preview reusable lemmas with `skfd proof-cost`. Browse the bundled guides with `skfd skill list`.
+
 ## Changes in 0.0.16
 
 - Both mmverify entry points now enforce hypothesis and variable scope consistently. Proofs that cite expired hypotheses or use variables without an active type declaration are rejected.
@@ -27,7 +34,7 @@ On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
 3.11–3.15, the optional companion wheel installs alongside the core package:
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.0.16'
+python -m pip install 'proof-scaffold[native]==0.1.0'
 ```
 
 From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
@@ -103,6 +110,7 @@ skfd skill show
 skfd skill show proof-cost
 skfd skill show extract
 skfd skill show knowledge
+skfd skill show interop
 ```
 
 Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

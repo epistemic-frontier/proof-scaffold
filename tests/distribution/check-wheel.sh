@@ -21,13 +21,37 @@ env/bin/skfd init-proof first_proof.py
 env/bin/skfd verify first_proof.py | tee first-proof.log
 env/bin/skfd skill show extract > extract.md
 env/bin/skfd skill show proof-cost > proof-cost.md
+env/bin/skfd skill show interop > interop.md
+env/bin/skfd skill show knowledge > knowledge.md
 env/bin/skfd skill install
 env/bin/skfd skill install --host claude
 for host in .agents .claude; do
-  for topic in extract proof-cost; do
+  for topic in extract proof-cost knowledge interop; do
     cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
   done
 done
+
+# Check that installed sources are independent of the original include tree.
+mkdir inputs
+echo '$c T $. ax $a T $.' > inputs/axioms.mm
+echo '$[ axioms.mm $] first $p T $= ax $.' > inputs/main.mm
+export SKFD_PATH="$run/units"
+env/bin/skfd install inputs/main.mm --name base
+mv inputs archived
+cat > lift.py <<'PY'
+def build(ctx):
+    b = ctx.deps["base"]
+    out = ctx.mm.sym.label("lift")
+    ctx.mm.p(out, tc=b["T"], expr=[], proof=[b["first"]])
+    ctx.mm.export(out)
+PY
+env/bin/skfd install lift.py --require base
+echo 'finish $p T $= lift $.' > goal.mm
+env/bin/skfd verify goal.mm --require lift --level 1 --compressed
+"$knife" --verify target/goal_full.compressed.mm
+env/bin/skfd index build goal.mm --require lift
+env/bin/skfd harness doctor
+unset SKFD_PATH
 
 # Exercise the example as shipped, first at break-even, then with a net gain.
 sed -n '/^```metamath$/,/^```$/ { /^```/!p; }' extract.md > sample.mm

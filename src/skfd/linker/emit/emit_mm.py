@@ -105,7 +105,14 @@ def emit_mm(
                 tc = get_name(st.typecode)
                 expr = [get_name(t) for t in st.expr]
                 out.append(f"{lab} $p {tc} {' '.join(expr)} $=")
-                if compressed_contracts is None:
+                if st.compressed is not None:
+                    out.extend(
+                        compressed_lines(
+                            [get_name(sid) for sid in st.compressed.table],
+                            st.compressed.code,
+                        )
+                    )
+                elif compressed_contracts is None:
                     out.append("  " + " ".join(get_name(t) for t in st.proof))
                 else:
                     contract = compressed_contracts.contracts[st.label]

@@ -16,7 +16,7 @@ The MCP host runs `skfd mcp --index /absolute/path/to/target/set.sqlite`. The do
 
 For a trusted project use `skfd --root /path/to/project index build UNIT`. The driver executes workspace build modules, then links the chosen unit and its dependency closure. Statement origins come from the unit IR. The legacy `skfd serve UNIT` shortcut builds a temporary snapshot. Prebuilt readers never need the project or its Python dependencies. Keep the local Web server on loopback. This phase has no remote MCP endpoint or authentication layer.
 
-The builder checks proof steps with the bundled verifier, stores the ordered mandatory frame, DV restrictions, source lines and optional notes, then publishes SQLite atomically. It rejects unresolved file includes. The source SHA-256 covers the input or emitted monolith. The snapshot identifier also takes the schema, source name, origins, documentation and embedded wiki text into account. Keep trust in the input separate from database integrity. Use a file digest when exchanging a built database. Reopen readers after rebuilding.
+The builder checks proof steps with the bundled verifier, stores the ordered mandatory frame, DV restrictions, source lines and optional notes, then publishes SQLite atomically. The CLI resolves active `$[ file.mm $]` directives through the linker before indexing. See `skfd skill show interop` for path boundaries and proof dependencies. The source SHA-256 covers the input or emitted monolith. The snapshot identifier also takes the schema, source name, origins, documentation and embedded wiki text into account. Keep trust in the input separate from database integrity. Use a file digest when exchanging a built database. Reopen readers after rebuilding.
 
 ## Three kinds of evidence
 

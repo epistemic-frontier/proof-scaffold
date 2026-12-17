@@ -52,6 +52,27 @@ agent skill, the `skfd.proof.workspace.ProofWorkspace` Python API and the
 archived proof bytes, and both mmverify and metamath-knife must pass. For the
 local check, set `METAMATH_KNIFE` to the path of the native verifier.
 
+## Cross-package verification for 0.1.0
+
+The wheel smoke test installs a multi-file Metamath library, removes the
+original input tree and verifies a proof that crosses the Python boundary.
+Check the `interop` and `knowledge` guides from the installed wheel as well.
+
+The candidate versions of `metamath-prelude` and `metamath-logic` are
+`0.0.8`. Both require `proof-scaffold==0.1.0`. Logic also requires
+`metamath-prelude==0.0.8`. Before these wheels exist on PyPI, use a sibling
+`../wheelhouse` directory with `uv lock --find-links ../wheelhouse` in each
+downstream checkout. Test a fresh offline installation by requesting only
+`metamath-logic==0.0.8`, then run `uv pip check` and verify a linked proof.
+
+Publish the native companion and core through the workflow above. Once the
+core wheel is available, regenerate Prelude's lock with
+`uv lock --upgrade-package proof-scaffold` and run its release checks.
+After Prelude is available, regenerate Logic's lock with
+`uv lock --upgrade-package proof-scaffold --upgrade-package metamath-prelude`.
+Check that neither final downstream lock refers to the local wheelhouse and
+that each passes `uv sync --locked --dev` in a clean checkout before tagging.
+
 ## One-Time PyPI Trusted Publishing Setup
 
 The release workflow uses PyPI Trusted Publishing, so it does not need a PyPI

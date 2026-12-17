@@ -10,7 +10,7 @@ skfd harness doctor --index target/set.sqlite
 skfd serve --index target/set.sqlite
 ```
 
-For a trusted ProofScaffold workspace use `skfd --root /path/to/workspace index build UNIT`. Project builds execute Python, link the selected unit and its dependencies, and check the emitted Metamath. The digest refers to the emitted bytes. For standalone files, expand includes first. The default path for build, MCP and doctor is `target/skfd-index.sqlite` under the root.
+For a trusted ProofScaffold workspace use `skfd --root /path/to/workspace index build UNIT`. Project builds execute Python, link the selected unit and its dependencies, and check the emitted Metamath. The digest refers to the emitted bytes. Multi-file inputs follow active includes and are linked before indexing. See [interoperability](interop.md) for the file boundary and import rules. The default path for build, MCP and doctor is `target/skfd-index.sqlite` under the root.
 
 The bundled verifier checks proofs at build time. A successful build returns the source digest, schema, snapshot ID and counts. Keep a trusted copy of the build record. This ID identifies a build and cannot authenticate an arbitrary database received from someone else. Use `--wiki-dir DIR` at build time to embed public `LABEL.md` notes. Regenerate the index after editing sources or notes. Use a fresh output path or pass `--force` to replace an existing v1 index atomically. Restart both readers after replacement. Already open readers keep their snapshot.
 

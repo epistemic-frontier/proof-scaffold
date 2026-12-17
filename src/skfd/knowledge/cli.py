@@ -9,6 +9,10 @@ from contextlib import closing, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from skfd.interop.mm import has_includes
+from skfd.interop.runtime import source_target
+from skfd.interop.store import locate
+
 from .build import Info, build
 from .query import Index
 from .tools import Tools
@@ -23,12 +27,18 @@ def _make(args: argparse.Namespace, output: Path) -> None:
     target: str = args.package
     wiki = root / args.wiki_dir if args.wiki_dir else None
     metadata: dict[str, Info] = {}
-    if target.endswith(".mm"):
-        src = root / target
-        if src.resolve() == output.resolve():
+    requires = tuple(args.require)
+    source = source_target(root, target, requires)
+    raw = (
+        source.read_bytes()
+        if source and source.suffix == ".mm" and not requires
+        else None
+    )
+    if raw is not None and not has_includes(raw) and source is not None:
+        if source.resolve() == output.resolve():
             raise ValueError("Input and index must differ")
-        data = src.read_bytes()
-        name = src.name
+        data = raw
+        name = source.name
     else:
         from skfd.api_v2 import BuildConfig
         from skfd.core.lir import Axiom, Theorem
@@ -38,14 +48,19 @@ def _make(args: argparse.Namespace, output: Path) -> None:
 
         from .docs import ProofDocs
 
-        if not (root / "src").is_dir():
-            raise ValueError(f"Missing project src under {root}")
+        if source and source.resolve() == output.resolve():
+            raise ValueError("Input and index must differ")
         runner = DriverRunner(root / "src", root / "target")
         runner.cfg = BuildConfig(
             auto_f=runner.cfg.auto_f, warn_raw=True, forbid_raw=args.level >= 1
         )
-        runner.execute_all()
-        name = target
+        name = source.stem if source is not None else target
+        if source is not None or locate(root, target):
+            runner.execute_target(name, source, requires)
+        else:
+            if not (root / "src").is_dir():
+                raise ValueError(f"Missing project src under {root}")
+            runner.execute_all()
         if name not in runner.lirs and args.cmd == "serve" and "." in target:
             name = target.split(".", 1)[0]
             if name in runner.lirs:
@@ -71,7 +86,10 @@ def _make(args: argparse.Namespace, output: Path) -> None:
                 sym = res.ctx.symtab[stmt.label]
                 origin = runner.origin_table.get(stmt.origin_ref)
                 file = Path(origin.file)
-                if file.is_absolute():
+                installed = runner.installed.get(unit.unit_id)
+                if installed and file.is_relative_to(installed[0]):
+                    file = Path(unit.unit_id) / file.relative_to(installed[0])
+                elif file.is_absolute():
                     file = (
                         file.relative_to(root)
                         if file.is_relative_to(root)
@@ -107,8 +125,8 @@ def _build(args: argparse.Namespace) -> int:
 def _serve(args: argparse.Namespace) -> int:
     from skfd.web.index import serve
 
-    if args.index and (args.wiki_dir or args.level):
-        raise ValueError("Set --wiki-dir and --level at build time")
+    if args.index and (args.wiki_dir or args.level or args.require):
+        raise ValueError("Set --wiki-dir, --level and --require at build time")
     with TemporaryDirectory() as tmp:
         path = _path(args)
         if args.package:
@@ -140,6 +158,13 @@ def _doctor(args: argparse.Namespace) -> int:
 
 
 def _options(p: argparse.ArgumentParser) -> None:
+    p.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="UNIT",
+        help="Explicit proof dependency for a .mm or .py entry, repeatable",
+    )
     p.add_argument("--wiki-dir", type=Path, help="Directory of label.md notes to embed")
     p.add_argument(
         "--level",
@@ -155,7 +180,9 @@ def register_index(p: argparse.ArgumentParser) -> None:
         "build", help="Check and index a self-contained .mm file or a trusted package"
     )
     b.add_argument(
-        "package", metavar="SOURCE", help="Monolithic FILE.mm or a project build unit"
+        "package",
+        metavar="SOURCE",
+        help="Metamath or Python file, installed unit or project",
     )
     b.add_argument(
         "-o",

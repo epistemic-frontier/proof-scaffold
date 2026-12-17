@@ -69,7 +69,7 @@ def test_read_bundled_topics_without_installing(
     expected.update({p.stem: p for p in (SOURCE / "references").glob("*.md")})
     assert main(["skill", "list"]) == 0
     assert capsys.readouterr().out.splitlines() == sorted(expected)
-    assert {"proof-cost", "extract", "knowledge"} <= expected.keys()
+    assert {"proof-cost", "extract", "knowledge", "interop"} <= expected.keys()
     assert main(["skill", "show"]) == 0
     overview = capsys.readouterr().out
     assert overview == expected["overview"].read_text(encoding="utf-8")
@@ -106,5 +106,11 @@ def test_upgrade_preserves_local_edits_until_force(tmp_path: Path) -> None:
     assert old.read_text() == "local edits"
     assert not (refs / "extract.md").exists()
     assert main([*args, "--force"]) == 0
-    for name in ("authoring.md", "proof-cost.md", "extract.md", "knowledge.md"):
+    for name in (
+        "authoring.md",
+        "proof-cost.md",
+        "extract.md",
+        "knowledge.md",
+        "interop.md",
+    ):
         assert (refs / name).read_bytes() == (SOURCE / "references" / name).read_bytes()

@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import ast as _ast
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal
@@ -12,6 +11,7 @@ from skfd.core.context import Context
 from skfd.core.origin import OriginRecord, OriginTable
 from skfd.core.symbols import SymbolDef, SymbolId, SymbolInterner
 from skfd.core.unit import ProofUnitIR
+from skfd.knowledge.docs import ProofDocs
 from skfd.linker.api import LinkerV1
 from skfd.linker.passes.stage1_resolve import run as stage1_run
 from skfd.linker.passes.stage2_contracts import run as stage2_extract
@@ -163,34 +163,10 @@ def build_theorem_graph(
                     wiki=wiki_map[n.label],
                 )
                 nodes_by_id[n.sid] = nodes[i]
-    # Extract docstrings from Python source files
-    _loaded_files: dict[str, _ast.Module] = {}
+    docs = ProofDocs()
     for i, n in enumerate(nodes):
-        if n.origin is None or not n.origin.file.endswith(".py"):
-            continue
-        try:
-            if n.origin.file not in _loaded_files:
-                with open(n.origin.file, encoding="utf-8") as fh:
-                    _loaded_files[n.origin.file] = _ast.parse(fh.read())
-            tree = _loaded_files[n.origin.file]
-            for node in _ast.walk(tree):
-                if isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
-                    if node.name == f"prove_{n.label.replace('.', '_')}":
-                        doc = _ast.get_docstring(node)
-                        if doc:
-                            nodes[i] = AssertionNode(
-                                sid=n.sid,
-                                label=n.label,
-                                kind=n.kind,
-                                origin_module_id=n.origin_module_id,
-                                origin=n.origin,
-                                docstring=doc,
-                                wiki=n.wiki,
-                            )
-                            nodes_by_id[n.sid] = nodes[i]
-                        break
-        except Exception:
-            pass
+        if doc := docs.lookup(n.origin, n.label):
+            nodes[i] = replace(n, docstring=doc)
     return TheoremGraph(nodes=nodes, edges=edges, reverse_edges=reverse_edges)
 
 

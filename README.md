@@ -102,6 +102,7 @@ skfd skill list
 skfd skill show
 skfd skill show proof-cost
 skfd skill show extract
+skfd skill show knowledge
 ```
 
 Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
@@ -320,12 +321,24 @@ python -m skfd.cli verify --coverage declared <project-name>
 verification monolith. Packages without coverage declarations keep the existing
 behavior and report that coverage is limited to the emitted monolith.
 
-### Browse theorem dependency chains (local web)
+### Share a verified index between the browser and an MCP client
+
 ```bash
-python -m skfd.cli serve <project-name> --port 8000
+skfd index build set.mm -o target/set.sqlite
+skfd harness doctor --index target/set.sqlite
+skfd serve --index target/set.sqlite --port 8000
 ```
 
-Then open http://127.0.0.1:8000/ and search/click assertions to inspect direct and reverse dependencies.
+Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
+`skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
+Both readers use the same eight queries and report the snapshot ID.
+The browser shows actual dependencies and class implications separately.
+Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
+
+Pass a trusted project name in place of `set.mm` to build and verify the linked monolith.
+`skfd serve <project-name>` still works and builds a temporary index.
+See [the query guide](src/skfd/skills/proofscaffold-prove/references/knowledge.md)
+for digest checks, boundaries, examples and troubleshooting. The [design note](projects/032-knowledge-index.en.md) and its [Chinese edition](projects/032-knowledge-index.zh.md) explain how the evidence is derived.
 
 ---
 

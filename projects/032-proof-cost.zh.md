@@ -8,6 +8,8 @@
 
 [v0.2 的引理提取](032-lemma-extraction.zh.md) 增加第六个命令，可将通过检查的候选另存为新文件。
 
+运行 `skfd skill show proof-cost` 可直接查阅选用规则、复用引理和检查调用者的指南。通过 `skfd skill install` 安装的 `proofscaffold-prove` 也包含这份指南。
+
 ## 1. 两种工作方式
 
 | 场合 | 工具提供的证据 | 留给作者的判断 |

@@ -19,7 +19,25 @@ uv pip check --python "$python"
 
 env/bin/skfd init-proof first_proof.py
 env/bin/skfd verify first_proof.py | tee first-proof.log
+env/bin/skfd skill show extract > extract.md
+env/bin/skfd skill show proof-cost > proof-cost.md
 env/bin/skfd skill install
+env/bin/skfd skill install --host claude
+for host in .agents .claude; do
+  for topic in extract proof-cost; do
+    cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
+  done
+done
+
+# Exercise the example as shipped, first at break-even, then with a net gain.
+sed -n '/^```metamath$/,/^```$/ { /^```/!p; }' extract.md > sample.mm
+digest=$(sha256sum sample.mm | cut -d ' ' -f1)
+grep -Fq "$digest" extract.md
+extract=(env/bin/skfd proof-cost extract sample.mm --sha256 "$digest" --only t1 t2 t3 t4 --shrink-bytes)
+"${extract[@]}" --protect control t4 > even.json
+"${extract[@]}" --protect control --knife "$knife" --output candidate.mm > extraction.json
+env/bin/skfd proof-cost diff sample.mm candidate.mm --sha256 "$digest" --guard --protect control > impact.json
+
 env/bin/skfd smoke --no-write
 "$python" -I -m skfd.proof.agent_handoff integrate "$fixture/task.json" \
   "$fixture/replay/mp3.json" "$fixture/replay/mp2.json" --knife "$knife" --out final
@@ -47,6 +65,18 @@ example = {"seed": (fixture / task["base"]).read_bytes(), "verified_digest": tas
 for code in re.findall(r"```python\n(.*?)```", guide, flags=re.S):
     exec(code, example)
 assert example["result"].status == "accepted_locally"
+
+even = json.loads(Path("even.json").read_bytes())
+assert even["helpers"] == [] and even["before_sha256"] == even["after_sha256"]
+result = json.loads(Path("extraction.json").read_bytes())
+impact = json.loads(Path("impact.json").read_bytes())
+assert result["mmverify"] and result["knife"]
+assert len(result["helpers"]) == 1 and result["inlined_equal"] == result["callers"] == 4
+assert (result["operations_before"], result["operations_after"]) == (20, 19)
+assert result["controlled_savings"] == 1 and result["bytes_saved"] > 0
+assert impact["edits"] == ["t1", "t2", "t3", "t4"] and not impact["uniform_risks"]
+for key in ("before_sha256", "after_sha256"):
+    assert result[key] == impact[key]
 
 workspace = ProofWorkspace(
     (fixture / task["base"]).read_bytes(),

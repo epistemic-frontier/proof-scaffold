@@ -8,6 +8,8 @@ An author needs to know which rule fits the proofs already available. A maintain
 
 [Lemma extraction in v0.2](032-lemma-extraction.en.md) adds a sixth command that can emit a separate verified candidate.
 
+Run `skfd skill show proof-cost` to read the bundled authoring and review guide. `skfd skill install` also makes it available to `proofscaffold-prove`.
+
 ## 1. Two workflows
 
 | When | Evidence the tool provides | Decision that remains with the author |

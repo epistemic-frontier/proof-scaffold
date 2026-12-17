@@ -59,3 +59,52 @@ def test_conflict_in_a_reference_preserves_other_pages(tmp_path: Path) -> None:
     assert main([*args, "--force"]) == 1
     assert not (dest / "SKILL.md").exists()
     assert outside.read_text() == "locally maintained"
+
+
+def test_read_bundled_topics_without_installing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    expected = {"overview": SOURCE / "SKILL.md"}
+    expected.update({p.stem: p for p in (SOURCE / "references").glob("*.md")})
+    assert main(["skill", "list"]) == 0
+    assert capsys.readouterr().out.splitlines() == sorted(expected)
+    assert {"proof-cost", "extract"} <= expected.keys()
+    assert main(["skill", "show"]) == 0
+    overview = capsys.readouterr().out
+    assert overview == expected["overview"].read_text(encoding="utf-8")
+    for topic, path in expected.items():
+        assert main(["skill", "show", topic]) == 0
+        assert capsys.readouterr().out == path.read_text(encoding="utf-8")
+        if topic != "overview":
+            assert f"(references/{topic}.md)" in overview
+    assert not list(tmp_path.iterdir())
+
+
+def test_topic_lookup_uses_only_bundled_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    local = tmp_path / "extract.md"
+    local.write_text("local notes")
+    for unknown in ("missing", "../SKILL", str(local)):
+        assert main(["skill", "show", unknown]) == 1
+        output = capsys.readouterr()
+        assert not output.out and "skfd skill list" in output.err
+    assert main(["skill", "show", "extract"]) == 0
+    assert "skfd proof-cost extract" in capsys.readouterr().out
+
+
+def test_upgrade_preserves_local_edits_until_force(tmp_path: Path) -> None:
+    args = ["--root", str(tmp_path), "skill", "install"]
+    dest = tmp_path / ".agents" / "skills" / NAME
+    refs = dest / "references"
+    refs.mkdir(parents=True)
+    old = refs / "authoring.md"
+    old.write_text("local edits")
+    assert main(args) == 1
+    assert old.read_text() == "local edits"
+    assert not (refs / "extract.md").exists()
+    assert main([*args, "--force"]) == 0
+    for name in ("authoring.md", "proof-cost.md", "extract.md"):
+        assert (refs / name).read_bytes() == (SOURCE / "references" / name).read_bytes()

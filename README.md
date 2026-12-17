@@ -93,9 +93,20 @@ This will:
 
 ---
 
-## Install the proof-authoring skill
+## Read or install the proof-authoring skill
 
-From a proof project, use the CLI from the same Python environment that will run your proofs:
+Use the CLI from the same Python environment that will run your proofs. In a build of this branch, `list` and `show` read the bundled guides without installing anything into your project.
+
+```sh
+skfd skill list
+skfd skill show
+skfd skill show proof-cost
+skfd skill show extract
+```
+
+Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
+
+To make the skill available to your agent, run the installer from the proof project.
 
 ```sh
 skfd skill install
@@ -103,7 +114,11 @@ skfd skill install
 
 This copies `proofscaffold-prove` and its reference pages into `.agents/skills/`. Invoke it as `$proofscaffold-prove` in Codex. For Claude Code use `skfd skill install --host claude` and invoke `/proofscaffold-prove`. Add `--user` for a personal installation across projects. After upgrading the package, run the installer again. It reports differing local files. Use `--force` to update the bundled pages and preserve unrelated files.
 
-The skill covers single-author rule application, worker replies and independent final review. Dispatch and integration also require the project's metamath-knife executable. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
+For a task with a pinned database and digest, try this request.
+
+> $proofscaffold-prove Look for a reusable lemma across t1 through t4. Protect control and its dependencies. Preview the savings after charging the definition and calls. Leave the source unchanged.
+
+For worker replies and independent final review, see the [two-target replay and worker protocol](examples/agent_handoff/README.md). Dispatch and integration require the project's metamath-knife executable.
 
 ## Example: a tiny proof script
 

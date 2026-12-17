@@ -8,6 +8,8 @@
 
 ## 使用
 
+运行 `skfd skill show extract` 可查看一个固定输入的小例子。四条证明共用一段推导，扣除引理定义后净省一步。多保护一条证明，收益归零，工具便放弃提取。用 `skfd skill install` 或 `skfd skill install --host claude` 安装后，Codex 和 Claude Code 可分别读取同一份指南。
+
 ```sh
 skfd proof-cost extract build/source.mm --depth 4 --budget 200 --minimum 3 --limit 5 \
   --shrink-bytes --knife "$METAMATH_KNIFE" --output build/proposal.mm > build/extraction.json

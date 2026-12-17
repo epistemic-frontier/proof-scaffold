@@ -31,8 +31,8 @@ assert result.status == "accepted_locally", result.diagnostic
 
 Submit the selected proof through the task's integration and independent verification path. A compressed seed works for contract lookup. Project 030 file handoff currently requires a self-contained seed with normal RPN proofs. Use the project's whole-database judge when it supplies a compressed seed and its own submission procedure.
 
-## Optional cost advice
+## Choosing a derivation
 
-For a self-contained database with logical type `|-`, run `skfd proof-cost rank FILE --rules RULE1 RULE2 --heights H1 H2` with one height per ordered essential premise. Restrict the pool to rules permitted by the task. Use `advise FILE TARGET --rules RULE1 RULE2 --sketch PATH` under the same command to compare checked normal RPN proposals. The sketch contains only whitespace-separated labels. For refactoring, `reuse FILE TARGET` looks for an earlier one-call proof. Use `diff BEFORE AFTER --guard` on complete outputs and `--protect LABEL` for a control whose derivation must stay fixed. Review axiom use, dependencies, changed callers and byte deltas. Keep the task's ordinary full verification and release checks.
+If several rules fit, use [proof costs and reuse](proof-cost.md) to rank them with the actual premise costs. For an existing target, check an RPN sketch with `skfd proof-cost advise` or look for an earlier lemma with `skfd proof-cost reuse`. Submit only steps that fit the task's scope and dependency policy.
 
-For repeated internal derivations, `skfd proof-cost extract FILE --shrink-bytes --protect CONTROL` reports newly synthesized lemmas. Restrict editable labels with `--only` when the task supplies a list. Use `--knife PATH --output NEW_FILE` to check a separate candidate. Review controlled savings after charging the definitions. Inlining must reproduce every original proof term, and task-specific admissibility and release checks still apply.
+When several targets repeat an internal derivation and the project permits new declarations, follow [automatic lemma extraction](extract.md). In a Python project, carry accepted changes back to the constructors and verify the rebuilt artifact. Generated monoliths are temporary.

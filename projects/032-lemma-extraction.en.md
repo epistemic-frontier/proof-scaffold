@@ -8,6 +8,8 @@ Given a checked Metamath monolith, find repeated derivations, infer interfaces, 
 
 ## Try it
 
+Run `skfd skill show extract` for a pinned example with four editable targets and one control. Install the same guide with `skfd skill install` for Codex or `skfd skill install --host claude` for Claude Code.
+
 ```sh
 skfd proof-cost extract build/source.mm --depth 4 --budget 200 --minimum 3 --limit 5 \
   --shrink-bytes --knife "$METAMATH_KNIFE" --output build/proposal.mm > build/extraction.json

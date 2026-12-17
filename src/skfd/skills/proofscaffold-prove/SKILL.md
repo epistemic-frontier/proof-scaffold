@@ -1,18 +1,22 @@
 ---
 name: proofscaffold-prove
-description: Author or shorten a Metamath proof in a pinned database, repair a Project 030 worker reply, or coordinate and audit a batch of theorem edits with ProofScaffold.
+description: Use ProofScaffold and skfd to write or shorten Metamath proofs, compare proof costs, reuse or automatically extract lemmas, audit refactoring across callers, or coordinate and repair Project 030 worker replies.
 ---
 
-# Prove a pinned theorem
+# Write and refactor checked Metamath proofs
 
 For an existing Python ProofBuilder project, edit its proof constructor and verify from the project root with `skfd verify path/to/proof.py` for a standalone script, or `skfd verify PROJECT_NAME` for a package build. Reuse the project’s configured logic dependencies and record which verifiers actually ran.
 
 For an existing Metamath database, start with the target label, its public statement and the task's acceptance criteria. For a shortening task, record the original size using the requested metric and count any new helpers by the same rule. The seed and its independently verified digest identify the environment.
 
-Choose the entry point that matches what you received.
+Choose the entry point that matches the task. For a worker packet or manifest, read the assigned protocol first. A cost suggestion cannot expand the assignment.
 
 - **A database and a target.** Read [Authoring a proof](references/authoring.md) to load visible contracts, derive a formula one rule at a time and check a complete candidate. This path also reads contracts from compressed databases.
+- **Choose a rule, shorten a proof or audit a change.** Read [Proof costs and reuse](references/proof-cost.md). Compare allowed rules at the actual premise costs. Try an earlier lemma before introducing a new one. Check effects on callers, including those whose text did not change.
+- **Extract lemmas from repeated reasoning.** Read [Automatic lemma extraction](references/extract.md). Preview with `skfd proof-cost extract` before writing a new file. Require a net gain after charging definitions and calls, and exact restoration by inlining. Report an empty result when no candidate qualifies.
 - **A worker packet.** Read [Submitting and repairing a candidate](references/worker.md). The response template determines whether you own the whole proof or a window. Keep its bindings and edit only your assigned target.
 - **A task manifest or existing replies.** Read [Dispatch, integration and final review](references/coordinator.md). A single author can fill a packet directly. For requested live collaboration, use the host's authorized workers and capture their actual identifiers. Label a run over saved replies as a replay.
 
-Preserve the ordered hypotheses, conclusion and disjoint-variable constraints. When extracting a helper, identify the repeated reasoning it captures and its callers. Keep the proof diff, dependency changes, size measurements and independent verifier records together for the final reviewer. Failed attempts are useful to the author during repair. Surface them in the handoff when they explain an outstanding obligation or affect the result.
+Keep the starting formulas, ordered hypotheses, conclusion and disjoint-variable conditions fixed. Count every logical step needed for reassociation and exchange. Distinguish stored size from expanded work and height. Deliver the proof diff, helper interfaces and callers, dependency changes, measurements and independent verifier records. Report any unresolved obligation.
+
+If a reference is missing, use `skfd skill list` and `skfd skill show TOPIC` from the same Python environment. Check that the bundled version matches the task before using it.

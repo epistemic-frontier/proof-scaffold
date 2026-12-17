@@ -867,6 +867,19 @@ def _print_friendly_hint(exc: Exception) -> None:
         )
 
 
+def _cmd_skill_read(args: argparse.Namespace) -> int:
+    from skfd.skill_install import skill_topics
+
+    topics = skill_topics()
+    if args.skill_cmd == "list":
+        print("\n".join(sorted(topics)))
+    elif args.topic in topics:
+        sys.stdout.write(topics[args.topic])
+    else:
+        raise ValueError(f"unknown skill topic {args.topic!r}. Run 'skfd skill list'.")
+    return 0
+
+
 def _cmd_skill_install(args: argparse.Namespace) -> int:
     from skfd.skill_install import install_skill
 
@@ -885,11 +898,28 @@ def main(argv: list[str] | None = None) -> int:
 
     from skfd.proof.cost_cli import register as register_cost
 
-    register_cost(sub.add_parser("proof-cost", help="Profile, advise or compare checked proofs"))
+    register_cost(
+        sub.add_parser("proof-cost", help="Measure proofs, advise edits or extract lemmas")
+    )
 
-    skill = sub.add_parser("skill", help="Manage the bundled proof-authoring skill")
+    skill = sub.add_parser(
+        "skill",
+        help="Read or install the bundled proofscaffold-prove skill",
+        description="Read proofscaffold-prove guides or install them for Codex or Claude Code.",
+    )
     skill_commands = skill.add_subparsers(dest="skill_cmd", required=True)
-    install = skill_commands.add_parser("install", help="Install proofscaffold-prove in this project")
+    topics = skill_commands.add_parser("list", help="List bundled guide topics")
+    topics.set_defaults(func=_cmd_skill_read)
+    show = skill_commands.add_parser(
+        "show", help="Read the overview or a guide such as proof-cost or extract"
+    )
+    show.add_argument(
+        "topic", nargs="?", default="overview", help="Topic from 'skfd skill list'"
+    )
+    show.set_defaults(func=_cmd_skill_read)
+    install = skill_commands.add_parser(
+        "install", help="Install the skill and all bundled guides"
+    )
     install.add_argument("--host", choices=("codex", "claude"), default="codex")
     install.add_argument("--user", action="store_true", help="Install for the current user")
     install.add_argument("--force", action="store_true", help="Replace differing bundled files")

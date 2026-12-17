@@ -6,6 +6,8 @@
 
 An author needs to know which rule fits the proofs already available. A maintainer needs to know what will happen when other authors reuse a changed lemma. Both questions can use the same summary of how input proofs contribute to the output. The second question also needs a comparison of the actual databases.
 
+[Lemma extraction in v0.2](032-lemma-extraction.en.md) adds a sixth command that can emit a separate verified candidate.
+
 ## 1. Two workflows
 
 | When | Evidence the tool provides | Decision that remains with the author |
@@ -13,7 +15,7 @@ An author needs to know which rule fits the proofs already available. A maintain
 | Writing a proof | `rank` orders a family of derived rules before the target exists. `advise` returns checked normal RPN candidates for a declared target and an optional sketch. | Specify the admissible rules and whether height or work matters most. Check substitutions and actual scope. |
 | Refactoring | `reuse` searches earlier proofs for a shorter one-call replacement. `diff` reports the changed proofs and every reachable caller in either version. | Protect historical controls, decide whether to take a new dependency and approve the final artifact through the existing verification path. |
 
-All commands are read-only and emit JSON with schema `skfd.proof-cost.v1`. Use `--sha256` with an independently established digest to pin the input. The meter runs the bundled mmverify and consumes its ordered assertion frames and decoded steps. Inputs must be self-contained normal or compressed monoliths with `|-` logical assertions, `|-` essential premises and ordinary syntax types. Inclusions, development stubs and mixed essential typecodes are rejected.
+The original five commands are read-only and emit JSON with schema `skfd.proof-cost.v1`. Use `--sha256` with an independently established digest to pin the input. The meter runs the bundled mmverify and consumes its ordered assertion frames and decoded steps. Inputs must be self-contained normal or compressed monoliths with `|-` logical assertions, `|-` essential premises and ordinary syntax types. Inclusions, development stubs and mixed essential typecodes are rejected.
 
 ## 2. An example small enough to check by hand
 

@@ -215,12 +215,15 @@ class CostIndex:
 
     @classmethod
     def read(cls, data: bytes, *, sha256: str | None = None) -> CostIndex:
+        return cls._checked(data, sha256, _Meter())
+
+    @classmethod
+    def _checked(cls, data: bytes, sha256: str | None, meter: _Meter) -> CostIndex:
         digest = hashlib.sha256(data).hexdigest()
         if sha256 is not None and digest != sha256:
             raise ValueError("artifact digest mismatch")
         if b"DEV_STUBBED" in data:
             raise ValueError("development stubs are not cost baselines")
-        meter = _Meter()
         meter.read(_Monolith(io.StringIO(data.decode("utf-8"))))
         if any(
             kind == "$f" and body[0] == "|-" for kind, body in meter.labels.values()

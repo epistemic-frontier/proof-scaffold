@@ -1,4 +1,4 @@
-"""Read-only proof-cost commands. Emit one JSON object on stdout."""
+"""Proof-cost commands with optional exclusive extraction output. Emit one JSON object on stdout."""
 
 from __future__ import annotations
 
@@ -9,6 +9,44 @@ from pathlib import Path
 
 def register(parser: argparse.ArgumentParser) -> None:
     sub = parser.add_subparsers(dest="action", required=True)
+    x = sub.add_parser(
+        "extract", help="Mine repeated open proofs and check a candidate monolith"
+    )
+    x.add_argument("database", type=Path)
+    x.add_argument("--sha256", help="pin the input monolith")
+    x.add_argument("--only", nargs="+", help="allow edits only to these proofs")
+    x.add_argument(
+        "--protect",
+        nargs="+",
+        default=[],
+        help="freeze these proofs and their prerequisites",
+    )
+    x.add_argument(
+        "--depth", type=int, default=4, help="maximum logical fragment depth (2..12)"
+    )
+    x.add_argument(
+        "--minimum",
+        type=int,
+        default=3,
+        help="minimum number of distinct benefiting proofs",
+    )
+    x.add_argument("--limit", type=int, default=3, help="maximum number of new lemmas")
+    x.add_argument(
+        "--budget", type=int, default=200, help="maximum number of patterns to price"
+    )
+    x.add_argument(
+        "--shrink-bytes",
+        action="store_true",
+        help="also require actual byte savings per lemma",
+    )
+    x.add_argument(
+        "--knife", type=Path, help="also verify with this metamath-knife executable"
+    )
+    x.add_argument(
+        "--output", type=Path, help="write verified candidate to a new file only"
+    )
+    x.set_defaults(func=_extract)
+
     for verb in ("profile", "rank", "advise", "reuse", "diff"):
         p = sub.add_parser(verb)
         p.set_defaults(func=_run)
@@ -141,3 +179,32 @@ def _run(args: argparse.Namespace) -> int:
         )
     )
     return exit_code
+
+
+def _extract(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+
+    from .extract import extract
+
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        result = extract(
+            args.database.read_bytes(),
+            sha256=args.sha256,
+            only=args.only,
+            protect=args.protect,
+            depth=args.depth,
+            minimum=args.minimum,
+            limit=args.limit,
+            budget=args.budget,
+            shrink_bytes=args.shrink_bytes,
+            knife=args.knife,
+        )
+    finally:
+        mmverify.verbosity = saved
+    if args.output is not None:
+        with args.output.open("xb") as f:
+            f.write(result.data)
+    print(json.dumps(result.report, sort_keys=True))
+    return 0

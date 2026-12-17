@@ -17,6 +17,10 @@ python -m skfd.proof.agent_handoff integrate "$TASK" \
 
 The manifest's commit order governs integration. If a local success fails here, inspect the combined dependency graph and the failing policy or verifier. Route the obligation to the owner, preserve the diagnostic, and integrate the revised replies into a fresh destination. If the seed or policies change, dispatch again.
 
+## Review a shortening or extraction request
+
+Compare the verified seed and integrated artifact with [the cost guide](proof-cost.md). Check transitive callers and protected controls. If new declarations are allowed, run [automatic extraction](extract.md) as a separate proposal. Keep the accepted artifact and its records intact. A helper changes the database digest and may change exports. Rebuild and verify under the project's policy, and issue fresh packets for any work on the new base. An existing handoff authenticates only its original bytes.
+
 ## Handoff for a human reviewer
 
 - Show the original and final public statement, including mandatory hypotheses and DV conditions. Identify each added helper, its callers and the dependency change the task requested.

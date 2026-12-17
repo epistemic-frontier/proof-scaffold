@@ -1,0 +1,286 @@
+"""Compile ordinary Metamath statements into the same LIR as Python build units."""
+
+from __future__ import annotations
+
+import os
+import re
+import shutil
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from skfd.core.lir import (
+    Axiom,
+    CompressedProof,
+    ConstDecl,
+    DisjointVar,
+    EssentialHyp,
+    FloatingHyp,
+    LIRStmt,
+    ScopeEnter,
+    ScopeExit,
+    Theorem,
+    VarDecl,
+)
+from skfd.core.origin import OriginRecord, OriginTable
+from skfd.core.symbols import SymbolInterner, SymbolKind
+from skfd.core.unit import ProofUnitIR, UnitKind
+from skfd.verifier.mmverify import toks
+
+
+def has_includes(data: bytes) -> bool:
+    """Recognize active directives without reading paths inside comments."""
+    comment = False
+    for match in re.finditer(rb"\$[()\[]", data):
+        word = match.group()
+        if word == b"$(":
+            comment = True
+        elif word == b"$)":
+            comment = False
+        elif not comment:
+            return True
+    return False
+
+
+class _Tokens(toks):
+    def readf(self) -> str | None:
+        # File selection belongs to the resolver below, never the process cwd.
+        return self.read()
+
+
+@dataclass
+class IncludeGraph:
+    root: Path
+    seen: set[Path] = field(default_factory=set)
+    active: list[Path] = field(default_factory=list)
+    edges: list[dict[str, object]] = field(default_factory=list)
+
+    def relative(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
+    def resolve(self, parent: Path, filename: str, line: int) -> Path:
+        if Path(filename).is_absolute():
+            raise ValueError(f"{parent}:{line}: absolute include {filename!r}")
+        # Prefer the including file's directory, then the package root.
+        for base in (parent.parent, self.root):
+            child = Path(os.path.abspath(base / filename))
+            if not child.is_relative_to(self.root) or child.resolve() != child:
+                raise ValueError(
+                    f"{parent}:{line}: include outside package or through a symlink: {filename}"
+                )
+            if child.is_file():
+                self.edges.append(
+                    {
+                        "from": self.relative(parent),
+                        "line": line,
+                        "to": self.relative(child),
+                        "reused": child in self.seen,
+                    }
+                )
+                return child
+        raise ValueError(f"{parent}:{line}: missing inclusion {filename!r}")
+
+
+def iter_statements(
+    path: Path, graph: IncludeGraph
+) -> Iterator[tuple[Path, int, str, str, list[str]]]:
+    if path in graph.active:
+        chain = " -> ".join(graph.relative(p) for p in [*graph.active, path])
+        raise ValueError(f"Cyclic include: {chain}")
+    if path in graph.seen:
+        return
+    graph.seen.add(path)
+    graph.active.append(path)
+    with path.open(encoding="utf-8") as stream:
+        tokens = _Tokens(stream)
+        while (word := tokens.readc()) is not None:
+            line = tokens.line_num
+            if word == "$[":
+                filename = tokens.readc()
+                if not filename or "$" in filename or tokens.readc() != "$]":
+                    raise ValueError(f"{path}:{line}: invalid inclusion")
+                yield from iter_statements(graph.resolve(path, filename, line), graph)
+                continue
+            if word in ("${", "$}"):
+                yield path, line, "", word, []
+                continue
+            label = ""
+            if word not in ("$c", "$v", "$d"):
+                label = word
+                word = tokens.readc() or ""
+                if not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or word not in (
+                    "$a",
+                    "$e",
+                    "$f",
+                    "$p",
+                ):
+                    raise ValueError(f"{path}:{line}: invalid statement near {label!r}")
+            body, _ = tokens.readstat()
+            if not body:
+                raise ValueError(f"{path}:{line}: empty {word}")
+            yield path, line, label, word, body
+    graph.active.pop()
+
+
+def collect(entry: Path, root: Path, dest: Path) -> list[dict[str, object]]:
+    """Use the compiler's tokenizer to freeze exactly the reachable files."""
+    root = root.resolve()
+    if entry.is_symlink() or not entry.resolve().is_relative_to(root):
+        raise ValueError("Invalid Metamath entry")
+    graph = IncludeGraph(root)
+    for _ in iter_statements(entry.resolve(), graph):
+        pass
+    for source in sorted(graph.seen):
+        target = dest / source.relative_to(root)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    return graph.edges
+
+
+class _Names:
+    def __init__(self) -> None:
+        self.local: dict[str, int] = {}
+        self.imported: dict[str, int | None] = {}
+
+    def bind(self, name: str, token: int, owner: str) -> None:
+        if self.imported.setdefault(name, token) != token:
+            self.imported[name] = None
+        self.imported[owner + "::" + name] = token
+
+    def resolve(self, name: str) -> int:
+        if name in self.local:
+            return self.local[name]
+        if name not in self.imported:
+            raise ValueError(f"Unknown or inactive symbol {name!r}")
+        sid = self.imported[name]
+        if sid is None:
+            raise ValueError(f"Ambiguous symbol {name!r}, use unit::{name}")
+        return sid
+
+
+def read_unit(
+    path: Path,
+    *,
+    name: str,
+    kind: UnitKind,
+    interner: SymbolInterner,
+    origins: OriginTable,
+    dependencies: Mapping[str, Mapping[str, int]],
+    root: Path | None = None,
+) -> ProofUnitIR:
+    """Resolve only explicit imports. The linked artifact still needs verification."""
+    math, labels = _Names(), _Names()
+    for dep, exports in dependencies.items():
+        for token, sid in exports.items():
+            sym = interner.get(sid)
+            if sym is None:
+                raise ValueError(f"Unknown symbol from {dep}")
+            namespace = labels if sym.kind == "Label" else math
+            namespace.bind(token, sid, dep)
+
+    unit_ref = origins.intern(OriginRecord(name, str(path), 1))
+    statements: list[LIRStmt] = []
+    public: dict[str, int] = {}
+    defined: set[str] = set()
+    scoped: list[list[tuple[_Names, str]]] = [[]]
+    file = path
+    line = 1
+    origin = unit_ref
+
+    def declare(token: str, category: SymbolKind, export: bool) -> int:
+        namespace = labels if category == "Label" else math
+        if (
+            "$" in token
+            or token in namespace.local
+            or (category == "Label" and token in defined)
+        ):
+            raise ValueError(f"Invalid or duplicate declaration {token!r}")
+        if token in namespace.imported:
+            raise ValueError(f"Local declaration would shadow import {token!r}")
+        if category == "Label":
+            defined.add(token)
+        sid = interner.intern(
+            origin_module_id=name, local_name=token, kind=category, origin_ref=origin
+        )
+        namespace.local[token] = sid
+        if export:
+            if token in public:
+                raise ValueError(f"Ambiguous export {token!r}")
+            public[token] = sid
+        elif len(scoped) > 1:
+            scoped[-1].append((namespace, token))
+        return sid
+
+    try:
+        for file, line, label, op, body in iter_statements(
+            path.resolve(), IncludeGraph((root or path.parent).resolve())
+        ):
+            origin = origins.intern(OriginRecord(name, str(file), line))
+            i = len(statements)
+            outer = len(scoped) == 1
+            st: LIRStmt
+            if op == "${":
+                scoped.append([])
+                st = ScopeEnter(i, origin)
+            elif op == "$}":
+                if outer:
+                    raise ValueError("Unexpected $}")
+                for ns, tok in scoped.pop():
+                    del ns.local[tok]
+                st = ScopeExit(i, origin)
+            elif op == "$c":
+                if not outer:
+                    raise ValueError("Nested $c")
+                st = ConstDecl(i, origin, [declare(t, "Const", True) for t in body])
+            elif op == "$v":
+                st = VarDecl(i, origin, [declare(t, "Var", outer) for t in body])
+            elif kind == "foundation" and outer and op in ("$e", "$d"):
+                raise ValueError(f"Scope {op} in a block before exporting a foundation")
+            elif op == "$d":
+                st = DisjointVar(i, origin, [math.resolve(t) for t in body])
+            elif op == "$f":
+                if len(body) != 2:
+                    raise ValueError("Invalid $f")
+                tc, var = map(math.resolve, body)
+                st = FloatingHyp(
+                    i,
+                    origin,
+                    declare(label, "Label", outer and kind == "foundation"),
+                    tc,
+                    var,
+                )
+            elif op == "$p":
+                if "$=" not in body:
+                    raise ValueError("Missing $=")
+                split = body.index("$=")
+                proof = body[split + 1 :]
+                if not split or not proof:
+                    raise ValueError("Empty theorem or proof")
+                packed = None
+                if proof[0] == "(":
+                    stop = proof.index(")")
+                    table = [labels.resolve(t) for t in proof[1:stop]]
+                    code = "".join(proof[stop + 1 :])
+                    if not re.fullmatch("[A-Z]+", code):
+                        raise ValueError("Invalid compressed proof")
+                    packed = CompressedProof(table, code)
+                    steps = []
+                else:
+                    steps = [labels.resolve(t) for t in proof]
+                formula = [math.resolve(t) for t in body[:split]]
+                sid = declare(label, "Label", True)
+                st = Theorem(i, origin, sid, formula[0], formula[1:], steps, packed)
+            else:
+                formula = [math.resolve(t) for t in body]
+                sid = declare(label, "Label", op == "$a")
+                st = (Axiom if op == "$a" else EssentialHyp)(
+                    i, origin, sid, formula[0], formula[1:]
+                )
+            statements.append(st)
+        if len(scoped) != 1:
+            raise ValueError("Unclosed block")
+        if not statements:
+            raise ValueError("Empty Metamath unit")
+    except ValueError as exc:
+        raise ValueError(f"{file}:{line}: {exc}") from exc
+    return ProofUnitIR(name, unit_ref, name, statements, list(public.values()), kind)

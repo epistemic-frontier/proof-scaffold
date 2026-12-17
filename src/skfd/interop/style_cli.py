@@ -1,0 +1,197 @@
+"""CLI for project-aware lint and source formatting."""
+
+from __future__ import annotations
+
+import argparse
+import difflib
+import json
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+from .project import read_project
+from .store import Manifest, locate, validate_name
+from .style import Analysis, Issue, format_mm, format_python, replace_source
+
+_SKIP = {
+    ".git",
+    ".venv",
+    ".skfd-packages",
+    "build",
+    "target",
+    "dist",
+    "__pycache__",
+    "node_modules",
+}
+
+
+def _sources(folder: Path) -> list[Path]:
+    src = folder / "src"
+    base = src if src.is_dir() and not src.is_symlink() else folder
+    return sorted(
+        p
+        for p in base.rglob("*")
+        if p.suffix in {".mm", ".py"}
+        and not any(n in _SKIP or n.startswith(".") for n in p.relative_to(base).parts)
+        and p.is_file()
+        and not p.is_symlink()
+    )
+
+
+def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
+    path = a.root / target
+    if path.is_symlink():
+        raise ValueError(f"Use a regular source path, not a symlink: {path}")
+    path = path.resolve()
+    lint = args.cmd == "lint"
+    imports = (
+        [validate_name(k) for k in args.require] if lint and args.require else None
+    )
+    if not path.exists() and Path(target).name == target:
+        unit = locate(a.root, target)
+        if unit:
+            if not lint and not (args.check or args.diff):
+                raise ValueError("Format the source checkout, not an installed unit")
+            m = Manifest.read(unit)
+            if imports is not None:
+                raise ValueError("--require is for source files")
+            base = unit / "files"
+            if m.language == "mm":
+                a.metamath(
+                    base / m.entry, base, m.dependencies, m.dependency_sha256, lint
+                )
+            else:
+                a.python(base / m.entry, m.dependencies)
+            return
+    if not path.exists():
+        raise ValueError(f"Source not found: {path}")
+    folder = path if path.is_dir() else path.parent
+    project = read_project(folder)
+    if project is None and folder != a.root and folder.is_relative_to(a.root):
+        project = read_project(a.root)
+    if imports is None and project:
+        imports = project.imports
+    if path.is_dir() and project and project.entry:
+        entry = folder / project.entry
+        if entry.resolve() != entry or not entry.is_file():
+            raise ValueError(f"Invalid project entry {entry}")
+        a.metamath(entry, folder, imports or [], project.pins, lint)
+        return
+    sources = _sources(path) if path.is_dir() else [path]
+    if not sources:
+        raise ValueError(f"No Metamath or Python sources under {target}")
+    for source in sources:
+        if source in a.files:
+            continue
+        if source.suffix == ".mm":
+            a.metamath(
+                source, folder, imports or [], project.pins if project else {}, lint
+            )
+        elif source.suffix == ".py":
+            if lint:
+                a.python(source, imports)
+            else:
+                a.files.add(source)
+        else:
+            raise ValueError(f"Unsupported source {source}")
+
+
+def _run(args: argparse.Namespace) -> int:
+    a = Analysis((args.root or Path.cwd()).resolve())
+    for target in args.sources or ["."]:
+        try:
+            _collect(a, args, target)
+        except (ValueError, OSError, TypeError) as exc:
+            a.issues.append(Issue(target, 1, "SK001", str(exc)))
+    if args.cmd == "format" and args.width is not None and not 24 <= args.width <= 1000:
+        a.issues.append(Issue(".", 1, "FMT001", "Width must be between 24 and 1000"))
+    changed: dict[Path, tuple[bytes, bytes]] = {}
+    if args.cmd == "format" and not a.issues:
+        for path in sorted(a.files):
+            try:
+                if not (args.check or args.diff) and any(
+                    (p / "unit.json").is_file() and (p / "files").is_dir()
+                    for p in path.parents
+                ):
+                    raise ValueError("Cannot edit installed units in place")
+                data = path.read_bytes()
+                result = (
+                    format_mm(data, args.width)
+                    if path.suffix == ".mm"
+                    else format_python(path, data, args.width)
+                )
+                if data != result:
+                    changed[path] = (data, result)
+            except (OSError, ValueError, SyntaxError) as exc:
+                a.issues.append(Issue(str(path), 1, "FMT001", str(exc)))
+        if not a.issues:
+            for path, (before, after) in changed.items():
+                if args.diff:
+                    for line in difflib.unified_diff(
+                        before.decode().splitlines(True),
+                        after.decode().splitlines(True),
+                        fromfile=str(path),
+                        tofile=str(path),
+                    ):
+                        sys.stdout.write(line if line.endswith("\n") else line + "\n")
+                elif args.check:
+                    if not args.json:
+                        print(f"Would format {path}")
+                else:
+                    replace_source(path, before, after)
+    ok = not a.issues and not (changed and (args.check or args.diff))
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "ok": ok,
+                    "files": len(a.files),
+                    "changed": [str(p) for p in changed],
+                    "diagnostics": [asdict(d) for d in a.issues],
+                }
+            )
+        )
+    else:
+        for d in a.issues:
+            print(f"{d.path}:{d.line}: {d.code} {d.message}", file=sys.stderr)
+        if args.cmd == "lint":
+            print(
+                f"Static checks: {len(a.files)} files, {len(a.issues)} issues. Use skfd verify to check proofs."
+            )
+        elif not args.diff and not a.issues:
+            print(
+                f"{len(a.files)} files, {len(changed)} {'would change' if args.check else 'changed'}"
+            )
+    return int(not ok)
+
+
+def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> None:
+    for p in (lint, fmt):
+        p.add_argument(
+            "sources",
+            nargs="*",
+            metavar="SOURCE",
+            help="Project directory, .mm or .py file, or installed unit (read-only)",
+        )
+        p.set_defaults(func=_run)
+    lint.add_argument(
+        "--require",
+        action="append",
+        metavar="UNIT",
+        help="Declare a direct import for a source file, repeatable",
+    )
+    lint.add_argument("--json", action="store_true")
+    fmt.add_argument(
+        "--check", action="store_true", help="Report differences without changing files"
+    )
+    fmt.add_argument(
+        "--width",
+        "--line-length",
+        type=int,
+        help="Reflow at token boundaries, targeting this many columns",
+    )
+    display = fmt.add_mutually_exclusive_group()
+    display.add_argument(
+        "--diff", action="store_true", help="Print a unified diff without writing"
+    )
+    display.add_argument("--json", action="store_true")

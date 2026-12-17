@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>skfd theorem browser</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f8f5;color:#19323a;font:15px/1.5 system-ui,sans-serif}
+header{background:#123c43;color:white;padding:14px 3vw;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+header strong{font-size:19px}header span{cursor:help;font:13px/1.5 monospace;overflow-wrap:anywhere}
+main{max-width:1520px;margin:auto;padding:24px 3vw;display:grid;grid-template-columns:minmax(240px,28%) 1fr;gap:22px}
+aside,section{min-width:0;background:white;border:1px solid #d9e1de;border-radius:8px;padding:18px}
+aside{align-self:start;position:sticky;top:12px}article{min-width:0}#filter{display:block;margin-top:12px}#filter[hidden]{display:none}section{margin-bottom:18px}
+h1,h2,h3,p{margin:0 0 12px}h1{font:600 25px monospace;overflow-wrap:anywhere}h2{font-size:19px}h3{font-size:15px;margin-top:14px}
+p,code,small{white-space:pre-wrap;overflow-wrap:anywhere}small,.muted{color:#526b6f;font-size:13px}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f3f7f6;color:#183a42;padding:12px;font-size:14px}
+.row{display:flex;align-items:center;flex-wrap:wrap;gap:7px}input,select,button{font:inherit;min-width:0;max-width:100%;border:1px solid #afc1c2;border-radius:5px;background:white;color:inherit;padding:6px 9px}
+button{cursor:pointer}input{width:100%}select{min-height:38px;line-height:1.3}input[type=checkbox]{width:auto;vertical-align:middle}input:focus,button:focus-visible,select:focus{outline:2px solid #199c82}
+button:hover,.chosen{background:#def2ed}button.go{color:white;background:#006556;border-color:#006556}
+.label{color:#005d5d;border:1px solid #d1e5df;font:14px/1.4 monospace;overflow-wrap:anywhere}
+#results{height:54vh;overflow-y:auto;margin:10px 0}#results button{display:block;text-align:left;width:100%;border:0;border-radius:0;border-bottom:1px solid #e9eeec;padding:10px}
+#results small{display:block;overflow-wrap:anywhere;font:12px/1.5 system-ui}
+#q{margin-top:10px}#resultpage,.pager{margin-top:10px}.pager button{padding:2px 10px}
+.fields{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));margin:12px 0}label{font-size:13px;color:#475e62}label input{font-size:15px;color:#17383a;margin-top:3px}
+#evidence{margin-top:12px}#evidence>div{padding:7px 0;border-bottom:1px solid #e6eae9}.proof{border-left:4px solid #007665}
+.structure{border-left:4px solid #ba7238}#status{color:#94390e}details{margin-top:18px}summary{cursor:pointer}
+@media(max-width:760px){main{display:block;padding:12px}aside{position:static;margin-bottom:14px}#results{height:160px}.fields{grid-template-columns:repeat(2,minmax(0,1fr))}section,aside{padding:14px}}
+</style>
+</head>
+<body><header><strong>ProofScaffold · theorem browser</strong><span id="meta">Opening snapshot…</span></header>
+<main><aside>
+<h2>Find an assertion</h2>
+<div class="row"><select id="mode" aria-label="Search field"><option value="label">Label</option><option value="statement">Statement</option><option value="wiki">Wiki</option></select>
+<button id="reload">Reload</button></div>
+<input id="q" type="search" aria-label="Search" placeholder="Filter by substring">
+<div id="results"></div><div id="resultpage"></div>
+</aside><article>
+<p id="status" role="alert"></p>
+<section class="proof">
+<div id="details"><h2>Proof dependencies</h2><p>Select a label to see the original proof references.</p></div>
+<label id="filter" hidden><input type="checkbox" id="logical"> Logical assertions only (|-)</label><div id="deps"></div><div id="users"></div><details id="source" hidden><summary>Metamath context</summary><pre id="mm"></pre></details>
+</section>
+<section class="structure">
+<h2>Mathematical structures</h2>
+<p class="muted" id="summary"></p>
+<p>Find earlier implications or candidate laws. Check the object, hypotheses and disjoint variables before use.</p>
+<form id="pathform">
+<div class="fields">
+<label>From class<input id="start" list="classes" required></label>
+<label>To class<input id="goal" list="classes"></label>
+<label>Strictly before label<input id="before" required></label>
+<label>Exclude labels<input id="exclude" placeholder="Space separated"></label>
+<label>Law filter<input id="query" placeholder="Label substring"></label>
+</div>
+<datalist id="classes"></datalist>
+<div class="row"><button class="go" id="path" type="submit">Find path</button><button id="laws" type="submit">Candidate laws</button><button id="use" type="button">Use selected label</button></div>
+</form>
+<div id="evidence" aria-live="polite"></div>
+</section>
+</article></main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+let selected="", snapshot="", lookup=0, selection=0, request=0, filters=0;
+const fmt=n=>n.toLocaleString("en-US");
+function node(tag,text,cls=""){const x=document.createElement(tag);x.textContent=text;x.className=cls;return x}
+function report(e){$("status").textContent=e.message}
+async function api(name,args={}){
+  const r=await fetch("/api/index/"+name+"?"+new URLSearchParams(args));
+  const data=await r.json();
+  if(!r.ok)throw Error(data.error);
+  if(snapshot && data.snapshot!==snapshot)throw Error("Snapshot changed. Reload the page.");
+  return data
+}
+function button(text,callback,cls=""){const e=node("button",text,cls);e.type="button";e.onclick=callback;return e}
+function label(s){return button(s,()=>openLabel(s).catch(report),"label"+(s===selected?" chosen":""))}
+function pager(page,offset,limit,go){
+  const wrap=node("div","","row pager");
+  if(offset)wrap.append(button("‹",()=>go(Math.max(0,offset-limit))));
+  wrap.append(node("small",page.total?fmt(offset+1)+"–"+fmt(offset+page.items.length)+" of "+fmt(page.total):"No results"));
+  if(page.next_offset!==null)wrap.append(button("›",()=>go(page.next_offset)));
+  return wrap
+}
+async function find(offset=0){
+  const id=++lookup,limit=25;
+  const data=await api("search",{query:$("q").value,mode:$("mode").value,offset,limit});
+  if(id!==lookup)return;
+  const list=$("results");list.replaceChildren();
+  for(const row of data.items){
+    const x=label(row.label);
+    x.append(node("small",$("mode").value==="label"?row.kind+" · "+row.origin_module_id:row.snippet));
+    list.append(x);
+  }
+  list.scrollTop=0;
+  $("resultpage").replaceChildren(pager(data,offset,limit,n=>find(n).catch(report)));
+}
+async function neighbors(owner,box,direction,offset=0){
+  const limit=15,version=filters;
+  const page=await api("proof_neighbors",{label:owner,direction,limit,offset,logical_only:$("logical").checked});
+  if(owner!==selected || filters!==version)return;
+  const list=node("div","","row");
+  for(const x of page.items)list.append(label(x));
+  box.replaceChildren(node("h3",(direction==="depends_on"?"Direct dependencies":"Reverse dependencies")+" · "+fmt(page.total)),list);
+  if(page.total>limit)box.append(pager(page,offset,limit,n=>neighbors(owner,box,direction,n).catch(report)))
+}
+async function openLabel(key){
+  const id=++selection;const data=await api("assertion",{label:key});
+  if(id!==selection)return;
+  selected=key;$("status").textContent="";
+  for(const b of $("results").children)b.classList.toggle("chosen",b.firstChild.textContent===key);
+  history.replaceState(null,"","#"+encodeURIComponent(key));
+  if(!$("before").value)$("before").value=key;
+  const out=$("details"),origin=data.origin;
+  out.replaceChildren(node("h1",key),node("small",data.kind+" · "+data.origin_module_id+(origin && origin.file!==data.origin_module_id?" · "+origin.file+" #"+origin.line:origin?" #"+origin.line:"")));
+  const lines=data.hypotheses.map(h=>h.label+" "+h.kind+" "+h.formula);
+  for(const pair of data.dv)lines.push("$d "+pair.join(" "));
+  lines.push(data.conclusion);
+  out.append(node("pre",lines.join("\n")));
+  for(const t of [data.docstring,data.wiki])if(t)out.append(node("p",t));
+  if(data.membership_classes.length){
+    const matches=node("div","","row");
+    matches.append(node("span","Explore membership conditions","muted"));
+    for(const c of data.membership_classes)matches.append(button(c,()=>{
+      $("start").value=c;$("before").value=key;request++;$("evidence").textContent="";
+      $("goal").focus()
+    }));
+    out.append(matches)
+  }
+  $("filter").hidden=false;
+  $("deps").replaceChildren();$("users").replaceChildren();$("mm").textContent="";
+  $("source").hidden=false;
+  const [context]=await Promise.all([api("mm_context",{label:key}),neighbors(key,$("deps"),"depends_on"),neighbors(key,$("users"),"used_by")]);
+  if(id===selection)$("mm").textContent=context.lines.map(l=>l.no+"  "+l.text).join("\n");
+}
+async function explore(laws,offset=0){
+  const id=++request,box=$("evidence"),limit=10;
+  box.textContent="";const params=new URLSearchParams({start:$("start").value.trim(),before:$("before").value.trim()});
+  for(const k of $("exclude").value.split(/\s+/).filter(Boolean))params.append("exclude",k);
+  if(laws){params.set("query",$("query").value);params.set("limit",limit);params.set("offset",offset)}
+  else params.set("target",$("goal").value.trim());
+  try{
+    const data=await api(laws?"theory_candidates":"concept_path",params);
+    if(id!==request)return;
+    if(laws){
+      for(const item of data.items){
+        const row=node("div","","row");
+        row.append(label(item.law),node("span",item.matched_class+" · "+(item.via.join(" → ")||"direct condition"),"muted"));box.append(row)
+      }
+      box.append(pager(data,offset,limit,n=>explore(true,n)));
+    }else{
+      box.append(node("small",!data.found?"No path found in this prefix.":data.witness.length?"Class implications only":"Same class, zero steps"));
+      for(const item of data.witness){
+        const row=node("div","","row");row.append(label(item.label),node("code",item.statement));box.append(row)
+      }
+    }
+  }catch(e){if(id===request)box.textContent=e.message}
+}
+async function init(){
+  const info=await api("index_info");snapshot=info.snapshot;
+  $("meta").title="Snapshot "+info.snapshot+" · SHA-256 "+info.sha256;
+  $("meta").textContent=info.source+" · "+fmt(info.assertions)+" assertions · "+snapshot.slice(0,12);
+  $("summary").textContent=fmt(info.implications)+" implications across "+fmt(info.linked_classes)+" classes · "+fmt(info.indexed_classes)+" indexed classes";
+  const tasks=[find()];if(location.hash)tasks.push(openLabel(decodeURIComponent(location.hash.slice(1))));
+  await Promise.all(tasks);
+  let offset=0;
+  while(offset!==null){const p=await api("concepts",{offset,limit:50});for(const c of p.items){const opt=document.createElement("option");opt.value=c.name;$("classes").append(opt)}offset=p.next_offset}
+}
+$("pathform").onsubmit=e=>{e.preventDefault();explore(e.submitter===$("laws"))};
+$("pathform").oninput=()=>{request++;$("evidence").textContent=""};
+$("use").onclick=()=>{$("before").value=selected;request++;$("evidence").textContent=""};
+$("logical").onchange=()=>{
+  filters++;
+  if(selected)Promise.all([neighbors(selected,$("deps"),"depends_on"),neighbors(selected,$("users"),"used_by")]).catch(report)
+};
+$("reload").onclick=()=>location.reload();
+$("q").oninput=$("mode").onchange=()=>find().catch(report);
+init().catch(report);
+</script></body></html>

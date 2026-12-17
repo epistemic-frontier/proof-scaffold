@@ -1,4 +1,4 @@
-"""Install the proof-authoring skill from the same distribution as the CLI."""
+"""Read and install proofscaffold-prove from the same distribution as the CLI."""
 
 from __future__ import annotations
 
@@ -10,15 +10,27 @@ from tempfile import TemporaryDirectory
 _NAME = "proofscaffold-prove"
 
 
-def install_skill(root: Path, *, host: str, force: bool) -> Path:
-    parent = root / {"codex": ".agents", "claude": ".claude"}[host] / "skills"
-    dest = parent / _NAME
+def _bundled_pages() -> dict[Path, bytes]:
     source = files("skfd").joinpath("skills", _NAME)
     pages = {Path("SKILL.md"): source.joinpath("SKILL.md").read_bytes()}
     for ref in source.joinpath("references").iterdir():
-        if ref.name.endswith(".md"):
+        if ref.is_file() and ref.name.endswith(".md"):
             pages[Path("references", ref.name)] = ref.read_bytes()
+    return pages
 
+
+def skill_topics() -> dict[str, str]:
+    """Resolve topics from package resources only, never from a user-supplied path."""
+    return {
+        ("overview" if path == Path("SKILL.md") else path.stem): data.decode("utf-8")
+        for path, data in _bundled_pages().items()
+    }
+
+
+def install_skill(root: Path, *, host: str, force: bool) -> Path:
+    parent = root / {"codex": ".agents", "claude": ".claude"}[host] / "skills"
+    dest = parent / _NAME
+    pages = _bundled_pages()
     parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=parent) as temp:
         stage = Path(temp) / _NAME

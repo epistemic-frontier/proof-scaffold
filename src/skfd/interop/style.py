@@ -1,0 +1,302 @@
+"""Static checks and conservative source formatting. Never import the user's code."""
+
+from __future__ import annotations
+
+import ast
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from skfd.verifier.mmverify import MMError
+
+from .mm import IncludeGraph, iter_statements
+from .store import Manifest, locate
+
+
+@dataclass(frozen=True)
+class Issue:
+    path: str
+    line: int
+    code: str
+    message: str
+
+
+@dataclass
+class Analysis:
+    root: Path
+    issues: list[Issue] = field(default_factory=list)
+    files: set[Path] = field(default_factory=set)
+    exports: dict[Path, set[str]] = field(default_factory=dict)
+
+    def imported(self, name: str, expected: str | None) -> set[str] | None:
+        directory = locate(self.root, name)
+        if directory is None:
+            raise ValueError(f"Missing proof import {name!r} on SKFD_PATH")
+        m = Manifest.read(directory)
+        if expected and expected != m.sha256:
+            raise ValueError(f"Wrong payload SHA-256 for {name}")
+        if m.language != "mm":
+            # Discovering Python exports requires executing the builder.
+            return None
+        base = directory / "files"
+        if base not in self.exports:
+            labels: set[str] = set()
+            depth = 0
+            for _, _, label, op, _ in iter_statements(
+                base / m.entry, IncludeGraph(base)
+            ):
+                if op in ("$p", "$a") or (m.foundation and not depth and op == "$f"):
+                    labels.add(label)
+                depth += int(op == "${") - int(op == "$}")
+            self.exports[base] = labels
+        return self.exports[base]
+
+    def metamath(
+        self,
+        path: Path,
+        base: Path,
+        imports: list[str],
+        pins: dict[str, str],
+        lint: bool,
+    ) -> None:
+        graph = IncludeGraph(base)
+        known: set[str] = set()
+        dynamic = False
+        if lint:
+            for name in imports:
+                labels = self.imported(name, pins.get(name))
+                if labels is None:
+                    dynamic = True
+                else:
+                    known.update(labels)
+                    known.update(f"{name}::{label}" for label in labels)
+        declared: set[str] = set()
+        active: set[str] = set()
+        scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
+        current, number = path, 1
+
+        def error(code: str, message: str) -> None:
+            self.issues.append(Issue(str(current), number, code, message))
+
+        try:
+            for current, number, label, op, body in iter_statements(path, graph):
+                if op == "${":
+                    scopes.append((current, number, set()))
+                    continue
+                if op == "$}":
+                    if len(scopes) == 1:
+                        error("MM003", "Unexpected scope end")
+                    else:
+                        active.difference_update(scopes.pop()[2])
+                    continue
+                if not lint:
+                    continue
+                if op == "$p":
+                    if body.count("$=") != 1 or body[0] == "$=" or body[-1] == "$=":
+                        error("MM001", "Expected a formula and a nonempty proof")
+                        continue
+                    refs = body[body.index("$=") + 1 :]
+                    if "?" in refs:
+                        error("MM004", f"Unfinished proof {label}")
+                        continue
+                    if refs[0] == "(":
+                        if ")" not in refs:
+                            error("MM006", "Unclosed compressed proof header")
+                            continue
+                        end = refs.index(")")
+                        encoded = "".join(refs[end + 1 :])
+                        if not re.fullmatch(r"(?:[U-Y]*[A-T]Z?)+", encoded):
+                            error("MM006", "Invalid compressed proof encoding")
+                        refs = refs[1:end]
+                    for ref in refs:
+                        if (
+                            ref not in active
+                            and ref not in known
+                            and (not dynamic or ref in declared)
+                        ):
+                            error(
+                                "MM005",
+                                f"{label} uses unknown or inactive label {ref!r}",
+                            )
+                            break
+                elif op == "$d" and (len(body) < 2 or len(set(body)) != len(body)):
+                    error(
+                        "MM001",
+                        "Distinct variable lists require at least two different variables",
+                    )
+                elif op == "$f" and len(body) != 2:
+                    error("MM001", "Expected a typecode and a variable")
+                elif op == "$c" and len(scopes) > 1:
+                    error("MM003", "Constant declaration in a local scope")
+                if any(
+                    token.startswith("$") and not (op == "$p" and token == "$=")
+                    for token in body
+                ):
+                    error("MM001", "Unexpected directive in statement")
+                if label:
+                    if label in declared or label in known:
+                        error("MM002", f"Duplicate label {label!r}")
+                    declared.add(label)
+                    active.add(label)
+                    if op in ("$f", "$e"):
+                        scopes[-1][2].add(label)
+            if len(scopes) > 1:
+                current, number, _ = scopes[-1]
+                error("MM003", "Unclosed scope")
+            if lint and not declared and not path.stat().st_size:
+                error("MM001", "Empty Metamath source")
+        except (ValueError, MMError) as exc:
+            if graph.active:
+                current = graph.active[-1]
+            error("MM001", str(exc))
+        self.files.update(graph.seen)
+
+    def python(self, path: Path, imports: list[str] | None) -> None:
+        self.files.add(path)
+        try:
+            data = path.read_bytes()
+            tree = ast.parse(data, filename=str(path))
+            compile(tree, str(path), "exec")
+        except SyntaxError as exc:
+            self.issues.append(Issue(str(path), exc.lineno or 1, "PY001", exc.msg))
+            return
+        if imports is None:
+            return
+        names = set(imports) | {d.replace("-", "_") for d in imports}
+        for name in imports:
+            directory = locate(self.root, name)
+            if directory:
+                names.add(Manifest.read(directory).module)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Attribute)
+                and node.value.attr == "deps"
+                and isinstance(node.value.value, ast.Name)
+                and node.value.value.id == "ctx"
+                and isinstance(node.slice, ast.Constant)
+            ):
+                continue
+            dep = node.slice.value
+            if isinstance(dep, str) and dep not in names:
+                self.issues.append(
+                    Issue(
+                        str(path),
+                        node.lineno,
+                        "PY002",
+                        f"Undeclared ctx.deps import {dep!r}. Check build-dependencies or --require.",
+                    )
+                )
+
+
+_LEXEMES = re.compile(rb"(?<!\S)\$\((?=\s).*?(?<!\S)\$\)(?!\S)|\S+", re.S)
+
+
+def _wrap(raw: bytes, newline: bytes, width: int) -> bytes:
+    """Reflow at token boundaries. Keep scopes, proofs and comments readable."""
+    out = bytearray()
+    line = bytearray()
+    depth = 0
+    indent = 0
+
+    def flush() -> None:
+        if line:
+            out.extend(line)
+            out.extend(newline)
+            line.clear()
+
+    for match in _LEXEMES.finditer(raw):
+        word = match.group()
+        if word.startswith(b"$("):
+            flush()
+            out.extend(b" " * indent + word + newline)
+        elif word in (b"${", b"$}"):
+            flush()
+            if word == b"$}":
+                depth = max(0, depth - 1)
+            out.extend(b"  " * depth + word + newline)
+            if word == b"${":
+                depth += 1
+            indent = 2 * depth
+        else:
+            if line and len(line) + 1 + len(word) > width:
+                flush()
+                indent = 2 * depth + 2
+            line.extend(b" " if line else b" " * indent)
+            line.extend(word)
+            if word in (b"$.", b"$]", b"$="):
+                flush()
+                indent = 2 * depth + (2 if word == b"$=" else 0)
+    flush()
+    return bytes(out)
+
+
+def format_mm(raw: bytes, width: int | None = None) -> bytes:
+    """Keep line breaks, indent width, aligned statements and exact comment bytes."""
+    data = bytearray()
+    previous = b""
+    end = 0
+    newline = b"\r\n" if b"\r\n" in raw else b"\n"
+    if width:
+        result = _wrap(raw, newline, width)
+    else:
+        for item in _LEXEMES.finditer(raw):
+            gap = raw[end : item.start()]
+            if b"\n" in gap:
+                data.extend(newline * gap.count(b"\n"))
+                data.extend(gap.rpartition(b"\n")[2].expandtabs(4))
+            elif not previous or previous == b"$.":
+                data.extend(gap.expandtabs(4))
+            else:
+                data.extend(b" ")
+            previous = item.group()
+            data.extend(previous)
+            end = item.end()
+        if data:
+            data.extend(newline)
+        result = bytes(data)
+    if re.sub(rb"\s+", b" ", result).strip() != re.sub(rb"\s+", b" ", raw).strip():
+        raise ValueError("Refusing to change Metamath tokens")
+    return result
+
+
+def format_python(path: Path, raw: bytes, width: int | None = None) -> bytes:
+    ruff = shutil.which("ruff")
+    if not ruff:
+        raise ValueError(
+            "Python formatting requires Ruff. Install proof-scaffold[style]."
+        )
+    cmd = [
+        ruff,
+        "format",
+        "--isolated",
+        "--no-cache",
+        "--stdin-filename",
+        str(path),
+        "-",
+    ]
+    if width:
+        cmd[2:2] = ["--line-length", str(width)]
+    result = subprocess.run(cmd, input=raw, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode(errors="replace").strip())
+    if ast.dump(ast.parse(raw)) != ast.dump(ast.parse(result.stdout)):
+        raise ValueError(f"Refusing to change the Python syntax tree in {path}")
+    return result.stdout
+
+
+def replace_source(path: Path, before: bytes, after: bytes) -> None:
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        stage = Path(temp.name)
+        temp.write(after)
+    try:
+        if path.is_symlink() or path.read_bytes() != before:
+            raise ValueError(f"File changed while formatting {path}")
+        shutil.copymode(path, stage)
+        os.replace(stage, path)
+    finally:
+        stage.unlink(missing_ok=True)

@@ -19,7 +19,53 @@ uv pip check --python "$python"
 
 env/bin/skfd init-proof first_proof.py
 env/bin/skfd verify first_proof.py | tee first-proof.log
+env/bin/skfd skill show extract > extract.md
+env/bin/skfd skill show proof-cost > proof-cost.md
+env/bin/skfd skill show interop > interop.md
+env/bin/skfd skill show style > style.md
+env/bin/skfd skill show knowledge > knowledge.md
 env/bin/skfd skill install
+env/bin/skfd skill install --host claude
+for host in .agents .claude; do
+  for topic in extract proof-cost knowledge interop style; do
+    cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
+  done
+done
+
+# Check that installed sources are independent of the original include tree.
+mkdir inputs
+echo '$c T $. ax $a T $.' > inputs/axioms.mm
+echo '$[ axioms.mm $] first $p T $= ax $.' > inputs/main.mm
+export SKFD_PATH="$run/units"
+env/bin/skfd install inputs/main.mm --name base
+mv inputs archived
+cat > lift.py <<'PY'
+def build(ctx):
+    b = ctx.deps["base"]
+    out = ctx.mm.sym.label("lift")
+    ctx.mm.p(out, tc=b["T"], expr=[], proof=[b["first"]])
+    ctx.mm.export(out)
+PY
+env/bin/skfd lint base
+env/bin/skfd lint lift.py --require base
+env/bin/skfd format --check base
+env/bin/skfd install lift.py --require base
+echo 'finish $p T $= lift $.' > goal.mm
+env/bin/skfd verify goal.mm --require lift --level 1 --compressed
+"$knife" --verify target/goal_full.compressed.mm
+env/bin/skfd index build goal.mm --require lift
+env/bin/skfd harness doctor
+unset SKFD_PATH
+
+# Exercise the example as shipped, first at break-even, then with a net gain.
+sed -n '/^```metamath$/,/^```$/ { /^```/!p; }' extract.md > sample.mm
+digest=$(sha256sum sample.mm | cut -d ' ' -f1)
+grep -Fq "$digest" extract.md
+extract=(env/bin/skfd proof-cost extract sample.mm --sha256 "$digest" --only t1 t2 t3 t4 --shrink-bytes)
+"${extract[@]}" --protect control t4 > even.json
+"${extract[@]}" --protect control --knife "$knife" --output candidate.mm > extraction.json
+env/bin/skfd proof-cost diff sample.mm candidate.mm --sha256 "$digest" --guard --protect control > impact.json
+
 env/bin/skfd smoke --no-write
 "$python" -I -m skfd.proof.agent_handoff integrate "$fixture/task.json" \
   "$fixture/replay/mp3.json" "$fixture/replay/mp2.json" --knife "$knife" --out final
@@ -47,6 +93,18 @@ example = {"seed": (fixture / task["base"]).read_bytes(), "verified_digest": tas
 for code in re.findall(r"```python\n(.*?)```", guide, flags=re.S):
     exec(code, example)
 assert example["result"].status == "accepted_locally"
+
+even = json.loads(Path("even.json").read_bytes())
+assert even["helpers"] == [] and even["before_sha256"] == even["after_sha256"]
+result = json.loads(Path("extraction.json").read_bytes())
+impact = json.loads(Path("impact.json").read_bytes())
+assert result["mmverify"] and result["knife"]
+assert len(result["helpers"]) == 1 and result["inlined_equal"] == result["callers"] == 4
+assert (result["operations_before"], result["operations_after"]) == (20, 19)
+assert result["controlled_savings"] == 1 and result["bytes_saved"] > 0
+assert impact["edits"] == ["t1", "t2", "t3", "t4"] and not impact["uniform_risks"]
+for key in ("before_sha256", "after_sha256"):
+    assert result[key] == impact[key]
 
 workspace = ProofWorkspace(
     (fixture / task["base"]).read_bytes(),

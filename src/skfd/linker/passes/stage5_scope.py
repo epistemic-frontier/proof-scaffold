@@ -76,7 +76,7 @@ def run(units: list[ProofUnitIR], symtab: Mapping[SymbolId, SymbolDef]) -> Linea
                 used_ids.add(st.label)
                 used_ids.add(st.typecode)
                 used_ids.update(st.expr)
-                used_ids.update(st.proof)
+                used_ids.update(st.references)
                 current_stmts.append(st)
             elif isinstance(st, DisjointVar):
                 used_ids.update(st.vars)

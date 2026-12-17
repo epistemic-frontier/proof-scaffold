@@ -14,6 +14,7 @@ from skfd.core.lir import (
 )
 from skfd.core.symbols import SymbolDef, SymbolId
 from skfd.core.unit import ProofUnitIR
+from skfd.verifier.mmverify import compressed_indices
 
 
 @dataclass(frozen=True)
@@ -43,6 +44,7 @@ def run(units: list[ProofUnitIR], symtab: dict[SymbolId, SymbolDef]) -> Contract
     ambient_f: list[FloatingHyp] = []
     ambient_e: list[EssentialHyp] = []
 
+    hyp_order: dict[int, int] = {}
     for u in units:
         scope_stack_f: list[list[FloatingHyp]] = []
         scope_stack_e: list[list[EssentialHyp]] = []
@@ -63,9 +65,11 @@ def run(units: list[ProofUnitIR], symtab: dict[SymbolId, SymbolDef]) -> Contract
                     current_frame_e = []
 
             elif isinstance(st, FloatingHyp):
+                hyp_order[st.label] = len(hyp_order)
                 current_frame_f.append(st)
 
             elif isinstance(st, EssentialHyp):
+                hyp_order[st.label] = len(hyp_order)
                 current_frame_e.append(st)
 
             elif isinstance(st, Axiom | Theorem):
@@ -103,9 +107,24 @@ def run(units: list[ProofUnitIR], symtab: dict[SymbolId, SymbolDef]) -> Contract
                 )
 
                 if isinstance(st, Theorem):
+                    used = set(st.proof)
+                    if st.compressed is not None:
+                        needed = set(m_vars) | set(m_hyps)
+                        # Labels are not necessarily numbered in declaration
+                        # order. Recover that order for interleaved $f and $e.
+                        slots = (
+                            sorted(needed, key=hyp_order.__getitem__)
+                            + st.compressed.table
+                        )
+                        used = {
+                            slots[i]
+                            for i in compressed_indices(
+                                [st.compressed.code], len(slots)
+                            )
+                            if i is not None and i < len(slots)
+                        }
                     details[st.label] = TheoremDetails(
-                        label=st.label,
-                        direct_dependencies=set(st.proof),
+                        label=st.label, direct_dependencies=used
                     )
 
         if u.kind == "foundation":

@@ -1,11 +1,12 @@
 # skfd/driver/runner.py
 from __future__ import annotations
 
+import hashlib
 import logging
 import inspect
 import importlib.metadata
 import re
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -20,10 +21,13 @@ from skfd.api_v2 import (
     UnitMeta,
 )
 from skfd.builder_v2 import MMBuilderV2
-from skfd.core.lir import Theorem
+from skfd.core.lir import Axiom, FloatingHyp, Theorem
 from skfd.core.origin import OriginTable
 from skfd.core.symbols import SymbolInterner
 from skfd.core.unit import ProofUnitIR
+from skfd.interop.mm import read_unit
+from skfd.interop.runtime import imports, single_module
+from skfd.interop.store import Manifest, locate, pin_differences, validate_name
 from skfd.linker.api import LinkerV1
 from skfd.linker.passes.stage6_relocation import run as relocate
 from skfd.names import NameResolver
@@ -97,6 +101,8 @@ class DriverRunner:
         self.metas: dict[str, UnitMeta] = {}
         self.deps_graph: dict[str, list[str]] = {}
         self.build_order: list[str] = []
+        self.installed: dict[str, tuple[Path, Manifest]] = {}
+        self.single_files: set[str] = set()
 
     def discover(self) -> None:
         """Scan and plan build order."""
@@ -117,10 +123,36 @@ class DriverRunner:
 
     def _resolve_dependency(self, name: str) -> None:
         """Recursively resolve missing dependencies from installed packages."""
-        if name in self.build_paths:
+        if name in self.deps_graph:
             return
 
         project_root = self.root.parent
+        directory = locate(project_root, name)
+        if directory is not None:
+            manifest = Manifest.read(directory)
+            folder = directory / "files"
+            path = folder / manifest.entry
+            self.installed[name] = folder, manifest
+            if path.parent == folder:
+                self.single_files.add(name)
+            self.build_paths[name] = path
+            self.metas[name] = UnitMeta(
+                name,
+                manifest.module,
+                path,
+                "foundation" if manifest.foundation else "library",
+            )
+            self.deps_graph[name] = list(manifest.dependencies)
+            for dep in manifest.dependencies:
+                self._resolve_dependency(dep)
+                expected = manifest.dependency_sha256.get(dep)
+                selected = self.installed.get(dep)
+                if expected is not None and (
+                    selected is None or selected[1].sha256 != expected
+                ):
+                    raise ValueError(f"{name} requires {dep} with payload SHA-256 {expected}")
+            return
+
         pyproject = project_root / "pyproject.toml"
         if pyproject.exists():
             try:
@@ -209,14 +241,54 @@ class DriverRunner:
             for dep in self.deps_graph.get(pkg, []):
                 self._resolve_dependency(dep)
 
+        self._execute()
+
+    def execute_target(
+        self, name: str, source: Path | None = None, requires: tuple[str, ...] = ()
+    ) -> None:
+        """Build just the requested file or installed unit and declared dependencies."""
+        validate_name(name)
+        self.discover()
+        if source is not None:
+            if name in self.build_paths or name in requires:
+                raise ValueError(
+                    f"Source name conflicts with a required or local unit: {name}"
+                )
+            self.single_files.add(name)
+            self.build_paths[name] = source
+            self.metas[name] = UnitMeta(name, name, source)
+            self.deps_graph[name] = [
+                validate_name(dep) for dep in dict.fromkeys(requires)
+            ]
+        elif name not in self.metas and locate(self.root.parent, name) is None:
+            raise ValueError(f"Unknown unit {name}. Check SKFD_PATH.")
+        pending = [name]
+        needed: set[str] = set()
+        while pending:
+            unit = pending.pop()
+            if unit in needed:
+                continue
+            self._resolve_dependency(unit)
+            needed.add(unit)
+            pending.extend(self.deps_graph[unit])
+        self.deps_graph = {n: d for n, d in self.deps_graph.items() if n in needed}
+        self.metas = {n: m for n, m in self.metas.items() if n in needed}
+        self._execute()
+
+    def _execute(self) -> None:
         self._validate_foundation_units()
 
         order = self._order_foundation_first(sort_packages(self.deps_graph))
         self.build_order = list(order)
         logger.info(f"Build plan: {order}")
 
-        for pkg_name in order:
-            self.build_package(pkg_name)
+        manifests = [m for _, m in self.installed.values()]
+        for m in manifests:
+            for warning in pin_differences(m, manifests):
+                logger.warning("Python distribution pin mismatch: %s", warning)
+        with imports(self.installed):
+            for pkg_name in order:
+                self.build_package(pkg_name)
 
     def _foundation_units(self) -> list[str]:
         return [
@@ -259,32 +331,44 @@ class DriverRunner:
             if dep not in self.exports_by_pkg:
                 raise ValueError(f"Dependency '{dep}' must be built before '{name}'")
 
+        meta = self.metas[name]
+        build_path = self.build_paths.get(name)
+        if build_path is not None and build_path.suffix == ".mm":
+            unit = read_unit(
+                build_path,
+                name=name,
+                kind=meta.kind,
+                interner=self.interner,
+                origins=self.origin_table,
+                dependencies={dep: self.exports_by_pkg[dep] for dep in deps_names},
+                root=self.installed[name][0]
+                if name in self.installed
+                else build_path.parent,
+            )
+            self._record(name, unit, ProofCoverage())
+            return
         mod: Any
-        if name in self.build_paths:
-            build_path = self.build_paths[name]
-            mod = load_build_module(build_path)
-        else:
+        if build_path is None:
             mod = self._external_modules[name]
-
-        if not hasattr(mod, "build"):
-            raise ValueError(f"build.py for '{name}' is missing a build(ctx) entrypoint")
-
-        sig = inspect.signature(mod.build)
-        params = list(sig.parameters.values())
-        wants_ctx = (
-            len(params) == 1
-            and params[0].kind
-            in (
+        elif name in self.single_files:
+            mod = single_module(name, build_path)
+        else:
+            mod = load_build_module(build_path)
+        build = getattr(mod, "build", None)
+        script = getattr(mod, "build_proof", None)
+        if build is None and script is None:
+            raise ValueError(
+                f"build.py for '{name}' is missing a build(ctx) entrypoint"
+            )
+        if build is not None:
+            params = list(inspect.signature(build).parameters.values())
+            if len(params) != 1 or params[0].kind not in (
                 inspect.Parameter.POSITIONAL_ONLY,
                 inspect.Parameter.POSITIONAL_OR_KEYWORD,
-            )
-        )
-        if not wants_ctx:
-            raise TypeError(
-                f"build() for '{name}' must have signature build(ctx: BuildContextV2) -> None"
-            )
-
-        meta = self.metas[name]
+            ):
+                raise TypeError(
+                    f"build() for '{name}' must have signature build(ctx: BuildContextV2) -> None"
+                )
         dep_exports: dict[str, ExportsView] = {}
         dep_metas: dict[str, UnitMeta] = {}
         for dep in deps_names:
@@ -310,9 +394,31 @@ class DriverRunner:
             log=logger,
             coverage=coverage,
         )
-        mod.build(ctx)
+        # Imported foundation variables already have an active $f. Never let
+        # auto_f emit a second floating declaration for an identical symbol.
+        for dep in self._get_transitive_deps(name):
+            parent = self.lirs[dep]
+            if parent.kind == "foundation":
+                public = set(parent.exports)
+                for st in parent.lir_stmts:
+                    if isinstance(st, FloatingHyp) and st.label in public:
+                        mm.auto.use_existing_floating(st.var, label=st.label)
+        if build is not None:
+            build(ctx)
+        else:
+            assert script is not None
+            if len(inspect.signature(script).parameters) == 2:
+                script(mm, deps_view)
+            else:
+                script(mm)
         unit = replace(mm.finish(), kind=meta.kind)
+        if build is None and not any(
+            isinstance(item, Theorem) for item in unit.lir_stmts
+        ):
+            raise ValueError("build_proof must emit a theorem with mm.p()")
+        self._record(name, unit, coverage)
 
+    def _record(self, name: str, unit: ProofUnitIR, coverage: ProofCoverage) -> None:
         symtab = self.interner.symbol_table()
         coverage_report = build_proof_coverage_report(
             unit=unit,
@@ -328,6 +434,21 @@ class DriverRunner:
             sym = symtab.get(sid)
             if sym is not None:
                 exports_dict[sym.local_name] = sid
+        # The syntax of an exported assertion is public too. In particular
+        # prelude exports wi, but does not list the parentheses separately.
+        # Never infer an assertion or a hypothesis export from its use.
+        if self.installed or self.single_files:
+            public_ids = set(unit.exports)
+            for st in unit.lir_stmts:
+                if isinstance(st, (Axiom, Theorem)) and st.label in public_ids:
+                    for token in (st.typecode, *st.expr):
+                        symbol = symtab[token]
+                        if symbol.kind == "Const":
+                            if (
+                                exports_dict.setdefault(symbol.local_name, token)
+                                != token
+                            ):
+                                raise ValueError(f"Ambiguous public syntax in {name}: {symbol.local_name}")
         self.exports_by_pkg[name] = exports_dict
 
         # Pre-check: LIR must not be empty to avoid emitting degenerate monoliths
@@ -382,6 +503,21 @@ class DriverRunner:
         with open(namesfile, "w", encoding="utf-8") as f:
             json.dump(self.names.used_mappings(), f, indent=2, sort_keys=True)
 
+        if self.installed or self.single_files:
+            selected = [self.installed[n][1] for n in chain if n in self.installed]
+            receipt = {
+                "format": "skfd.link.v1",
+                "target": name,
+                "sha256": hashlib.sha256(outfile.read_bytes()).hexdigest(),
+                "build_order": chain,
+                "units": [asdict(m) for m in selected],
+                "pin_differences": [
+                    item for m in selected for item in pin_differences(m, selected)
+                ],
+            }
+            (self.target_dir / f"{stem}.units.json").write_text(
+                json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
         logger.info(f"Generated verification monolith: {outfile} (Map: {mapfile})")
 
     def replay_source(self, package: str, label: str) -> ReplaySource:
@@ -390,6 +526,8 @@ class DriverRunner:
         for unit in [*self._get_transitive_deps(package), package]:
             for st in self.lirs[unit].lir_stmts:
                 if isinstance(st, Theorem) and names[st.label] == label:
+                    if st.compressed is not None:
+                        raise ValueError("Imported compressed theorem has no authored flat replay")
                     return ReplaySource(
                         tuple(names[t] for t in (st.typecode, *st.expr)),
                         tuple(names[t] for t in st.proof),

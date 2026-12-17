@@ -253,7 +253,7 @@ def run(
                     )
                 _check_math_tokens(u, st.origin_ref, st.expr, field="expr")
 
-                for t in st.proof:
+                for t in st.references:
                     k = kind_of(t)
                     if k != "Label":
                         _raise(

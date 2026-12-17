@@ -15,6 +15,14 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Changes in 0.1.0
+
+- Link [native Metamath and Python units](src/skfd/skills/proofscaffold-prove/references/interop.md) in either direction. Install proof sources from PyPI, GitHub, wheels or local files with `skfd install`. Explicit dependencies and `SKFD_PATH` select the build environment.
+- Run `skfd lint` for static diagnostics and `skfd format --check` to preview source changes. The [style guide](src/skfd/skills/proofscaffold-prove/references/style.md) covers project directories, explicit widths and the optional Ruff integration.
+- Multi-file databases preserve inclusion order, scope, compressed proof sharing and source locations. The driver records selected inputs and exact pin differences beside the monolith.
+- Use `skfd index build` for a shared proof and concept index, `skfd serve` for the browser, `skfd mcp` for stdio queries and `skfd harness doctor` for a local preflight.
+- Compare proof costs, audit callers and preview reusable lemmas with `skfd proof-cost`. Browse the bundled guides with `skfd skill list`.
+
 ## Changes in 0.0.16
 
 - Both mmverify entry points now enforce hypothesis and variable scope consistently. Proofs that cite expired hypotheses or use variables without an active type declaration are rejected.
@@ -27,7 +35,7 @@ On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
 3.11–3.15, the optional companion wheel installs alongside the core package:
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.0.16'
+python -m pip install 'proof-scaffold[native]==0.1.0'
 ```
 
 From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
@@ -45,7 +53,7 @@ Full artifact acceptance requires mmverify, metamath-knife and the release audit
 
 - Generate a self-contained example with `skfd init-proof my_proof.py`, then run `skfd verify my_proof.py`. The generated script derives that two is even, emits a Metamath theorem and verifies it with the bundled mmverify.
 - Install the `proofscaffold-prove` skill with `skfd skill install`. For pinned databases, use `TheoremSlice.for_authoring` and `apply_rule` from `skfd.proof` to inspect visible contracts and check individual rule applications. Project 030 supports incremental candidate checks, cold rebuilds and independent release verification.
-- For Python 3.10, the last compatible core release is 0.0.13. Check the version pins before upgrading an existing logic project. At the time of this release, `metamath-logic==0.0.7` requires `proof-scaffold==0.0.10` and `metamath-prelude==0.0.7` requires `proof-scaffold==0.0.13`. The self-contained starter needs only the core package. [Logic metadata](https://pypi.org/pypi/metamath-logic/0.0.7/json) · [Prelude metadata](https://pypi.org/pypi/metamath-prelude/0.0.7/json)
+- For Python 3.10, the last compatible core release is 0.0.13. Check the version pins before upgrading an existing logic project. Both downstream 0.0.8 candidates pin `proof-scaffold==0.1.0`. Earlier pins differ. `metamath-logic==0.0.7` requires `proof-scaffold==0.0.10` and `metamath-prelude==0.0.7` requires `proof-scaffold==0.0.13`. The self-contained starter needs only the core package. [Logic metadata](https://pypi.org/pypi/metamath-logic/0.0.7/json) · [Prelude metadata](https://pypi.org/pypi/metamath-prelude/0.0.7/json)
 
 ## Why ProofScaffold
 
@@ -93,9 +101,23 @@ This will:
 
 ---
 
-## Install the proof-authoring skill
+## Read or install the proof-authoring skill
 
-From a proof project, use the CLI from the same Python environment that will run your proofs:
+Use the CLI from the same Python environment that will run your proofs. In a build of this branch, `list` and `show` read the bundled guides without installing anything into your project.
+
+```sh
+skfd skill list
+skfd skill show
+skfd skill show proof-cost
+skfd skill show extract
+skfd skill show knowledge
+skfd skill show interop
+skfd skill show style
+```
+
+Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
+
+To make the skill available to your agent, run the installer from the proof project.
 
 ```sh
 skfd skill install
@@ -103,7 +125,11 @@ skfd skill install
 
 This copies `proofscaffold-prove` and its reference pages into `.agents/skills/`. Invoke it as `$proofscaffold-prove` in Codex. For Claude Code use `skfd skill install --host claude` and invoke `/proofscaffold-prove`. Add `--user` for a personal installation across projects. After upgrading the package, run the installer again. It reports differing local files. Use `--force` to update the bundled pages and preserve unrelated files.
 
-The skill covers single-author rule application, worker replies and independent final review. Dispatch and integration also require the project's metamath-knife executable. [Two-target replay and worker protocol](examples/agent_handoff/README.md)
+For a task with a pinned database and digest, try this request.
+
+> $proofscaffold-prove Look for a reusable lemma across t1 through t4. Protect control and its dependencies. Preview the savings after charging the definition and calls. Leave the source unchanged.
+
+For worker replies and independent final review, see the [two-target replay and worker protocol](examples/agent_handoff/README.md). Dispatch and integration require the project's metamath-knife executable.
 
 ## Example: a tiny proof script
 
@@ -305,12 +331,24 @@ python -m skfd.cli verify --coverage declared <project-name>
 verification monolith. Packages without coverage declarations keep the existing
 behavior and report that coverage is limited to the emitted monolith.
 
-### Browse theorem dependency chains (local web)
+### Share a verified index between the browser and an MCP client
+
 ```bash
-python -m skfd.cli serve <project-name> --port 8000
+skfd index build set.mm -o target/set.sqlite
+skfd harness doctor --index target/set.sqlite
+skfd serve --index target/set.sqlite --port 8000
 ```
 
-Then open http://127.0.0.1:8000/ and search/click assertions to inspect direct and reverse dependencies.
+Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
+`skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
+Both readers use the same eight queries and report the snapshot ID.
+The browser shows actual dependencies and class implications separately.
+Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
+
+Pass a trusted project name in place of `set.mm` to build and verify the linked monolith.
+`skfd serve <project-name>` still works and builds a temporary index.
+See [the query guide](src/skfd/skills/proofscaffold-prove/references/knowledge.md)
+for digest checks, boundaries, examples and troubleshooting. The [design note](projects/032-knowledge-index.en.md) and its [Chinese edition](projects/032-knowledge-index.zh.md) explain how the evidence is derived.
 
 ---
 
@@ -335,6 +373,7 @@ See [`CONTRIBUTING.md`](./CONTRIBUTING.md) for development workflow and contribu
 Start here:
 
 * [Project 031 · Proof engineering and program verification](projects/031-program-verification-boundary.en.md) ([中文](projects/031-program-verification-boundary.zh.md)) — how downstream projects use ProofScaffold and own their application claims.
+* [Project 032 · Choosing and refactoring proofs by cost](projects/032-proof-cost.en.md) ([中文](projects/032-proof-cost.zh.md)) — optional rule ranking, reuse proposals and downstream impact checks with `skfd proof-cost`. See [automatic lemma extraction](projects/032-lemma-extraction.en.md) ([中文](projects/032-lemma-extraction.zh.md)) for the checked refactoring workflow.
 * `projects/009-logic_driver.md` — driver design, IR, and the Transient Monolith strategy.
 * `examples/` — minimal and larger proof examples.
 * `src/skfd/` — core toolchain implementation.

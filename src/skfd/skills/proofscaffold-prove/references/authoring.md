@@ -30,3 +30,9 @@ assert result.status == "accepted_locally", result.diagnostic
 ```
 
 Submit the selected proof through the task's integration and independent verification path. A compressed seed works for contract lookup. Project 030 file handoff currently requires a self-contained seed with normal RPN proofs. Use the project's whole-database judge when it supplies a compressed seed and its own submission procedure.
+
+## Choosing a derivation
+
+If several rules fit, use [proof costs and reuse](proof-cost.md) to rank them with the actual premise costs. For an existing target, check an RPN sketch with `skfd proof-cost advise` or look for an earlier lemma with `skfd proof-cost reuse`. Submit only steps that fit the task's scope and dependency policy.
+
+When several targets repeat an internal derivation and the project permits new declarations, follow [automatic lemma extraction](extract.md). In a Python project, carry accepted changes back to the constructors and verify the rebuilt artifact. Generated monoliths are temporary.

@@ -227,6 +227,37 @@ class FrameStack(list):
         return dvs, hypotheses
 
 
+def compressed_indices(parts: Sequence[str], size: int) -> Iterator[int | None]:
+    """Decode absolute slot numbers, including saved results. None denotes Z."""
+    prefix = 0
+    can_save = False
+    saved_count = 0
+    for part in parts:
+        for ch in part:
+            if "A" <= ch <= "T":
+                index = 20 * prefix + ord(ch) - ord("A")
+                prefix = 0
+                if index >= size + saved_count:
+                    raise MMError("unknown compressed proof reference")
+                yield index
+                can_save = True
+            elif "U" <= ch <= "Y":
+                prefix = 5 * prefix + ord(ch) - ord("U") + 1
+                if 20 * prefix >= size + saved_count:
+                    raise MMError("unknown compressed proof reference")
+                can_save = False
+            elif ch == "Z" and can_save:
+                yield None
+                saved_count += 1
+                can_save = False
+            else:
+                raise MMError(
+                    f"invalid compressed proof character or placement: {ch}"
+                )
+    if prefix:
+        raise MMError("incomplete compressed proof index")
+
+
 class MM:
     def __init__(self):
         self.fs = FrameStack()
@@ -376,36 +407,13 @@ class MM:
                 raise MMError(f"invalid compressed label: {label}")
             labels.append(label)
 
-        prefix = 0
-        can_save = False
-        saved_count = 0
-        for i in range(end + 1, len(proof)):
-            for ch in proof[i]:
-                if "A" <= ch <= "T":
-                    index = 20 * prefix + ord(ch) - ord("A")
-                    prefix = 0
-                    if index < len(labels):
-                        yield labels[index]
-                    elif index < len(labels) + saved_count:
-                        yield index - len(labels)
-                    else:
-                        raise MMError("unknown compressed proof reference")
-                    can_save = True
-                elif "U" <= ch <= "Y":
-                    prefix = 5 * prefix + ord(ch) - ord("U") + 1
-                    if 20 * prefix >= len(labels) + saved_count:
-                        raise MMError("unknown compressed proof reference")
-                    can_save = False
-                elif ch == "Z" and can_save:
-                    yield None
-                    saved_count += 1
-                    can_save = False
-                else:
-                    raise MMError(
-                        f"invalid compressed proof character or placement: {ch}"
-                    )
-        if prefix:
-            raise MMError("incomplete compressed proof index")
+        for index in compressed_indices(proof[end + 1 :], len(labels)):
+            if index is None:
+                yield None
+            elif index < len(labels):
+                yield labels[index]
+            else:
+                yield index - len(labels)
 
     def verify(self, stat_label: str, stat: list[str], proof: list[str]) -> None:
         if not proof:

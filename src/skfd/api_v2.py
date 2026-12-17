@@ -52,7 +52,13 @@ class DepsView:
     def __getitem__(self, key: str) -> ExportsView:
         dist = self._alias_to_dist.get(key)
         if dist is None:
-            raise KeyError(key)
+            error = KeyError(key)
+            error.add_note(
+                f"Missing proof import {key!r}. Declare it in [tool.skfd] "
+                f"build-dependencies in pyproject.toml or use --require {key} "
+                "for a standalone file. SKFD_PATH only locates units."
+            )
+            raise error
         return self._by_dist[dist]
 
     def __getattr__(self, key: str) -> ExportsView:

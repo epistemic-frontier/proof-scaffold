@@ -4,6 +4,8 @@ Use the task path and Python interpreter supplied with the assignment. Read the 
 
 Copy `response_template` to your reply file. Keep the schema, target and digests. For v1, fill `proof` with normal RPN labels. For v2, keep the original proof hash and set `replace_steps` to `{"start": i, "stop": j, "steps": [...]}`. Offsets are zero-based in the original seed and both endpoints must be inside the assigned window. The replacement covers `[i, j)`. Each retry starts from the same seed.
 
+For shortening, use [cost advice](proof-cost.md) only on data you may inspect. Filter rules to the permitted imports and recheck the submitted window. A new lemma declaration cannot be carried in a proof reply. Send repeated reasoning, affected labels and any measured gain to the coordinator separately. Keep the packet and seed intact.
+
 ```sh
 python -m skfd.proof.agent_handoff check "$TASK" "$REPLY"
 ```

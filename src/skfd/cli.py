@@ -22,22 +22,10 @@ from skfd.proof.ir import ProofRuleShapeError
 from skfd.verifier import VerificationFailure, verify
 from skfd.verifier.aggregate import VerifierResult, summarize
 from skfd.api_v2 import BuildConfig
-from skfd.web.theorem_browser import (
-    build_mm_context_bundle,
-    build_theorem_graph,
-    serve as serve_theorem_browser,
-)
-
 from .config import VerifierConfig, load_config, save_config
 from .doctor.alignment import check_alignment
 from .doctor.check import run_sanity
 from .doctor.slice import slice_package
-
-# Hack: ensure CWD is in path so we can import examples/user code
-cwd = str(Path.cwd())
-if cwd not in sys.path:
-    # Use insert(1) if 0 is script path, or just 0.
-    sys.path.insert(0, cwd)
 
 
 def _build_dir(*parts: str) -> Path:
@@ -378,9 +366,24 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     # Check if 'package' argument looks like a file script
     compressed = getattr(args, "compressed", False)
     target_arg = args.package
-    target_path = Path(target_arg)
+    from skfd.interop.runtime import source_target
+    from skfd.interop.store import locate
 
-    if target_path.suffix == ".py" or (target_path.exists() and target_path.is_file()):
+    project = (args.root or Path.cwd()).resolve()
+    target_path = project / target_arg
+    requires = tuple(getattr(args, "require", ()))
+    source = source_target(project, target_arg, requires)
+    installed = (
+        source is None
+        and not target_path.is_file()
+        and Path(target_arg).name == target_arg
+        and locate(project, target_arg) is not None
+    )
+    if (
+        source is None
+        and not installed
+        and (target_path.suffix == ".py" or target_path.is_file())
+    ):
         if compressed:
             print("--compressed requires a package build", file=sys.stderr)
             return 1
@@ -392,7 +395,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     root = (args.root or Path.cwd()) / "src"
     target = (args.root or Path.cwd()) / "target"
 
-    if not root.exists():
+    if not root.exists() and source is None and not installed:
         print(f"Error: Source directory not found: {root}", file=sys.stderr)
         return 1
 
@@ -407,11 +410,14 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
     try:
         # Build phase
-        print("Building all packages...")
-        runner.execute_all()
+        pkg = source.stem if source is not None else args.package
+        if source is not None or installed:
+            runner.execute_target(pkg, source, requires)
+        else:
+            print("Building all packages...")
+            runner.execute_all()
 
         # Verify phase
-        pkg = args.package
         if pkg not in runner.lirs and "." in pkg:
             root_pkg = pkg.split(".", 1)[0]
             if root_pkg in runner.lirs:
@@ -450,7 +456,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if not active_cmds:
             print("Warning: No active verifiers configured.", file=sys.stderr)
 
-            if compressed:
+            if (
+                compressed
+                or installed
+                or source is not None
+                or getattr(runner, "installed", {})
+            ):
                 return 1
 
         all_passed = True
@@ -492,88 +503,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         print(f"Verification failed: {e}", file=sys.stderr)
         if isinstance(e, ProofRuleShapeError):
             print(e.diag.to_json(), file=sys.stderr)
-        _print_friendly_hint(e)
-        traceback.print_exc()
-        return 1
-
-
-def _cmd_serve(args: argparse.Namespace) -> int:
-    root_dir = args.root or Path.cwd()
-    root = root_dir / "src"
-    target = root_dir / "target"
-
-    if not root.exists():
-        print(f"Error: Source directory not found: {root}", file=sys.stderr)
-        return 1
-
-    print(f"Initializing build driver (src={root}, target={target})...")
-    runner = DriverRunner(root, target)
-    level = getattr(args, "level", 0)
-    runner.cfg = BuildConfig(
-        auto_f=getattr(getattr(runner, "cfg", None), "auto_f", True),
-        warn_raw=True,
-        forbid_raw=level >= 1,
-    )
-
-    try:
-        print("Building all packages...")
-        runner.execute_all()
-
-        if not runner.lirs:
-            print(
-                f"Error: No build units discovered under {root} (expected build.py files).",
-                file=sys.stderr,
-            )
-            return 1
-
-        pkg = args.package
-        if pkg not in runner.lirs and "." in pkg:
-            root_pkg = pkg.split(".", 1)[0]
-            if root_pkg in runner.lirs:
-                print(
-                    f"Package '{pkg}' not found as a build unit; "
-                    f"falling back to top-level package '{root_pkg}'."
-                )
-                pkg = root_pkg
-
-        if pkg not in runner.lirs:
-            print(
-                f"Error: Build unit '{pkg}' not found (discovered: {sorted(runner.lirs.keys())}).",
-                file=sys.stderr,
-            )
-            return 1
-
-        chain = runner._get_transitive_deps(pkg)
-        chain.append(pkg)
-        units = [runner.lirs[n] for n in chain]
-        wiki_dir = getattr(args, "wiki_dir", None)
-        graph = build_theorem_graph(
-            units=units,
-            origin_table=runner.origin_table,
-            interner=runner.interner,
-            conformance_level=level,
-            project_root=root_dir,
-            wiki_dir=wiki_dir,
-        )
-        mm = build_mm_context_bundle(
-            units=units,
-            origin_table=runner.origin_table,
-            interner=runner.interner,
-            conformance_level=level,
-        )
-
-        host = getattr(args, "host", "127.0.0.1")
-        port = int(getattr(args, "port", 8000))
-        print(f"Serving theorem browser for '{pkg}' on http://{host}:{port}/")
-        serve_theorem_browser(
-            graph=graph, mm=mm, host=host, port=port, project_root=root_dir
-        )
-        return 0
-    except KeyboardInterrupt:
-        print("\nStopped.")
-        return 0
-    except Exception as e:
-        print(f"Serve failed: {e}", file=sys.stderr)
         _print_friendly_hint(e)
         traceback.print_exc()
         return 1
@@ -867,6 +796,19 @@ def _print_friendly_hint(exc: Exception) -> None:
         )
 
 
+def _cmd_skill_read(args: argparse.Namespace) -> int:
+    from skfd.skill_install import skill_topics
+
+    topics = skill_topics()
+    if args.skill_cmd == "list":
+        print("\n".join(sorted(topics)))
+    elif args.topic in topics:
+        sys.stdout.write(topics[args.topic])
+    else:
+        raise ValueError(f"unknown skill topic {args.topic!r}. Run 'skfd skill list'.")
+    return 0
+
+
 def _cmd_skill_install(args: argparse.Namespace) -> int:
     from skfd.skill_install import install_skill
 
@@ -883,9 +825,42 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--root", type=Path, help="Project root", default=None)
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    skill = sub.add_parser("skill", help="Manage the bundled proof-authoring skill")
+    from skfd.interop.install import register as register_install
+    from skfd.interop.style_cli import register as register_style
+    from skfd.proof.cost_cli import register as register_cost
+
+    register_style(
+        sub.add_parser("lint", help="Check proof sources without executing Python"),
+        sub.add_parser("format", help="Format proof sources or check a proposed change"),
+    )
+    register_install(
+        sub.add_parser(
+            "install", help="Install a Python or Metamath proof unit into SKFD_PATH"
+        )
+    )
+
+    register_cost(
+        sub.add_parser("proof-cost", help="Measure proofs, advise edits or extract lemmas")
+    )
+
+    skill = sub.add_parser(
+        "skill",
+        help="Read or install the bundled proofscaffold-prove skill",
+        description="Read proofscaffold-prove guides or install them for Codex or Claude Code.",
+    )
     skill_commands = skill.add_subparsers(dest="skill_cmd", required=True)
-    install = skill_commands.add_parser("install", help="Install proofscaffold-prove in this project")
+    topics = skill_commands.add_parser("list", help="List bundled guide topics")
+    topics.set_defaults(func=_cmd_skill_read)
+    show = skill_commands.add_parser(
+        "show", help="Read the overview or a guide such as proof-cost or extract"
+    )
+    show.add_argument(
+        "topic", nargs="?", default="overview", help="Topic from 'skfd skill list'"
+    )
+    show.set_defaults(func=_cmd_skill_read)
+    install = skill_commands.add_parser(
+        "install", help="Install the skill and all bundled guides"
+    )
     install.add_argument("--host", choices=("codex", "claude"), default="codex")
     install.add_argument("--user", action="store_true", help="Install for the current user")
     install.add_argument("--force", action="store_true", help="Replace differing bundled files")
@@ -962,7 +937,7 @@ def main(argv: list[str] | None = None) -> int:
     p_verify.add_argument(
         "package",
         metavar="TARGET",
-        help="Project name from pyproject.toml ([project].name), or a .py proof script",
+        help="Project or installed unit, .mm file or .py proof script",
     )
     p_verify.add_argument(
         "--level",
@@ -984,42 +959,21 @@ def main(argv: list[str] | None = None) -> int:
         "--compressed", action="store_true",
         help="Verify the compressed package artifact and diagnose a rejected theorem",
     )
+    p_verify.add_argument(
+        "--require",
+        action="append",
+        default=[],
+        metavar="UNIT",
+        help="Import a proof unit into a .mm or .py source, repeatable",
+    )
     p_verify.set_defaults(func=_cmd_verify)
 
-    # --- serve (theorem browser) ---
-    p_serve = sub.add_parser(
-        "serve", help="Serve a local theorem dependency browser for a project"
-    )
-    p_serve.add_argument(
-        "package",
-        metavar="TARGET",
-        help="Project name from pyproject.toml ([project].name)",
-    )
-    p_serve.add_argument(
-        "--host",
-        default="127.0.0.1",
-        help="Bind address (default: 127.0.0.1)",
-    )
-    p_serve.add_argument(
-        "--port",
-        type=int,
-        default=8000,
-        help="Port (default: 8000)",
-    )
-    p_serve.add_argument(
-        "--level",
-        type=int,
-        default=0,
-        choices=[0, 1, 2],
-        help="Conformance level (0=Loose, 1=Strict Interface, 2=FOL)",
-    )
-    p_serve.add_argument(
-        "--wiki-dir",
-        type=Path,
-        default=None,
-        help="Path to wiki/*.md encyclopedia directory",
-    )
-    p_serve.set_defaults(func=_cmd_serve)
+    from skfd.knowledge.cli import register_serve, register_index, register_mcp, register_harness
+
+    register_serve(sub.add_parser("serve", help="Browse proof dependencies and concepts"))
+    register_index(sub.add_parser("index", help="Build a shared proof and concept index"))
+    register_mcp(sub.add_parser("mcp", help="Run read-only MCP tools over stdio"))
+    register_harness(sub.add_parser("harness", help="Check local proof agent integration"))
 
     # --- debug (mm slice) ---
     p_debug = sub.add_parser(
@@ -1071,7 +1025,11 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
 
     root = args.root or Path.cwd()
-    _configure_path(root)
+    standalone = args.cmd in ("serve", "index") and (
+        not args.package or args.package.endswith(".mm")
+    )
+    if args.cmd not in ("mcp", "harness", "install", "lint", "format") and not standalone:
+        _configure_path(root)
 
     try:
         if hasattr(args, "func"):

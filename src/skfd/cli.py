@@ -883,6 +883,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--root", type=Path, help="Project root", default=None)
     sub = p.add_subparsers(dest="cmd", required=True)
 
+    from skfd.proof.cost_cli import register as register_cost
+
+    register_cost(sub.add_parser("proof-cost", help="Profile, advise or compare checked proofs"))
+
     skill = sub.add_parser("skill", help="Manage the bundled proof-authoring skill")
     skill_commands = skill.add_subparsers(dest="skill_cmd", required=True)
     install = skill_commands.add_parser("install", help="Install proofscaffold-prove in this project")

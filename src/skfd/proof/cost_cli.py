@@ -28,6 +28,16 @@ def register(parser: argparse.ArgumentParser) -> None:
     )
     inspect.add_argument("spec", type=Path)
     inspect.set_defaults(func=_inspect)
+    scope = sub.add_parser(
+        "scope",
+        help="Infer binding and candidates from verified interval and disk formulas",
+    )
+    scope.add_argument("database", type=Path)
+    scope.add_argument("--sha256")
+    scope.add_argument(
+        "--mesh", type=int, default=100, help="endpoint grid denominator (1..100)"
+    )
+    scope.set_defaults(func=_scope)
     x = sub.add_parser(
         "extract", help="Mine repeated open proofs and check a candidate monolith"
     )
@@ -46,8 +56,8 @@ def register(parser: argparse.ArgumentParser) -> None:
     x.add_argument(
         "--minimum",
         type=int,
-        default=3,
-        help="minimum number of distinct benefiting proofs",
+        default=None,
+        help="minimum distinct benefiting proofs (3, or 2 for --infer-scopes)",
     )
     x.add_argument("--limit", type=int, default=3, help="maximum number of new lemmas")
     x.add_argument(
@@ -86,6 +96,11 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--align-roots",
         action="store_true",
         help="also try variable-depth root patterns without a tower",
+    )
+    x.add_argument(
+        "--infer-scopes",
+        action="store_true",
+        help="discover callers and shared weights from local definitions, without a witness file",
     )
     x.set_defaults(func=_extract)
 
@@ -319,6 +334,21 @@ def _run(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def _scope(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .cost import CostIndex
+    from .scopes import from_index
+
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        idx = CostIndex.read(args.database.read_bytes(), sha256=args.sha256)
+        print(json.dumps(from_index(idx, args.mesh).describe(), sort_keys=True))
+    finally:
+        mmverify.verbosity = saved
+    return 0
+
+
 def _extract(args: argparse.Namespace) -> int:
     from skfd.verifier import mmverify
 
@@ -333,7 +363,10 @@ def _extract(args: argparse.Namespace) -> int:
             only=args.only,
             protect=args.protect,
             depth=args.depth,
-            minimum=args.minimum,
+            minimum=args.minimum
+            if args.minimum is not None
+            else (2 if args.infer_scopes else 3),
+            infer_scopes=args.infer_scopes,
             limit=args.limit,
             budget=args.budget,
             shrink_bytes=args.shrink_bytes,

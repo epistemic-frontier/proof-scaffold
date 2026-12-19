@@ -118,6 +118,30 @@ class Index:
         """Describe the pinned source digest, snapshot, schema and graph counts."""
         return dict(**self.meta, **self.counts)
 
+    def witness_scopes(self) -> Result:
+        """Infer interval witness scopes and candidate merges in the complete pinned index."""
+        from skfd.proof.scopes import discover
+        from skfd.proof.slice import Contract, Hypothesis
+        from collections.abc import Iterator
+
+        def contracts() -> Iterator[tuple[str, Contract]]:
+            rows = self.db.execute(
+                "SELECT label,statement,hypotheses,dv FROM node WHERE kind='theorem' ORDER BY sid"
+            )
+            for label, stat, hyps, dv in rows:
+                yield (
+                    label,
+                    Contract(
+                        tuple(
+                            Hypothesis(t, k, tuple(f)) for k, t, f in json.loads(hyps)
+                        ),
+                        tuple(stat.split()),
+                        frozenset((a, b) for a, b in json.loads(dv)),
+                    ),
+                )
+
+        return discover(contracts(), self.meta["sha256"]).describe()
+
     def witness(self, spec: str) -> Result:
         """Analyze skfd.witness.v1 JSON text against this index. No paths or proof edits."""
         from skfd.proof.witness import Witness

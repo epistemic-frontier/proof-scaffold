@@ -1,6 +1,21 @@
 # Compare witness choices before sharing a proof
 
-Use a tower only when you know which witness must agree across paths. Write the permitted observations and bindings as data, pinned to the exact verified monolith. The data guide search. A digest authenticates neither the geometric interpretation nor a proof of a general statement.
+## Infer sharing from interval quantifiers
+
+```sh
+skfd proof-cost scope "$DB"
+skfd proof-cost extract "$DB" --infer-scopes --depth 12 --limit 1
+```
+
+Use `witness_scopes` with no arguments on the pinned read-only index for the same analysis. The first pass scans verified theorem contracts. Each interval use has a fresh expansion. Group its coordinate tests by their actual normalized real binders. Check `accepted`, `rejected`, `pairs` and `pools`. Slots are local to one formula. Occurrence IDs and axes start at zero.
+
+The solver supports a restricted two-dimensional open disk, explicit interval definitions and the associated squared metric. It checks literal points, guarded extensions and binary endpoint joins. The mesh limit is a sampling budget. Read the actual denominator in each join. `unknown` and sample misses give no refutation. A separator and successful deletion witnesses are mathematical evidence under the interpreted formulas. Exclusion candidates list earlier derived rules and remaining obligations. Check all hypotheses, substitutions and disjointness before any application.
+
+The automatic extraction flag uses only discovered pools. Omit `--only` and `--witness` in this mode. The CLI minimum defaults to two for that flag. Each proposal still goes through ordinary proof reconstruction, cost checks, inlining and mmverify. No output is written unless `--output` names a new file.
+
+## Declare a model explicitly
+
+For a custom interpretation, specify which witnesses must agree across paths. Write the permitted observations and bindings as data, pinned to the exact verified monolith. The data guide search. A digest authenticates neither the geometric interpretation nor a proof of a general statement.
 
 ## Run a probe
 

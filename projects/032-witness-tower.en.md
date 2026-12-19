@@ -21,3 +21,5 @@ The extraction comparison uses the balanced monolith with SHA-256 `d419060e5b0d8
 ## Scope
 
 The caller supplies the mathematical interpretation, finite domain and binding to assertion labels. A sample does not justify a universal assertion. A negative requirement matches only the first failed level with a uniform, explicit cause across surviving parents. Empty permission sets and mixed causes cannot trigger it. Advising rules retains contract, visibility, substitution and distinct-variable checks. The unchanged sketch is a cost baseline and cannot win a guarded comparison if blocked. No witness policy is enabled by default.
+
+Read the [unannotated scope experiment](032-quantifier-scopes.en.md) for automatic inference from the local definitions.

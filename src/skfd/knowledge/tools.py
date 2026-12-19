@@ -18,6 +18,7 @@ NAMES = (
     "concept_path",
     "theory_candidates",
     "witness",
+    "witness_scopes",
 )
 CHOICES = {
     "direction": ["depends_on", "used_by"],

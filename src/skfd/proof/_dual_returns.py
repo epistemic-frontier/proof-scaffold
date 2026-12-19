@@ -37,12 +37,23 @@ def _change(c: Contract) -> bool:
 
 
 def returns(
-    entries: Mapping[str, Entry], c: Contract, graph: Graph
+    entries: Mapping[str, Entry], c: Contract, graph: Graph, *, fixed_base: bool = False
 ) -> Iterator[tuple[str, Term]]:
     nodes = list(graph)
     reduced: dict[int, Node] = {}
     projections: dict[int, Node] = {}
+    fixed: dict[int, Node] = {}
     for i, (k, a) in enumerate(graph):
+        if (
+            fixed_base
+            and k == "rabeqbidv"
+            and len(a) == 8
+            and a[4] == a[5]
+            and "rabbidv" in entries
+        ):
+            # Both argument slots range over one point set, even when their
+            # values cannot be identified. The same DAG node certifies this.
+            fixed[i] = ("rabbidv", (*a[:5], a[7]))
         if k == "eqtri" and len(a) == 5:
             x, m, y, left, right = a
             if m == y:
@@ -77,6 +88,8 @@ def returns(
                         "simplll" if op == "simpl" else "simpllr",
                         (*args, previous[2], a[2]),
                     )
+    if fixed:
+        yield "orbit_fixed_base", Term(c.conclusion, normal(graph, fixed))
     if reduced or projections:
         # Keep the root last for normal(), including when it too is replaced.
         nodes.append(graph[-1])
@@ -86,3 +99,10 @@ def returns(
             "fixed_domains" if reduced else "project_context",
             Term(c.conclusion, normal(tuple(nodes), substitutions)),
         )
+
+        if fixed:
+            substitutions.update(fixed)
+            yield (
+                "orbit_and_returns",
+                Term(c.conclusion, normal(tuple(nodes), substitutions)),
+            )

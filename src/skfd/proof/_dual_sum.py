@@ -15,6 +15,7 @@ def sum_proof(
     tight: bool,
     side: str | None = None,
     via: str | None = None,
+    exchange: bool = False,
     helpers: Mapping[str, str] | None = None,
     short: bool = False,
 ) -> Term:
@@ -195,7 +196,11 @@ def sum_proof(
             helpers["swap"] if helpers else "addcomd",
             prod3,
             prod4,
-            cn(prod3, rprod3),
+            # The exchanged row needs commutation in CC. The negative factor
+            # can be classified there directly while real bounds stay in RR.
+            d("mulcld", s, minus, cn(s, rs), d("negcld", two, d("2cnd")))
+            if exchange
+            else cn(prod3, rprod3),
             cn(prod4, rprod4),
         )
         right = d("eqbrtrd", y, r.add(prod4, prod3), v, le, flip, rev)

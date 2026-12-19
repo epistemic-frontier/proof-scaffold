@@ -68,7 +68,7 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--minimum",
         type=int,
         default=None,
-        help="minimum distinct benefiting proofs (3, or 2 for --infer-scopes)",
+        help="minimum benefiting proofs (3, or 2 for scopes, allowing paired sites in orbit mode at 2)",
     )
     x.add_argument("--limit", type=int, default=3, help="maximum number of new lemmas")
     x.add_argument(
@@ -112,6 +112,11 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--infer-scopes",
         action="store_true",
         help="discover callers and shared weights from local definitions, without a witness file",
+    )
+    x.add_argument(
+        "--orbit-lemmas",
+        action="store_true",
+        help="infer scopes and mine action-related rules, including exact axis pairs within a single proof at minimum 2",
     )
     x.set_defaults(func=_extract)
 
@@ -376,8 +381,9 @@ def _extract(args: argparse.Namespace) -> int:
             depth=args.depth,
             minimum=args.minimum
             if args.minimum is not None
-            else (2 if args.infer_scopes else 3),
+            else (2 if args.infer_scopes or args.orbit_lemmas else 3),
             infer_scopes=args.infer_scopes,
+            orbit_lemmas=args.orbit_lemmas,
             limit=args.limit,
             budget=args.budget,
             shrink_bytes=args.shrink_bytes,

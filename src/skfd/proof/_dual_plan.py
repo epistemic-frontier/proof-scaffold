@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction as Q
 
-from ._scope_geometry import JOINT, _separate, bounds
+from ._scope_geometry import JOINT, join_symmetry, bounds
 from ._scope_rules import exclusion
 from ._scope_syntax import Problem, parse
 from .cost import CostIndex
@@ -65,15 +65,15 @@ def supports(p: Problem) -> Row | None:
     """Use the outer box, not the finite grid. Only this stencil has an RPN backend."""
     if p.blocks != JOINT or not p.negative or p.prefix != ("E.", "E."):
         return None
-    site, _, boxes = bounds(p)
+    site, unary, boxes = bounds(p)
     if p.calls[site] != (0, (Q(2), Q(2)), 1) or boxes != [
         [(Q(2), Q(3)), (Q(-2), Q(-2))],
         [(Q(-2), Q(-2)), (Q(2), Q(3))],
     ]:
         return None
-    separator = _separate(boxes, (Q(2), Q(2)))
+    separator = join_symmetry(boxes, (Q(2), Q(2)), unary)["separator"]
     if (
-        not separator
+        not isinstance(separator, dict)
         or separator.get("normal") != [1, 1]
         or separator.get("gap") != "3"
     ):
@@ -118,10 +118,12 @@ class Plan:
     joins: dict[str, Row]
     targets: tuple[str, ...]
     projections: tuple[str, ...]
+    orbits: dict[str, Row]
 
 
 def infer(index: CostIndex) -> Plan:
     starts = []
+    orbits: dict[str, Row] = {}
     joins: dict[str, Row] = {}
     targets: set[str] = set()
     discovered = from_index(index)
@@ -130,6 +132,8 @@ def infer(index: CostIndex) -> Plan:
         analysis = item["analysis"]
         if not isinstance(analysis, dict):
             continue
+        if isinstance(sym := analysis.get("symmetry"), dict):
+            orbits[label] = sym
         if (
             analysis["kind"] == "extension"
             and p.prefix == ("A.",) * 4 + ("E.",)
@@ -171,4 +175,4 @@ def infer(index: CostIndex) -> Plan:
         for k, e in index.entries.items()
         if k in cone and e.proof_hash is not None and side(e.contract)
     )
-    return Plan(tuple(starts), joins, order, sides)
+    return Plan(tuple(starts), joins, order, sides, orbits)

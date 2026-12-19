@@ -27,6 +27,7 @@ from ._patterns import Abstractor, Fragment, Site, align_roots, mine
 from .cost import CostIndex, Entry, Profile, _measure
 from .slice import Contract, Formula, fingerprint
 from ._scope_syntax import relevant
+from . import _orbit_mining
 from .scopes import from_index
 from .witness import Witness
 
@@ -223,6 +224,8 @@ def _select(
     minimum: int,
     shrink: bool,
     priority: str,
+    *,
+    single_orbits: Collection[str] = (),
 ) -> list[_Plan]:
     """Greedily reserve whole callers and reprice overlapping proposals."""
     selected: list[_Plan] = []
@@ -230,7 +233,7 @@ def _select(
         eligible = [
             p
             for p in plans
-            if len(p.changes) >= minimum
+            if len(p.changes) >= (1 if p.fragment.name in single_orbits else minimum)
             and p.net > 0
             and (not shrink or p.byte_gain > 0)
         ]
@@ -304,6 +307,7 @@ def extract(
     witness: Witness | None = None,
     align: bool = False,
     infer_scopes: bool = False,
+    orbit_lemmas: bool = False,
 ) -> Extraction:
     """Propose a new database. Never mutate the input or add an axiom."""
     if not 2 <= depth <= 12 or minimum < 2 or limit < 1 or budget < 1:
@@ -323,18 +327,30 @@ def extract(
             raise ValueError("witness callers outside editable pool")
         only = witness.callers
         align = True
+    infer_scopes = infer_scopes or orbit_lemmas
     if infer_scopes and (witness is not None or only is not None):
         raise ValueError("inferred scopes cannot use --only or --witness")
-    reader = Collector(only, root=root, retain=relevant if infer_scopes else None)
+    reader = Collector(
+        only,
+        root=root,
+        retain=_orbit_mining.retain
+        if orbit_lemmas
+        else relevant
+        if infer_scopes
+        else None,
+    )
     before = CostIndex._checked(data, sha256, reader)
     if only is not None and (bad := set(only) - reader.graphs.keys()):
         raise ValueError(f"unknown or nonlogical proof targets: {sorted(bad)}")
     if witness is not None:
         witness.check(before.sha256, before.entries.keys())
     discovery = from_index(before) if infer_scopes else None
+    orbit_pools = (
+        _orbit_mining.pools(before, discovery) if discovery and orbit_lemmas else {}
+    )
     if discovery:
         align = True
-        keep = {k for pool in discovery.pools for k in pool}
+        keep = {k for pool in (*discovery.pools, *orbit_pools.values()) for k in pool}
         reader.graphs = {k: g for k, g in reader.graphs.items() if k in keep}
     frozen = _frozen(before, protect)
     counts = reader.expanded_calls() if root is not None else None
@@ -345,6 +361,10 @@ def extract(
         if k in layout.proofs and k not in frozen and (counts is None or k in counts)
     }
     del reader
+    if orbit_lemmas:
+        # Use identical compressed encodings of the old DAG and the rewrite.
+        for label in graphs:
+            layout.proofs[label] = replace(layout.proofs[label], compressed=True)
     entries = before.entries
     seen = {
         _family(e.contract)
@@ -364,6 +384,26 @@ def extract(
             groups.extend(mine(subset, entries, depth, minimum))
             if align:
                 aligned.extend(align_roots(subset, entries, depth, minimum))
+    mirrored = 0
+    if orbit_lemmas:
+        for role, pool in orbit_pools.items():
+            subset = {k: graphs[k] for k in pool if k in graphs}
+            if not subset:
+                continue
+            groups.extend(mine(subset, entries, depth, minimum))
+            if role == "coordinate_projections" and minimum == 2:
+                for k, g in subset.items():
+                    image = _orbit_mining.mirrors(g, entries)
+                    if not image:
+                        continue
+                    for shape, sites in mine({k: g}, entries, depth, 1):
+                        loc = {i for _, i in sites}
+                        paired = [
+                            site for site in sites if image.get(site[1], -1) in loc
+                        ]
+                        if len(paired) >= 2:
+                            groups.append((shape, paired))
+                            mirrored += 1
     if aligned:
         keys = {(shape, tuple(sites)) for shape, sites in aligned}
         groups = aligned + [
@@ -389,6 +429,17 @@ def extract(
     skipped: Counter[str] = Counter()
     if not eligible:
         skipped["no common witness"] = 1
+
+    def required(sites: list[Site]) -> int:
+        if (
+            orbit_lemmas
+            and minimum == 2
+            and len(sites) > 1
+            and len({k for k, _ in sites}) == 1
+        ):
+            return 1
+        return minimum
+
     for j, (shape, sites) in enumerate(groups[:budget], 1):
         name = prefix + str(j).zfill(width)
         try:
@@ -414,7 +465,7 @@ def extract(
                 profile,
                 counts,
             )
-            if len(plan.changes) < minimum:
+            if len(plan.changes) < required(sites):
                 raise Skip("too few profitable callers")
             if plan.net <= 0:
                 raise Skip("definition cost")
@@ -423,7 +474,14 @@ def extract(
             plans.append(plan)
         except Skip as err:
             skipped[str(err)] += 1
-    selected = _select(plans, limit, minimum, shrink_bytes, priority)
+    selected = _select(
+        plans,
+        limit,
+        minimum,
+        shrink_bytes,
+        priority,
+        single_orbits={p.fragment.name for p in plans if len(p.changes) == 1},
+    )
     rewrites = [c for p in selected for c in p.changes]
     changed = {c.label for c in rewrites}
     added = {p.fragment.name for p in selected}
@@ -464,6 +522,11 @@ def extract(
                 else {}
             ),
             **({"scopes": discovery.describe()} if discovery else {}),
+            **(
+                dict(orbit_pools=orbit_pools, mirrored_patterns=mirrored)
+                if orbit_lemmas
+                else {}
+            ),
             "before_sha256": before.sha256,
             "after_sha256": after.sha256,
             "eligible_proofs": len(graphs),

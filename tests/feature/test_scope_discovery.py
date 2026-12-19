@@ -76,6 +76,7 @@ def test_same_spelling_independent_binding_changes_truth() -> None:
     assert split.blocks == ((0,), (1,))
     result = join(split, 1)
     assert result["status"] == "witness" and result["counts"] == {"feasible": 25}
+    assert result["symmetry"] is None
     assert result["separator"] is None and result["empty_layer"] is None
     assert join(split, 100) == result  # the broad box falls back to its integer subgrid
     assert join(parse(contract(NEG)), 1)["counts"] == {"boundary_conflict": 1}
@@ -85,6 +86,13 @@ def test_permute_sites_but_find_the_same_obstruction() -> None:
     p = parse(contract(NEG))
     for perm in permutations(range(3)):
         result = join(replace(p, calls=tuple(p.calls[i] for i in perm)), 10)
+        dual = json.loads(json.dumps(result["symmetry"]))
+        assert dual["order"] == 2 and dual["basis"] == [[1, 1]]
+        assert dual["projected_vertices"] == [["0", "0"], ["1/2", "1/2"]]
+        assert dual["endpoint_action"][1] == {
+            "coordinates": [2, 1],
+            "permutation": [1, 0],
+        }
         assert result["site"] == perm.index(2)
         assert (
             result["empty_layer"] == "weights" and result["minimal_obstruction"] is True
@@ -98,6 +106,7 @@ def test_permute_sites_but_find_the_same_obstruction() -> None:
     positive = replace(p, calls=(p.calls[0], p.calls[1], (0, (Q(0), Q(0)), 1)))
     assert join(positive, 1)["status"] == "witness"
     away = replace(p, calls=(p.calls[0], p.calls[1], (0, (Q(1), Q(0)), 1)))
+    assert json.loads(json.dumps(join(away, 1)))["symmetry"]["order"] == 1
     assert join(away, 1)["status"] == "unknown"  # coarse mesh alone cannot refute
     for i in range(2):
         rev = list(p.calls)
@@ -109,6 +118,14 @@ def test_partial_uniformity_and_forbidden_quantifier_swap() -> None:
     p = parse(contract(RAY, metric=DIST))
     seeds = literals(parse(contract(NEG))) | literals(parse(contract(FIRST)))
     stats = json.loads(json.dumps(extensions(p, seeds)))
+    orbit = stats["symmetry"]
+    assert len(orbit["single_group"]) == 4 and orbit["single_fixed_dimension"] == 0
+    assert orbit["single_average"] == ["0", "0"] and orbit["metric"] == "9"
+    assert orbit["paired_average"] == orbit["independent"] == ["2", "2", "-2", "-2"]
+    diagonal = orbit["diagonal"]
+    assert diagonal["basis"] == [[1, 1, -1, -1]] and diagonal["separator"]["gap"] == "8"
+    assert diagonal["projected_vertices"] == [["0"] * 4]
+    assert extensions(p, {(Q(0), Q(0))})["symmetry"] is None
     assert stats["common_endpoint"] == "optional" and stats["empty_layer"] is None
     assert stats["counts"] == dict(
         covered_inputs=68,
@@ -279,6 +296,11 @@ def test_cli_and_index_agree(
     report = json.loads(capsys.readouterr().out)
     assert report["scopes"] == scan and report["eligible_proofs"] == 2
     assert report["operations_saved"] == 0
+    assert main(["proof-cost", "extract", str(db), "--orbit-lemmas"]) == 0
+    orbit_report = json.loads(capsys.readouterr().out)
+    assert orbit_report["scopes"] == scan
+    assert not orbit_report["orbit_pools"] and orbit_report["mirrored_patterns"] == 0
+    assert orbit_report["operations_saved"] == 0
     with pytest.raises(ValueError, match="cannot use"):
         extract(data, only=["first"], infer_scopes=True)
     path = tmp_path / "index.sqlite"

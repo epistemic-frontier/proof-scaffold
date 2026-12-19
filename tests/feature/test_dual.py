@@ -133,6 +133,11 @@ def test_compiler_snapshot_and_changed_row() -> None:
     at 4117c0ced28d4395f52d6f28021dbd4e7ee37e20. These omit DV and proofs.
     """
     import hashlib
+    from skfd.proof._orbit_study import (
+        averaged_support,
+        fixed_challenges,
+        pair_obstruction,
+    )
     from skfd.proof._dual_sum import sum_proof
     from skfd.proof._dual_study import support_study, extension_study
     from skfd.proof._extraction import Layout
@@ -153,7 +158,8 @@ def test_compiler_snapshot_and_changed_row() -> None:
         )
     r = RPN(db)
     layout = Layout(
-        globals=[
+        globals=[(0, Hypothesis("$f", "wph", ("wff", "ph")))]
+        + [
             (
                 j,
                 Hypothesis(
@@ -162,7 +168,7 @@ def test_compiler_snapshot_and_changed_row() -> None:
                     ("setvar" if v.islower() else "class", v),
                 ),
             )
-            for j, v in enumerate("xzDPGIXY")
+            for j, v in enumerate("xzvABDPTUGIMVXY", 1)
         ]
     )
     frame = template()
@@ -173,6 +179,18 @@ def test_compiler_snapshot_and_changed_row() -> None:
         == "7ee90003f5cf1296b48bae5ecceff54658311b5e9a471a630bf0acac61485389"
     )
     assert study.count(b"$p ") == 4 and b"$a " not in study
+    extra = (
+        pair_obstruction(r, layout)
+        + fixed_challenges(r, layout)
+        + averaged_support(r, layout)
+    )
+    assert (
+        hashlib.sha256(extra).hexdigest()
+        == "6248d48011f133a65599d6e1c5da775d8b2f24df714fe30cccfb7fbde1ca61b4"
+    )
+    assert extra.count(b"$p ") == 4 and b"$a " not in extra
+    with pytest.raises(ValueError, match="variables"):
+        fixed_challenges(r, Layout(globals=[]))
     wrong = replace(
         frame, conclusion=tuple("3" if x == "2" else x for x in frame.conclusion)
     )

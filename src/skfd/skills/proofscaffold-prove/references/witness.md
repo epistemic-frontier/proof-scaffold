@@ -64,3 +64,9 @@ The witness flag enables ordered root alignment in extraction. To separate compr
 ## Compile a supported obstruction
 
 Use `skfd proof-cost dual "$DB" --output smaller.mm --study independent.mm` with fresh destinations. For a report only, omit both destinations. Inspect `joins`, `extensions`, `trials` and `impact`. The current backends cover the guarded Tarski extension and the shared-weight two-axis obstruction at (2,2). Scope matching and numeric samples alone do not refute a theorem. The study supplies local checked formulas and stays outside the proof budget. Keep the model hypotheses of the diagonal argument out of the construction of that model. Recheck the entire edited monolith before using it.
+
+## Search the fixed dual
+
+For `proof-cost scope` or the read-only `witness_scopes` tool, inspect `analysis.symmetry` in each supported result. Read `proof-cost dual` for the actual candidate rules, orbits and optional optimal margins on the checked hulls. Verify the target is fixed and all vertex orbits stay inside the bound. Use the lifted action on both input slots and output coordinates for paired extensions. An averaged endpoint may violate its distance constraint. Never add rows across separate weight binders.
+
+Use `skfd proof-cost extract smaller.mm --orbit-lemmas --depth 12 --budget 400 --limit 5 --output extracted.mm`. This implies scope discovery. At minimum 2 a single caller may supply two sites interchanged under the exact coordinate swap. Check the normal, premises, inlining and `controlled_savings`. Compare `--infer-scopes` alone and add `--shrink-bytes` when declaration bytes matter. A missing margin certificate or a failed strict cut is inconclusive about the original nonconvex layer.

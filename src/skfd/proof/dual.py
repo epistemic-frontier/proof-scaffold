@@ -9,8 +9,10 @@ from dataclasses import dataclass, replace
 from ._dual_plan import Plan, helpers, infer, matches, side, template
 from ._dual_returns import binder, returns
 from ._scope_syntax import relevant
+from ._reynolds import sharp_margin
 from ._dual_rpn import RPN, Term
 from ._dual_study import extension_study, support_study
+from ._orbit_study import averaged_support, pair_obstruction, fixed_challenges
 from ._dual_sum import side_proof, sum_proof
 from ._extraction import (
     Collector,
@@ -59,6 +61,24 @@ def _routes(
         if k == key:
             break
         if k in plan.projections:
+            if any(
+                key in info["matching"]
+                and plan.orbits.get(label, {}).get("basis") == [[1, 1]]
+                for label, info in plan.joins.items()
+                if isinstance(info["matching"], list)
+            ):
+                yield (
+                    f"orbit_support_three/{k}",
+                    sum_proof(
+                        r,
+                        c,
+                        tight=False,
+                        side=k,
+                        helpers=earlier,
+                        short=True,
+                        exchange=True,
+                    ),
+                )
             for short in (False, True):
                 yield (
                     f"support_three/{k}/" + ("short" if short else "ordinary"),
@@ -114,7 +134,12 @@ def _rewrite(
         candidates: dict[str, Row] = {}
         best: tuple[Encoding, Cost, str] | None = None
         routes = (
-            returns(entries, old.contract, graphs[k])
+            returns(
+                entries,
+                old.contract,
+                graphs[k],
+                fixed_base=k in plan.starts and k in plan.orbits,
+            )
             if k in extensions
             else _routes(index, plan, k, RPN(entries))
         )
@@ -160,6 +185,10 @@ def _draft(data: bytes, index: CostIndex, graphs: Mapping[str, Graph]) -> Result
     if plan.joins:
         frame = template()
         study += support_study(r, frame, sum_proof(r, frame, tight=True))
+    if any(label in plan.orbits for label in plan.starts):
+        study += pair_obstruction(r, layout) + fixed_challenges(r, layout)
+    if any(plan.orbits.get(k, {}).get("basis") == [[1, 1]] for k in plan.joins):
+        study += averaged_support(r, layout)
     edits, trials = _rewrite(index, layout, plan, graphs)
     return Result(
         splice(data, edits),
@@ -167,6 +196,8 @@ def _draft(data: bytes, index: CostIndex, graphs: Mapping[str, Graph]) -> Result
         dict(
             schema="skfd.dual.v1",
             extensions=plan.starts,
+            orbits=plan.orbits,
+            optimal_margins={k: sharp_margin(v) for k, v in plan.orbits.items()},
             joins=plan.joins,
             trials=trials,
         ),

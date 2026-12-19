@@ -9,6 +9,7 @@ from itertools import combinations, product
 from math import isqrt, prod
 from typing import TypeAlias
 
+from . import _reynolds as avg
 from ._scope_syntax import Call, Point, Problem, require
 from .witness import Frame, Row, _affine, _chart
 
@@ -153,6 +154,7 @@ def extensions(problem: Problem, seeds: set[Point]) -> Row:
                     transports.append(result)
     return dict(
         kind="extension",
+        symmetry=extension_symmetry(problem, seeds),
         common_endpoint="required" if q < p else "optional",
         uniform_obstruction=bool(counts["opposite_rays"] or counts["transverse_rays"]),
         empty_layer="endpoint"
@@ -195,22 +197,82 @@ def _bounds(problem: Problem, calls: list[Call]) -> Box:
     return box
 
 
-def _separate(boxes: list[Box], m: Point) -> Row | None:
-    """A shared convex combination preserves all linear upper bounds."""
-    for a, b in product((-1, 0, 1), repeat=2):
-        values = [
-            sum((v * bd[int(v > 0)] for v, bd in zip((a, b), box, strict=True)), Q(0))
-            for box in boxes
-        ]
-        target = m[0] * a + m[1] * b
-        if max(values) < target:
-            return dict(
-                normal=[a, b],
-                upper=list(map(str, values)),
-                target=str(target),
-                gap=str(target - max(values)),
-            )
-    return None
+def extension_symmetry(problem: Problem, seeds: set[Point]) -> Row | None:
+    """Probe antipodes with centre 0 and the same scalar radius in both fibers."""
+    origin = (Q(0), Q(0))
+    if origin not in seeds or problem.blocks != JOINT:
+        return None
+    candidates = sorted(
+        p
+        for p in seeds
+        if p != origin and (-p[0], -p[1]) in seeds and dot(p, p) < problem.square
+    )
+    if not candidates:
+        return None
+    a = candidates[0]
+    b = (-a[0], -a[1])
+    if not all(check(problem, seg)[0] for seg in ((a, origin, b), (b, origin, a))):
+        return None
+    # On the disk D(0,u) = R^2/(R^2-|u|^2). The origin between u,z
+    # forces an opposite ray. Equal nonzero radii then force z=-u.
+    d = _metric(problem.square, a, origin)
+    if d <= 1 or _metric(problem.square, origin, b) != d:
+        return None
+    plane = tuple(g for g in avg.plane() if avg.act(g, a) in (a, b))
+    moves = []
+    for g in plane:
+        shifted = tuple(i + 2 if i > 0 else i - 2 for i in g)
+        moves.append(g + shifted if avg.act(g, a) == a else shifted + g)
+    group = tuple(moves)
+    r = Q(isqrt(problem.square - 1) + 1)
+    diagonal = tuple((i, j, i, j) for i, j in product((-r, r), repeat=2))
+    independent = b + a
+    proof = avg.separate(group, (diagonal,), independent)
+    return dict(
+        kind="antipodal_pair",
+        starts=[show(a), show(b)],
+        through=show(origin),
+        metric=str(d),
+        single_group=[list(g) for g in plane],
+        single_fixed_dimension=len(avg.basis(plane, 2)),
+        single_average=avg.show(avg.mean(plane, b)),
+        independent=avg.show(independent),
+        paired_average=avg.show(avg.mean(group, independent)),
+        diagonal=proof,
+        restriction="common_endpoint_only",
+    )
+
+
+def join_symmetry(boxes: list[Box], m: Point, unary: list[list[Call]]) -> Row:
+    """Check the action on unary constraints, bound vertices and endpoint slots."""
+    parts = tuple(tuple(sorted(set(product(*box)))) for box in boxes)
+
+    def rows(calls: list[Call], g: avg.Move) -> list[tuple[avg.Vector, avg.Vector]]:
+        pairs = []
+        for a, y, b in calls:
+            x = b if isinstance(a, int) else a
+            assert not isinstance(x, int) and not isinstance(y, int)
+            pairs.append((avg.act(g, x), avg.act(g, y)))
+        return sorted(pairs)
+
+    signatures = [rows(c, (1, 2)) for c in unary]
+    lifts = []
+    for g in avg.plane():
+        if avg.act(g, m) != m:
+            continue
+        for swap in (0, 1):
+            if all(
+                rows(unary[i], g) == signatures[i ^ swap]
+                and {avg.act(g, p) for p in parts[i]} == set(parts[i ^ swap])
+                for i in range(2)
+            ):
+                lifts.append((g, swap))
+    group = tuple(dict.fromkeys(g for g, _ in lifts))
+    proof = avg.separate(group, parts, m)
+    proof["endpoint_action"] = [
+        dict(coordinates=list(g), permutation=[swap, 1 - swap]) for g, swap in lifts
+    ]
+    return proof
 
 
 def _candidates(
@@ -287,7 +349,8 @@ def join(problem: Problem, mesh: int) -> Row:
     relation = problem.calls[site]
     m = relation[1]
     assert not isinstance(m, int)
-    sep = _separate(boxes, m) if problem.blocks == JOINT else None
+    symmetry = join_symmetry(boxes, m, unary) if problem.blocks == JOINT else None
+    sep = symmetry["separator"] if symmetry is not None else None
     # Avoid a huge search after a scope split. A concrete integer solution
     # still proves existence, and no failed sample is a negative proof.
     if prod(int((hi - lo) * mesh) + 1 for box in boxes for lo, hi in box) > 50000:
@@ -322,6 +385,7 @@ def join(problem: Problem, mesh: int) -> Row:
     deletions = _deletions(problem) if sep else []
     return dict(
         kind="join",
+        symmetry=symmetry,
         site=site,
         mesh=mesh,
         domains=list(map(len, pools)),

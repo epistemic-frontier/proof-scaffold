@@ -115,6 +115,8 @@ skfd skill show interop
 skfd skill show style
 ```
 
+Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
+
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
 
 To make the skill available to your agent, run the installer from the proof project.
@@ -341,7 +343,7 @@ skfd serve --index target/set.sqlite --port 8000
 
 Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
 `skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
-Both readers use the same eight queries and report the snapshot ID.
+Both readers use the same nine queries and report the snapshot ID.
 The browser shows actual dependencies and class implications separately.
 Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
 

@@ -23,9 +23,10 @@ from ._extraction import (
     normal,
     splice,
 )
-from ._patterns import Abstractor, Fragment, Site, mine
+from ._patterns import Abstractor, Fragment, Site, align_roots, mine
 from .cost import CostIndex, Entry, Profile, _measure
 from .slice import Contract, Formula, fingerprint
+from .witness import Witness
 
 
 def _family(frame: Contract) -> str:
@@ -298,6 +299,8 @@ def extract(
     priority: Literal["operations", "multiplicity"] = "operations",
     root: str | None = None,
     max_premise_uses: int | None = None,
+    witness: Witness | None = None,
+    align: bool = False,
 ) -> Extraction:
     """Propose a new database. Never mutate the input or add an axiom."""
     if not 2 <= depth <= 12 or minimum < 2 or limit < 1 or budget < 1:
@@ -310,10 +313,19 @@ def extract(
         type(max_premise_uses) is not int or max_premise_uses < 0
     ):
         raise ValueError("max_premise_uses must be a nonnegative integer")
+    if witness is not None:
+        if not witness.callers or witness.through is None:
+            raise ValueError("missing witness extraction binding")
+        if only is not None and not set(witness.callers) <= set(only):
+            raise ValueError("witness callers outside editable pool")
+        only = witness.callers
+        align = True
     reader = Collector(only, root=root)
     before = CostIndex._checked(data, sha256, reader)
     if only is not None and (bad := set(only) - reader.graphs.keys()):
         raise ValueError(f"unknown or nonlogical proof targets: {sorted(bad)}")
+    if witness is not None:
+        witness.check(before.sha256, before.entries.keys())
     frozen = _frozen(before, protect)
     counts = reader.expanded_calls() if root is not None else None
     layout = Layout.scan(data)
@@ -329,7 +341,16 @@ def extract(
         for e in entries.values()
         if e.contract.conclusion[0] == "|-"
     }
-    groups = mine(graphs, entries, depth, minimum)
+    eligible = witness is None or witness.admits(witness.through)
+    groups = mine(graphs, entries, depth, minimum) if eligible else []
+    aligned = align_roots(graphs, entries, depth, minimum) if eligible and align else []
+    if aligned:
+        keys = {(shape, tuple(sites)) for shape, sites in aligned}
+        groups = aligned + [
+            (shape, sites)
+            for shape, sites in groups
+            if (shape, tuple(sites)) not in keys
+        ]
     if priority == "multiplicity":
         # Prefer often-expanded sites within the search budget. Stable ties
         # retain the original shape order. Price the exact live cuts below.
@@ -346,6 +367,8 @@ def extract(
     controls: dict[str, Encoding] = {}
     plans: list[_Plan] = []
     skipped: Counter[str] = Counter()
+    if not eligible:
+        skipped["no common witness"] = 1
     for j, (shape, sites) in enumerate(groups[:budget], 1):
         name = prefix + str(j).zfill(width)
         try:
@@ -414,6 +437,12 @@ def extract(
         result,
         {
             "schema": "skfd.extract.v1",
+            **({"aligned_patterns": len(aligned)} if align else {}),
+            **(
+                {"witness": {**witness.describe(), "snapshot_checked": True}}
+                if witness is not None
+                else {}
+            ),
             "before_sha256": before.sha256,
             "after_sha256": after.sha256,
             "eligible_proofs": len(graphs),

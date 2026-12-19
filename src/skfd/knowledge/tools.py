@@ -17,6 +17,7 @@ NAMES = (
     "concepts",
     "concept_path",
     "theory_candidates",
+    "witness",
 )
 CHOICES = {
     "direction": ["depends_on", "used_by"],
@@ -39,7 +40,7 @@ def _property(name: str, typ: object) -> Result:
         lo, hi = BOUNDS[name]
         field.update(minimum=lo, maximum=hi)
     if field["type"] == "string":
-        field["maxLength"] = 512
+        field["maxLength"] = 16384 if name == "spec" else 512
     if name == "exclude":
         field.update(items=dict(type="string", maxLength=512), maxItems=32)
     return field
@@ -119,7 +120,7 @@ class Tools:
                     raise ValueError("exclude expects at most 32 labels")
             elif (
                 not isinstance(v, str)
-                or len(v) > 512
+                or len(v) > (16384 if k == "spec" else 512)
                 or (k in CHOICES and v not in CHOICES[k])
             ):
                 raise ValueError(f"Invalid {k}")

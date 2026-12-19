@@ -118,6 +118,16 @@ class Index:
         """Describe the pinned source digest, snapshot, schema and graph counts."""
         return dict(**self.meta, **self.counts)
 
+    def witness(self, spec: str) -> Result:
+        """Analyze skfd.witness.v1 JSON text against this index. No paths or proof edits."""
+        from skfd.proof.witness import Witness
+
+        w = Witness.read(spec.encode("utf8"))
+        w.check(self.meta["sha256"])
+        for k in (*w.callers, *w.requirements):
+            self._id(k)
+        return {**w.describe(), "snapshot_checked": True}
+
     def search(
         self, query: str = "", mode: str = "label", offset: int = 0, limit: int = 20
     ) -> Result:

@@ -33,6 +33,7 @@ For every MCP tool below the corresponding HTTP route is `GET /api/index/TOOL`. 
 
 | Tool | Use |
 | --- | --- |
+| `witness` | Analyze [witness constraints](witness.md) from `spec` JSON text on this snapshot. |
 | `index_info` | Compare source SHA-256 and snapshot with the build record. |
 | `search` | Find a label, statement or wiki substring using `query` and `mode`. |
 | `assertion` | Inspect an emitted label's ordered mandatory hypotheses, conclusion, DV pairs, origin and recognized membership classes. |

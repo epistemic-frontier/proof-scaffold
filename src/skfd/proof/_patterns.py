@@ -235,3 +235,42 @@ class Abstractor:
             self.insert,
             tuple(self.rules),
         )
+
+
+def align_roots(
+    graphs: Mapping[str, Graph], entries: Mapping[str, Entry], depth: int, minimum: int
+) -> list[tuple[Shape, list[Site]]]:
+    """Keep the common ordered proof down to the first disagreement on EACH branch.
+
+    Only compare roots with the same final inference. Never treat a permutation
+    of essential slots as an identification. The ordinary Abstractor later
+    checks every typed substitution, shared input, scope and disjoint pair.
+    """
+    buckets: dict[str, list[Site]] = defaultdict(list)
+    for k, g in graphs.items():
+        buckets[g[-1][0]].append((k, len(g) - 1))
+
+    def match(sites: list[Site], remaining: int, room: list[int]) -> Shape | None:
+        if not remaining or not room:
+            return None
+        rows = [graphs[k][i] for k, i in sites]
+        rule = rows[0][0]
+        if rule not in entries or any(k != rule for k, _ in rows):
+            return None
+        room.pop()
+        hs = entries[rule].contract.hypotheses
+        return rule, tuple(
+            match([(k, graphs[k][i][1][j]) for k, i in sites], remaining - 1, room)
+            if remaining > 1 and room
+            else None
+            for j, h in enumerate(hs)
+            if h.kind == "$e"
+        )
+
+    result = []
+    for sites in buckets.values():
+        if len(sites) >= minimum:
+            shape = match(sites, depth, list(range(32)))
+            if shape is not None and any(shape[1]):
+                result.append((shape, sites))
+    return result

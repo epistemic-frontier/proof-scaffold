@@ -6,9 +6,28 @@ import argparse
 import json
 from pathlib import Path
 
+from .witness import Witness
+
+
+def _witness(args: argparse.Namespace) -> Witness | None:
+    path = getattr(args, "witness", None)
+    return Witness.read(path.read_bytes()) if path is not None else None
+
+
+def _inspect(args: argparse.Namespace) -> int:
+    # A standalone analysis, with no claim of matching a verified snapshot.
+    w = Witness.read(args.spec.read_bytes())
+    print(json.dumps({**w.describe(), "snapshot_checked": False}, sort_keys=True))
+    return 0
+
 
 def register(parser: argparse.ArgumentParser) -> None:
     sub = parser.add_subparsers(dest="action", required=True)
+    inspect = sub.add_parser(
+        "witness", help="Inspect common fixed points and failed witness lifts"
+    )
+    inspect.add_argument("spec", type=Path)
+    inspect.set_defaults(func=_inspect)
     x = sub.add_parser(
         "extract", help="Mine repeated open proofs and check a candidate monolith"
     )
@@ -60,6 +79,14 @@ def register(parser: argparse.ArgumentParser) -> None:
         type=int,
         help="reject helpers exceeding this per-slot bound",
     )
+    x.add_argument(
+        "--witness", type=Path, help="pin a witness tower and its caller scope"
+    )
+    x.add_argument(
+        "--align-roots",
+        action="store_true",
+        help="also try variable-depth root patterns without a tower",
+    )
     x.set_defaults(func=_extract)
 
     t = sub.add_parser(
@@ -105,6 +132,10 @@ def register(parser: argparse.ArgumentParser) -> None:
                 p.add_argument("target")
             p.add_argument("--heights", nargs="+", type=int)
             p.add_argument("--work", nargs="+", type=int)
+        if verb in {"reuse", "advise", "rank"}:
+            p.add_argument(
+                "--witness", type=Path, help="filter rule choices by witness levels"
+            )
         if verb in {"reuse", "diff", "advise"}:
             p.add_argument(
                 "--nonincrease",
@@ -153,6 +184,7 @@ def _run(args: argparse.Namespace) -> int:
     from .cost_advice import RuleFamily, advise, change, describe, impact, reuse_rule
 
     data = args.database.read_bytes()
+    witness = _witness(args)
     exit_code = 0
     saved = mmverify.verbosity
     try:
@@ -189,7 +221,9 @@ def _run(args: argparse.Namespace) -> int:
         elif args.action == "rank":
             heights = tuple(args.heights) if args.heights is not None else None
             work = tuple(args.work) if args.work is not None else None
-            order = family.rank(heights=heights, work=work, objective=args.objective)
+            order = family.rank(
+                heights=heights, work=work, objective=args.objective, witness=witness
+            )
             report = {
                 "sha256": index.sha256,
                 "objective": args.objective,
@@ -226,11 +260,17 @@ def _run(args: argparse.Namespace) -> int:
             elif args.action == "reuse":
                 report["policy"] = "nonincrease" if args.nonincrease else "strict"
                 helper = reuse_rule(
-                    index, args.target, allowed=args.rules, nonincrease=args.nonincrease
+                    index,
+                    args.target,
+                    allowed=args.rules,
+                    nonincrease=args.nonincrease,
+                    witness=witness,
                 )
                 report["helper"] = helper
                 if helper is not None:
-                    proposal = advise(index, data, args.target, (helper,))["selected"]
+                    proposal = advise(
+                        index, data, args.target, (helper,), witness=witness
+                    )["selected"]
                     report["rpn"] = proposal.rpn
                     report.update(describe(proposal.cost, x, y))
                     report["vs_original"] = change(e.cost, proposal.cost)
@@ -246,6 +286,7 @@ def _run(args: argparse.Namespace) -> int:
                     args.target,
                     family.rules,
                     sketch=sketch,
+                    witness=witness,
                     nonincrease=args.nonincrease,
                     heights=x,
                     work=y,
@@ -262,6 +303,16 @@ def _run(args: argparse.Namespace) -> int:
                     }
                     for name, c in options.items()
                 }
+        if witness is not None:
+            witness.check(index.sha256)
+            pool = (
+                family.rules
+                if args.action in ("rank", "advise")
+                else (args.rules or ())
+            )
+            report["witness"] = {**witness.describe(pool), "snapshot_checked": True}
+            if args.action == "advise" and not options:
+                report["candidates"] = {"selected": None}
     finally:
         mmverify.verbosity = saved
     _emit(args.action, report)
@@ -290,6 +341,8 @@ def _extract(args: argparse.Namespace) -> int:
             root=args.endpoint,
             priority=args.priority,
             max_premise_uses=args.max_premise_uses,
+            witness=_witness(args),
+            align=args.align_roots,
         )
     finally:
         mmverify.verbosity = saved

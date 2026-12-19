@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Literal
 from tempfile import TemporaryDirectory
 
 from ._extraction import (
@@ -17,12 +18,13 @@ from ._extraction import (
     Layout,
     Skip,
     check_result,
+    demands,
     encode,
     normal,
     splice,
 )
 from ._patterns import Abstractor, Fragment, Site, mine
-from .cost import CostIndex, Entry
+from .cost import CostIndex, Entry, Profile, _measure
 from .slice import Contract, Formula, fingerprint
 
 
@@ -57,6 +59,7 @@ class _Rewrite:
     original: int
     control: Encoding
     new: Encoding
+    expanded_calls: int
 
     @property
     def edit(self) -> Edit:
@@ -70,6 +73,15 @@ class _Plan:
     declaration: bytes
     definition_ops: int
     changes: tuple[_Rewrite, ...]
+    profile: Profile
+
+    @property
+    def expanded_calls(self) -> int:
+        return sum(c.expanded_calls for c in self.changes)
+
+    @property
+    def repeated_inputs(self) -> int:
+        return self.expanded_calls * self.profile.excess_uses
 
     @property
     def net(self) -> int:
@@ -101,6 +113,10 @@ class _Plan:
             "premises": [h.formula for h in f.frame.hypotheses if h.kind == "$e"],
             "disjoint": sorted(f.frame.disjoint),
             "logical_rules": f.rules,
+            "slots": [h.label for h in f.frame.hypotheses if h.kind == "$e"],
+            "premise_uses": self.profile.uses,
+            "expanded_calls": self.expanded_calls,
+            "repeated_inputs": self.repeated_inputs,
             "normal_proof": f.proof,
             "declaration": self.declaration.decode("ascii"),
             "definition_operations": self.definition_ops,
@@ -119,6 +135,7 @@ class _Plan:
                     "before": c.original,
                     "reencoded": c.control.operations,
                     "after": c.new.operations,
+                    "expanded_calls": c.expanded_calls,
                 }
                 for c in self.changes
             ],
@@ -134,6 +151,8 @@ def _price(
     entries: Mapping[str, Entry],
     controls: dict[str, Encoding],
     shrink_bytes: bool,
+    profile: Profile,
+    counts: Mapping[str, int] | None,
 ) -> _Plan:
     """Rewrite each caller once. Enclosing matches consume nested ones naturally."""
     arity = len(part.frame.hypotheses)
@@ -170,9 +189,28 @@ def _price(
             continue
         if shrink_bytes and len(new.text) >= span.end - span.start:
             continue
-        changes.append(_Rewrite(k, span.start, span.end, original, controls[k], new))
+        demand = demands(
+            graphs[k], entries, replacements=mapping, helper=(part.frame, profile)
+        )
+        uses = sum(demand[i] for i in mapping)
+        changes.append(
+            _Rewrite(
+                k,
+                span.start,
+                span.end,
+                original,
+                controls[k],
+                new,
+                uses * (counts[k] if counts is not None else 1),
+            )
+        )
     return _Plan(
-        part, family, part.render(encoded.text), encoded.operations, tuple(changes)
+        part,
+        family,
+        part.render(encoded.text),
+        encoded.operations,
+        tuple(changes),
+        profile,
     )
 
 
@@ -181,6 +219,7 @@ def _select(
     limit: int,
     minimum: int,
     shrink: bool,
+    priority: str,
 ) -> list[_Plan]:
     """Greedily reserve whole callers and reprice overlapping proposals."""
     selected: list[_Plan] = []
@@ -194,7 +233,14 @@ def _select(
         ]
         if not eligible:
             break
-        best = max(eligible, key=lambda p: (p.net, p.byte_gain))
+        best = max(
+            eligible,
+            key=lambda p: (
+                p.repeated_inputs if priority == "multiplicity" else 0,
+                p.net,
+                p.byte_gain,
+            ),
+        )
         selected.append(best)
         reserved = {c.label for c in best.changes}
         plans = [
@@ -249,20 +295,32 @@ def extract(
     budget: int = 200,
     shrink_bytes: bool = False,
     knife: Path | None = None,
+    priority: Literal["operations", "multiplicity"] = "operations",
+    root: str | None = None,
+    max_premise_uses: int | None = None,
 ) -> Extraction:
     """Propose a new database. Never mutate the input or add an axiom."""
     if not 2 <= depth <= 12 or minimum < 2 or limit < 1 or budget < 1:
         raise ValueError("depth must be 2..12, minimum >= 2, limit and budget positive")
     if isinstance(only, str) or isinstance(protect, str):
         raise TypeError("expected a collection of labels")
-    reader = Collector(only)
+    if priority not in ("operations", "multiplicity"):
+        raise ValueError("unknown extraction priority")
+    if max_premise_uses is not None and (
+        type(max_premise_uses) is not int or max_premise_uses < 0
+    ):
+        raise ValueError("max_premise_uses must be a nonnegative integer")
+    reader = Collector(only, root=root)
     before = CostIndex._checked(data, sha256, reader)
     if only is not None and (bad := set(only) - reader.graphs.keys()):
         raise ValueError(f"unknown or nonlogical proof targets: {sorted(bad)}")
     frozen = _frozen(before, protect)
+    counts = reader.expanded_calls() if root is not None else None
     layout = Layout.scan(data)
     graphs = {
-        k: g for k, g in reader.graphs.items() if k in layout.proofs and k not in frozen
+        k: g
+        for k, g in reader.graphs.items()
+        if k in layout.proofs and k not in frozen and (counts is None or k in counts)
     }
     del reader
     entries = before.entries
@@ -272,6 +330,15 @@ def extract(
         if e.contract.conclusion[0] == "|-"
     }
     groups = mine(graphs, entries, depth, minimum)
+    if priority == "multiplicity":
+        # Prefer often-expanded sites within the search budget. Stable ties
+        # retain the original shape order. Price the exact live cuts below.
+        demand = {k: demands(g, entries) for k, g in graphs.items()}
+        weights = counts if counts is not None else dict.fromkeys(graphs, 1)
+        groups.sort(
+            key=lambda group: -sum(weights[k] * demand[k][i] for k, i in group[1])
+        )
+        del demand
     prefix = "px"
     while any(t.startswith(prefix) for t in layout.occupied):
         prefix += "x"
@@ -286,8 +353,23 @@ def extract(
             family = _family(frag.frame)
             if family in seen:
                 raise Skip("existing statement family")
+            profile = _measure(entries, frag.frame, frag.proof).profile
+            if (
+                max_premise_uses is not None
+                and max(profile.uses, default=0) > max_premise_uses
+            ):
+                raise Skip("premise use limit")
             plan = _price(
-                frag, family, sites, graphs, layout, entries, controls, shrink_bytes
+                frag,
+                family,
+                sites,
+                graphs,
+                layout,
+                entries,
+                controls,
+                shrink_bytes,
+                profile,
+                counts,
             )
             if len(plan.changes) < minimum:
                 raise Skip("too few profitable callers")
@@ -298,7 +380,7 @@ def extract(
             plans.append(plan)
         except Skip as err:
             skipped[str(err)] += 1
-    selected = _select(plans, limit, minimum, shrink_bytes)
+    selected = _select(plans, limit, minimum, shrink_bytes, priority)
     rewrites = [c for p in selected for c in p.changes]
     changed = {c.label for c in rewrites}
     added = {p.fragment.name for p in selected}
@@ -308,6 +390,9 @@ def extract(
         if selected
         else (before, 0)
     )
+    for plan in selected:
+        if after.entries[plan.fragment.name].cost.profile != plan.profile:
+            raise ValueError("extracted premise profile mismatch")
     control_ops = before.operations + sum(
         c.control.operations - c.original for c in rewrites
     )
@@ -352,6 +437,9 @@ def extract(
             "mmverify": True,
             "knife": knife is not None,
             "constraints": {
+                "priority": priority,
+                "root": root,
+                "max_premise_uses": max_premise_uses,
                 "protect": sorted(protect),
                 "only": sorted(only) if only is not None else None,
                 "minimum": minimum,

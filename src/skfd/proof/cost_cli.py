@@ -45,7 +45,45 @@ def register(parser: argparse.ArgumentParser) -> None:
     x.add_argument(
         "--output", type=Path, help="write verified candidate to a new file only"
     )
+    x.add_argument(
+        "--endpoint",
+        help="weight logical calls from this theorem and restrict to its used proofs",
+    )
+    x.add_argument(
+        "--priority",
+        choices=("operations", "multiplicity"),
+        default="operations",
+        help="prefer storage savings or expose frequently duplicated inputs",
+    )
+    x.add_argument(
+        "--max-premise-uses",
+        type=int,
+        help="reject helpers exceeding this per-slot bound",
+    )
     x.set_defaults(func=_extract)
+
+    t = sub.add_parser(
+        "trace", help="Count proof bodies used in the logical expansion of a target"
+    )
+    t.add_argument("database", type=Path)
+    t.add_argument("target")
+    t.add_argument("--sha256")
+    filters = t.add_mutually_exclusive_group()
+    filters.add_argument(
+        "--single-reference",
+        action="store_true",
+        help="show repeated proof bodies with one stored call across reachable bodies",
+    )
+    filters.add_argument(
+        "--labels", nargs="+", help="trace named assertions, including unused ones"
+    )
+    t.add_argument(
+        "--limit",
+        type=int,
+        default=20,
+        help="number of repeated bodies when labels are omitted",
+    )
+    t.set_defaults(func=_run)
 
     for verb in ("profile", "rank", "advise", "reuse", "diff"):
         p = sub.add_parser(verb)
@@ -67,19 +105,45 @@ def register(parser: argparse.ArgumentParser) -> None:
                 p.add_argument("target")
             p.add_argument("--heights", nargs="+", type=int)
             p.add_argument("--work", nargs="+", type=int)
+        if verb in {"reuse", "diff", "advise"}:
+            p.add_argument(
+                "--nonincrease",
+                action="store_true",
+                help="require nonincreasing costs and axiom support against the sketch"
+                if verb == "advise"
+                else "permit lower uses and smaller axiom support under uniform cost checks",
+            )
         if verb == "reuse":
             p.add_argument(
                 "--rules", nargs="+", help="restrict the pool of reusable lemmas"
             )
         if verb in {"advise", "rank"}:
-            p.add_argument(
-                "--rules", nargs="+", required=True, help="earlier derived rules"
+            pool = p.add_mutually_exclusive_group(required=True)
+            pool.add_argument(
+                "--rules", nargs="+", help="explicit earlier derived rules"
+            )
+            pool.add_argument(
+                "--like",
+                help="discover rules with the same ordered contract in the permitted prefix",
             )
             if verb == "advise":
                 p.add_argument(
                     "--sketch", type=Path, help="plain normal proof labels only"
                 )
-            p.add_argument("--objective", choices=("height", "work"), default="height")
+            p.add_argument(
+                "--objective",
+                choices=("height", "work", "multiplicity"),
+                default="height",
+            )
+
+
+def _emit(action: str, report: dict[str, object]) -> None:
+    print(
+        json.dumps(
+            {"schema": "skfd.proof-cost.v1", "action": action, **report},
+            sort_keys=True,
+        )
+    )
 
 
 def _run(args: argparse.Namespace) -> int:
@@ -93,16 +157,36 @@ def _run(args: argparse.Namespace) -> int:
     saved = mmverify.verbosity
     try:
         mmverify.verbosity = 0
+        if args.action == "trace":
+            from .multiplicity import trace
+
+            report = trace(
+                data,
+                args.target,
+                labels=args.labels,
+                single_reference=args.single_reference,
+                limit=args.limit,
+                sha256=args.sha256,
+            )
+            _emit(args.action, report)
+            return 0
         index = CostIndex.read(data, sha256=args.sha256)
+        if args.action in {"advise", "rank"}:
+            family = (
+                RuleFamily.discover(
+                    index, args.like, before=getattr(args, "target", None)
+                )
+                if args.like
+                else RuleFamily(index, tuple(args.rules))
+            )
         if args.action == "diff":
             after = CostIndex.read(args.after.read_bytes())
             report = impact(index, after, protect=args.protect)
-            if args.guard and (
-                report["uniform_risks"] or after.operations > index.operations
-            ):
+            report["policy"] = "nonincrease" if args.nonincrease else "strict"
+            risks = report["regressions" if args.nonincrease else "uniform_risks"]
+            if args.guard and (risks or after.operations > index.operations):
                 exit_code = 2
         elif args.action == "rank":
-            family = RuleFamily(index, tuple(args.rules))
             heights = tuple(args.heights) if args.heights is not None else None
             work = tuple(args.work) if args.work is not None else None
             order = family.rank(heights=heights, work=work, objective=args.objective)
@@ -115,6 +199,8 @@ def _run(args: argparse.Namespace) -> int:
                     {
                         "rule": name,
                         "slots": index.entries[name].slots,
+                        "uses": index.entries[name].cost.profile.uses,
+                        "excess_uses": index.entries[name].cost.profile.excess_uses,
                         "height": index.entries[name].cost.profile.height(heights),
                         "expanded_work": index.entries[name].cost.profile.expanded(
                             work
@@ -138,7 +224,10 @@ def _run(args: argparse.Namespace) -> int:
             if args.action == "profile":
                 report.update(describe(e.cost, x, y))
             elif args.action == "reuse":
-                helper = reuse_rule(index, args.target, allowed=args.rules)
+                report["policy"] = "nonincrease" if args.nonincrease else "strict"
+                helper = reuse_rule(
+                    index, args.target, allowed=args.rules, nonincrease=args.nonincrease
+                )
                 report["helper"] = helper
                 if helper is not None:
                     proposal = advise(index, data, args.target, (helper,))["selected"]
@@ -155,13 +244,16 @@ def _run(args: argparse.Namespace) -> int:
                     index,
                     data,
                     args.target,
-                    tuple(args.rules),
+                    family.rules,
                     sketch=sketch,
+                    nonincrease=args.nonincrease,
                     heights=x,
                     work=y,
                     objective=args.objective,
                 )
                 report["objective"] = args.objective
+                report["rules"] = family.rules
+                report["nonincrease"] = args.nonincrease
                 report["candidates"] = {
                     name: {
                         "rpn": c.rpn,
@@ -172,12 +264,7 @@ def _run(args: argparse.Namespace) -> int:
                 }
     finally:
         mmverify.verbosity = saved
-    print(
-        json.dumps(
-            {"schema": "skfd.proof-cost.v1", "action": args.action, **report},
-            sort_keys=True,
-        )
-    )
+    _emit(args.action, report)
     return exit_code
 
 
@@ -200,6 +287,9 @@ def _extract(args: argparse.Namespace) -> int:
             budget=args.budget,
             shrink_bytes=args.shrink_bytes,
             knife=args.knife,
+            root=args.endpoint,
+            priority=args.priority,
+            max_premise_uses=args.max_premise_uses,
         )
     finally:
         mmverify.verbosity = saved

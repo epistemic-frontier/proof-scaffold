@@ -11,6 +11,21 @@ from .cost import Cost, CostIndex, Profile, Vector, _measure
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
 
+Objective = Literal["height", "work", "multiplicity"]
+
+
+def _priority(
+    p: Profile, heights: Vector | None, work: Vector | None, objective: Objective
+) -> tuple[int, ...]:
+    h, w = p.height(heights), p.expanded(work)
+    if objective == "multiplicity":
+        return p.excess_uses, max(p.uses, default=0), w, h
+    if objective == "work":
+        return w, h
+    if objective == "height":
+        return h, w
+    raise ValueError("unknown cost objective")
+
 
 @dataclass(frozen=True)
 class Candidate:
@@ -63,23 +78,46 @@ class RuleFamily:
         if len(shapes) != 1:
             raise ValueError("alternatives must share the ordered logical contract")
 
+    @classmethod
+    def discover(
+        cls, index: CostIndex, like: str, *, before: str | None = None
+    ) -> RuleFamily:
+        """Use an authorized prefix. Never search at or after the authoring target."""
+        if before is not None and before not in index.entries:
+            raise ValueError(f"unknown target: {before}")
+        cls(index, (like,))
+        base = index.entries[like].contract
+        digest = base.anchors("shared").contract_digest
+        options = []
+        for k, entry in index.entries.items():
+            if k == before:
+                break
+            c = entry.contract
+            if (
+                entry.proof_hash is not None
+                and c.conclusion[0] == "|-"
+                and len(c.hypotheses) == len(base.hypotheses)
+                and len(c.conclusion) == len(base.conclusion)
+                and c.anchors("shared").contract_digest == digest
+            ):
+                options.append(k)
+        if like not in options:
+            raise ValueError(f"rule is not visible before {before}: {like}")
+        return cls(index, (like, *(k for k in options if k != like)))
+
     def rank(
         self,
         *,
         heights: Vector | None = None,
         work: Vector | None = None,
-        objective: Literal["height", "work"] = "height",
+        objective: Objective = "height",
         prefer: str | None = None,
     ) -> tuple[str, ...]:
         """Rank a single call. The caller still checks visibility, substitution and DV."""
-        if objective not in {"height", "work"}:
-            raise ValueError("unknown cost objective")
 
-        def key(name: str) -> tuple[int, int, bool, str]:
+        def key(name: str) -> tuple[tuple[int, ...], bool, str]:
             p = self.index.entries[name].cost.profile
-            h, w = p.height(heights), p.expanded(work)
-            primary, secondary = (h, w) if objective == "height" else (w, h)
-            return primary, secondary, name != prefer, name
+            return _priority(p, heights, work, objective), name != prefer, name
 
         return tuple(sorted(self.rules, key=key))
 
@@ -93,7 +131,8 @@ def advise(
     sketch: tuple[str, ...] | None = None,
     heights: Vector | None = None,
     work: Vector | None = None,
-    objective: Literal["height", "work"] = "height",
+    objective: Objective = "height",
+    nonincrease: bool = False,
 ) -> Mapping[str, Candidate]:
     """Fill selected rule positions in a checked sketch, preserving all other steps.
 
@@ -128,7 +167,16 @@ def advise(
     choices: list[str] = []
 
     def select(label: str, children: tuple[Profile, ...]) -> str:
-        if label in allowed:
+        if label in allowed and objective == "multiplicity":
+            # Two distinct inputs can carry the same outer premise. Compose
+            # their actual vectors before counting copies in the target frame.
+            def key(name: str) -> tuple[tuple[int, ...], bool, str]:
+                rule = index.entries[name].cost.profile
+                applied = rule.apply(children, len(entry.slots))
+                return _priority(applied, heights, work, objective), name != label, name
+
+            label = min(family.rules, key=key)
+        elif label in allowed:
             x = tuple(c.height(heights) for c in children)
             y = tuple(c.expanded(work) for c in children)
 
@@ -140,7 +188,7 @@ def advise(
     # Dispatch sees assertion calls only. Keep active hypothesis tokens verbatim.
     calls = iter(choices)
     mixed = tuple(next(calls) if t in index.entries else t for t in body)
-    return {
+    proposals = {
         "sketch": initial,
         **{
             f"only:{r}": assess(
@@ -150,10 +198,35 @@ def advise(
         },
         "selected": assess(index, env, mixed),
     }
+    if nonincrease:
+        # A locally good swap can increase a different input distance. Test
+        # complete candidates, including the unchanged sketch as a fallback.
+        eligible = (
+            c
+            for c in proposals.values()
+            if c.cost.operations <= initial.cost.operations
+            and _dominates(c.cost, initial.cost)
+        )
+        proposals["selected"] = min(
+            eligible, key=lambda c: _priority(c.cost.profile, heights, work, objective)
+        )
+    return proposals
+
+
+def _dominates(new: Cost, old: Cost) -> bool:
+    return (
+        new.axioms <= old.axioms
+        and new.profile.regression(old.profile) is None
+        and new.profile.regression(old.profile, work=True) is None
+    )
 
 
 def reuse_rule(
-    index: CostIndex, target: str, *, allowed: Collection[str] | None = None
+    index: CostIndex,
+    target: str,
+    *,
+    allowed: Collection[str] | None = None,
+    nonincrease: bool = False,
 ) -> str | None:
     """Find a shorter one-call replacement under a conservative, uniform policy.
 
@@ -167,7 +240,7 @@ def reuse_rule(
         return None
     shape = goal.contract.anchors("shared").contract_digest
     old = goal.cost.profile
-    options: list[tuple[int, int, str]] = []
+    options: list[tuple[int, int, int, str]] = []
     for k, e in index.entries.items():
         if k == target:
             break
@@ -175,15 +248,19 @@ def reuse_rule(
             e.proof_hash is None
             or (allowed is not None and k not in allowed)
             or len(e.contract.hypotheses) != width
-            or e.cost.axioms != goal.cost.axioms
-            or e.cost.profile.uses != old.uses
+            or (
+                not nonincrease
+                and (
+                    e.cost.axioms != goal.cost.axioms or e.cost.profile.uses != old.uses
+                )
+            )
             or e.contract.anchors("shared").contract_digest != shape
         ):
             continue
         q = e.cost.profile
-        if q.regression(old) is None and q.regression(old, work=True) is None:
-            options.append((q.work, q.height(), k))
-    return min(options)[2] if options else None
+        if _dominates(e.cost, goal.cost):
+            options.append((q.excess_uses, q.work, q.height(), k))
+    return min(options)[3] if options else None
 
 
 def _witness(
@@ -210,6 +287,9 @@ def change(old: Cost, new: Cost) -> dict[str, object]:
         "height_regression": _witness(q, p),
         "work_regression": _witness(q, p, work=True),
         "uses_changed": q.uses != p.uses,
+        "uses_before": p.uses,
+        "uses_after": q.uses,
+        "uses_delta": tuple(b - a for a, b in zip(p.uses, q.uses, strict=True)),
         "axioms_added": sorted(new.axioms - old.axioms),
         "axioms_removed": sorted(old.axioms - new.axioms),
         "dependencies_added": sorted(new.dependencies - old.dependencies),
@@ -222,6 +302,7 @@ def describe(
 ) -> dict[str, object]:
     return {
         "profile": asdict(cost.profile),
+        "excess_uses": cost.profile.excess_uses,
         "height": cost.profile.height(heights),
         "expanded_work": cost.profile.expanded(work),
         "operations": cost.operations,
@@ -286,6 +367,14 @@ def impact(
     ]
     return {
         "uniform_risks": risks,
+        # The work witness already tests every coefficient independently.
+        "regressions": [
+            k
+            for k in risks
+            if rows[k]["height_regression"] is not None
+            or rows[k]["work_regression"] is not None
+            or rows[k]["axioms_added"]
+        ],
         "before_sha256": before.sha256,
         "after_sha256": after.sha256,
         "bytes_delta": after.size - before.size,

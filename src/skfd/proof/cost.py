@@ -48,6 +48,11 @@ class Profile:
         y = _inputs(len(self.uses), inputs)
         return self.work + sum(m * v for m, v in zip(self.uses, y, strict=True))
 
+    @property
+    def excess_uses(self) -> int:
+        """Additional copies after the first use of each ordered premise."""
+        return sum(max(0, m - 1) for m in self.uses)
+
     def regression(self, old: Profile, *, work: bool = False) -> Vector | None:
         """Return a witness of strict increase, or None for universal non-increase."""
         if len(self.uses) != len(old.uses):

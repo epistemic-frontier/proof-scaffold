@@ -76,6 +76,7 @@ def test_same_spelling_independent_binding_changes_truth() -> None:
     assert split.blocks == ((0,), (1,))
     result = join(split, 1)
     assert result["status"] == "witness" and result["counts"] == {"feasible": 25}
+    assert result["reconstruction"] is None
     assert result["symmetry"] is None
     assert result["separator"] is None and result["empty_layer"] is None
     assert join(split, 100) == result  # the broad box falls back to its integer subgrid
@@ -126,6 +127,7 @@ def test_partial_uniformity_and_forbidden_quantifier_swap() -> None:
     assert diagonal["basis"] == [[1, 1, -1, -1]] and diagonal["separator"]["gap"] == "8"
     assert diagonal["projected_vertices"] == [["0"] * 4]
     assert extensions(p, {(Q(0), Q(0))})["symmetry"] is None
+    assert stats["reconstruction"]["prefix"] == "legal"
     assert stats["common_endpoint"] == "optional" and stats["empty_layer"] is None
     assert stats["counts"] == dict(
         covered_inputs=68,
@@ -147,6 +149,7 @@ def test_partial_uniformity_and_forbidden_quantifier_swap() -> None:
         failure["common_endpoint"] == "required"
         and failure["empty_layer"] == "endpoint"
     )
+    assert json.loads(json.dumps(failure))["reconstruction"]["prefix"] == "blocked"
     assert q.calls[0] == (4, 0, 3)
     assert p.calls[0] == (0, 1, 4)
     with pytest.raises(Outside):

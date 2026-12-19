@@ -6,6 +6,8 @@ import hashlib
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, replace
 
+from . import _lift_rules, _lift_study
+from .scopes import from_index
 from ._dual_plan import Plan, helpers, infer, matches, side, template
 from ._dual_returns import binder, returns
 from ._scope_syntax import relevant
@@ -22,6 +24,7 @@ from ._extraction import (
     Layout,
     Skip,
     encode,
+    expand_equal,
     normal,
     splice,
 )
@@ -175,7 +178,13 @@ def _rewrite(
     return edits, trials
 
 
-def _draft(data: bytes, index: CostIndex, graphs: Mapping[str, Graph]) -> Result:
+def _draft(
+    data: bytes,
+    index: CostIndex,
+    graphs: Mapping[str, Graph],
+    *,
+    lift_rules: bool = False,
+) -> Result:
     plan = infer(index)
     study = b""
     r = RPN(index.entries)
@@ -189,7 +198,30 @@ def _draft(data: bytes, index: CostIndex, graphs: Mapping[str, Graph]) -> Result
         study += pair_obstruction(r, layout) + fixed_challenges(r, layout)
     if any(plan.orbits.get(k, {}).get("basis") == [[1, 1]] for k in plan.joins):
         study += averaged_support(r, layout)
-    edits, trials = _rewrite(index, layout, plan, graphs)
+    extra: Row = {}
+    if lift_rules:
+        discovery = from_index(index)
+        groups = _lift_rules.pools(index, discovery)
+        for label in plan.joins:
+            item = discovery.results[label]["analysis"]
+            if isinstance(item, dict) and isinstance(
+                fit := item.get("reconstruction"), dict
+            ):
+                study += _lift_study.lower(r, layout, fit)
+                break
+        lifted = _lift_rules.propose(data, index, layout, graphs, groups)
+        edits, trials = lifted.edits, lifted.trials
+        extra = dict(
+            lift_pools=groups,
+            lifted=lifted.helpers,
+            reconstructions={
+                k: a["reconstruction"]
+                for k, v in discovery.results.items()
+                if isinstance(a := v["analysis"], dict) and a.get("reconstruction")
+            },
+        )
+    else:
+        edits, trials = _rewrite(index, layout, plan, graphs)
     return Result(
         splice(data, edits),
         study,
@@ -200,25 +232,52 @@ def _draft(data: bytes, index: CostIndex, graphs: Mapping[str, Graph]) -> Result
             optimal_margins={k: sharp_margin(v) for k, v in plan.orbits.items()},
             joins=plan.joins,
             trials=trials,
+            **extra,
         ),
     )
 
 
-def compile_duals(data: bytes, *, sha256: str | None = None) -> Result:
+def compile_duals(
+    data: bytes, *, sha256: str | None = None, lift_rules: bool = False
+) -> Result:
     """Verify both databases. Study statements are checked after, and priced apart from, edits."""
-    meter = Collector(retain=_retain)
+    meter = Collector(retain=None if lift_rules else _retain)
     index = CostIndex._checked(data, sha256, meter)
     graphs = meter.graphs
     del meter
-    draft = _draft(data, index, graphs)
+    draft = _draft(data, index, graphs, lift_rules=lift_rules)
+    links = draft.report.get("lifted", {})
+    if not isinstance(links, dict):
+        raise ValueError("invalid reuse map")
+    keep = set(links) | set(links.values())
+    retained = {k: graphs[k] for k in keep}
+    del graphs
+    replay = Collector(keep)
     merged = (
-        CostIndex.read(draft.data + draft.study)
+        CostIndex._checked(draft.data + draft.study, None, replay)
         if draft.study or draft.data != data
         else index
     )
+    for k, helper in links.items():
+        slots = tuple(h.label for h in merged.entries[helper].contract.hypotheses)
+        if not expand_equal(
+            retained[k], replay.graphs[k], {helper: (slots, replay.graphs[helper])}
+        ):
+            raise ValueError(f"reconstruction did not inline: {k}")
+    del replay
     existing = {k: merged.entries[k] for k in index.entries}
     after = CostIndex(hashlib.sha256(draft.data).hexdigest(), len(draft.data), existing)
     report = impact(index, after)
+    if lift_rules and (
+        report["edits"] != sorted(links)
+        or report["uniform_risks"]
+        or any(
+            e.cost.profile != existing[k].cost.profile
+            or e.cost.axioms != existing[k].cost.axioms
+            for k, e in index.entries.items()
+        )
+    ):
+        raise ValueError("reconstruction changed a logical profile")
     extra = merged.entries.keys() - existing.keys()
     if report["regressions"] or any(
         merged.entries[k].proof_hash is None for k in extra
@@ -232,6 +291,7 @@ def compile_duals(data: bytes, *, sha256: str | None = None) -> Result:
         dict(
             draft.report,
             impact=report,
+            **(dict(inlined_equal=len(links)) if lift_rules else {}),
             mmverify=True,
             study_sha256=hashlib.sha256(draft.study).hexdigest(),
             joint_sha256=merged.sha256,

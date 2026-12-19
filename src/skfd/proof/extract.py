@@ -27,7 +27,7 @@ from ._patterns import Abstractor, Fragment, Site, align_roots, mine
 from .cost import CostIndex, Entry, Profile, _measure
 from .slice import Contract, Formula, fingerprint
 from ._scope_syntax import relevant
-from . import _orbit_mining
+from . import _orbit_mining, _lift_rules
 from .scopes import from_index
 from .witness import Witness
 
@@ -308,6 +308,7 @@ def extract(
     align: bool = False,
     infer_scopes: bool = False,
     orbit_lemmas: bool = False,
+    lift_lemmas: bool = False,
 ) -> Extraction:
     """Propose a new database. Never mutate the input or add an axiom."""
     if not 2 <= depth <= 12 or minimum < 2 or limit < 1 or budget < 1:
@@ -327,13 +328,16 @@ def extract(
             raise ValueError("witness callers outside editable pool")
         only = witness.callers
         align = True
+    orbit_lemmas = orbit_lemmas or lift_lemmas
     infer_scopes = infer_scopes or orbit_lemmas
     if infer_scopes and (witness is not None or only is not None):
         raise ValueError("inferred scopes cannot use --only or --witness")
     reader = Collector(
         only,
         root=root,
-        retain=_orbit_mining.retain
+        retain=None
+        if lift_lemmas
+        else _orbit_mining.retain
         if orbit_lemmas
         else relevant
         if infer_scopes
@@ -348,6 +352,8 @@ def extract(
     orbit_pools = (
         _orbit_mining.pools(before, discovery) if discovery and orbit_lemmas else {}
     )
+    if discovery and lift_lemmas:
+        orbit_pools.update(_lift_rules.pools(before, discovery))
     if discovery:
         align = True
         keep = {k for pool in (*discovery.pools, *orbit_pools.values()) for k in pool}
@@ -391,6 +397,12 @@ def extract(
             if not subset:
                 continue
             groups.extend(mine(subset, entries, depth, minimum))
+            if (
+                lift_lemmas
+                and role.startswith("reconstructed_disk_")
+                and len(subset) >= minimum
+            ):
+                aligned.extend(align_roots(subset, entries, depth, minimum))
             if role == "coordinate_projections" and minimum == 2:
                 for k, g in subset.items():
                     image = _orbit_mining.mirrors(g, entries)

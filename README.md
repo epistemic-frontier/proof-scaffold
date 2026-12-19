@@ -121,6 +121,8 @@ Run `skfd proof-cost dual DB` to compile the supported diagonal and affine witne
 
 For finite symmetries inspect `orbits` and `optimal_margins` in the dual report. Use `skfd proof-cost extract DB --orbit-lemmas --depth 12 --limit 5 --budget 400` to mine exchanged estimates and mirrored projection sites. See [invariant dual search](projects/032-reynolds.en.md) ([中文](projects/032-reynolds.zh.md)).
 
+For an inferred witness reconstruction, compare `dual --lift-rules`, `extract --lift-lemmas` and `lift-study` under `skfd proof-cost`. The [equivariant lift experiment](projects/032-equivariant.en.md) ([中文](projects/032-equivariant.zh.md)) separates the full commuting diagram from its compatibility with earlier choices.
+
 Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
 
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

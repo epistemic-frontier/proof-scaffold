@@ -70,3 +70,17 @@ Use `skfd proof-cost dual "$DB" --output smaller.mm --study independent.mm` with
 For `proof-cost scope` or the read-only `witness_scopes` tool, inspect `analysis.symmetry` in each supported result. Read `proof-cost dual` for the actual candidate rules, orbits and optional optimal margins on the checked hulls. Verify the target is fixed and all vertex orbits stay inside the bound. Use the lifted action on both input slots and output coordinates for paired extensions. An averaged endpoint may violate its distance constraint. Never add rows across separate weight binders.
 
 Use `skfd proof-cost extract smaller.mm --orbit-lemmas --depth 12 --budget 400 --limit 5 --output extracted.mm`. This implies scope discovery. At minimum 2 a single caller may supply two sites interchanged under the exact coordinate swap. Check the normal, premises, inlining and `controlled_savings`. Compare `--infer-scopes` alone and add `--shrink-bytes` when declaration bytes matter. A missing margin certificate or a failed strict cut is inconclusive about the original nonconvex layer.
+
+## Check a lift before reusing a path
+
+Read `analysis.reconstruction` under `proof-cost scope` or `witness_scopes`. Verify the actual binder order. A `full` reconstruction may still have `prefix: blocked`. Keep the mixed product in that case. A failed additive fit does not disprove the geometric assertion. Inspect the signed samples and ask which class of functions their weighted sum annihilates.
+
+```sh
+skfd proof-cost dual "$DB" --lift-rules --output rules.mm --study combined.mm
+skfd proof-cost extract rules.mm --lift-lemmas --depth 12 --budget 400 --limit 8 --output pass1.mm
+skfd proof-cost lift-study rules.mm --output diagram.mm
+```
+
+Use fresh paths. The alternate rule pass looks for checked proof instantiations and can bring an isolated later block forward if its dependencies are visible. Inspect `lift_pools`, `lifted`, `moved`, `impact` and `inlined_equal`. Compare the extraction to `--only` on the same reconstructed pool with `--align-roots --minimum 2`. Check `controlled_savings` and declaration bytes separately. A second pass may expose smaller fragments.
+
+The study re-infers both supported charts. It reports a finite comparison under `dual.tower` and the invariant four-term obstruction. The numeric negative theorem is emitted for the exact 2 and 11/5 nodes only. Each study file can be appended once in a separate run. They share labels. Never append both, and never use the return theorem to justify construction of the Tarski model assumed by that theorem.

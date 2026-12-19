@@ -133,6 +133,8 @@ def test_compiler_snapshot_and_changed_row() -> None:
     at 4117c0ced28d4395f52d6f28021dbd4e7ee37e20. These omit DV and proofs.
     """
     import hashlib
+    from skfd.proof.lift_study import compile_example
+    from skfd.proof._equivariant import _interpolate
     from skfd.proof._orbit_study import (
         averaged_support,
         fixed_challenges,
@@ -153,8 +155,10 @@ def test_compiler_snapshot_and_changed_row() -> None:
             Hypothesis("$e" if s.startswith("|- ") else "$f", str(i), tuple(s.split()))
             for i, s in enumerate(items[:-1])
         )
+        arity = sum(h.kind == "$e" for h in hs)
+        shaped = replace(stub, profile=Profile(None, (None,) * arity, 0, (0,) * arity))
         db[label] = Entry(
-            Contract(hs, tuple(items[-1].split()), frozenset()), stub, None
+            Contract(hs, tuple(items[-1].split()), frozenset()), shaped, None
         )
     r = RPN(db)
     layout = Layout(
@@ -168,7 +172,7 @@ def test_compiler_snapshot_and_changed_row() -> None:
                     ("setvar" if v.islower() else "class", v),
                 ),
             )
-            for j, v in enumerate("xzvABDPTUGIMVXY", 1)
+            for j, v in enumerate("xzvABCDPSTUGIMNVWXYZ", 1)
         ]
     )
     frame = template()
@@ -191,6 +195,35 @@ def test_compiler_snapshot_and_changed_row() -> None:
     assert extra.count(b"$p ") == 4 and b"$a " not in extra
     with pytest.raises(ValueError, match="variables"):
         fixed_challenges(r, Layout(globals=[]))
+    chart = _interpolate(Q(-2), Q(2), Q(11, 5))
+    report: dict[str, object] = {
+        "reconstructions": {
+            "a": dict(chart="nonzero_shell", scale="-1", prefix="legal"),
+            "b": chart,
+        }
+    }
+    _, unit = compile_example(report, r, layout)
+    assert (
+        hashlib.sha256(unit).hexdigest()
+        == "513cffb2eadc70ca56bb7808fe56fc3b8ab88016e6f3eadb1943a3778dcb8da8"
+    )
+    assert unit.count(b"$p ") == 7 and b"$a " not in unit
+    assert b"eliftgrid $p |- -. " in unit and b"eliftgrid." not in unit
+    other = _interpolate(Q(-2), Q(2), Q(17, 8))
+    _, generic = compile_example(
+        {
+            "reconstructions": {
+                "a": dict(chart="nonzero_shell", scale="-1", prefix="legal"),
+                "b": other,
+            }
+        },
+        r,
+        layout,
+    )
+    assert generic.count(b"$p ") == 6 and b"eliftgrid" not in generic
+    chart["mixed_obstruction"] = {}
+    with pytest.raises(ValueError, match="obstruction"):
+        compile_example(report, r, layout)
     wrong = replace(
         frame, conclusion=tuple("3" if x == "2" else x for x in frame.conclusion)
     )

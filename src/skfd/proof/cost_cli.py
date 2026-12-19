@@ -38,7 +38,20 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--output", type=Path, help="New monolith containing accepted edits only"
     )
     dual.add_argument("--study", type=Path, help="Separate append-only study proofs")
+    dual.add_argument(
+        "--lift-rules",
+        action="store_true",
+        help="Reconstruct proofs by exact rule instantiation, allowing safe rescheduling of isolated blocks",
+    )
     dual.set_defaults(func=_dual)
+    lifted = sub.add_parser(
+        "lift-study",
+        help="Compile the two chart identities and invariant obstructions on a verified database",
+    )
+    lifted.add_argument("database", type=Path)
+    lifted.add_argument("--sha256")
+    lifted.add_argument("--output", type=Path, help="Separate append-only lift study")
+    lifted.set_defaults(func=_lift_study)
     scope = sub.add_parser(
         "scope",
         help="Infer binding and candidates from verified interval and disk formulas",
@@ -117,6 +130,11 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--orbit-lemmas",
         action="store_true",
         help="infer scopes and mine action-related rules, including exact axis pairs within a single proof at minimum 2",
+    )
+    x.add_argument(
+        "--lift-lemmas",
+        action="store_true",
+        help="Include nearby prerequisites of reconstructed charts in orbit extraction",
     )
     x.set_defaults(func=_extract)
 
@@ -381,9 +399,12 @@ def _extract(args: argparse.Namespace) -> int:
             depth=args.depth,
             minimum=args.minimum
             if args.minimum is not None
-            else (2 if args.infer_scopes or args.orbit_lemmas else 3),
+            else (
+                2 if args.infer_scopes or args.orbit_lemmas or args.lift_lemmas else 3
+            ),
             infer_scopes=args.infer_scopes,
             orbit_lemmas=args.orbit_lemmas,
+            lift_lemmas=args.lift_lemmas,
             limit=args.limit,
             budget=args.budget,
             shrink_bytes=args.shrink_bytes,
@@ -413,7 +434,9 @@ def _dual(args: argparse.Namespace) -> int:
     saved = mmverify.verbosity
     try:
         mmverify.verbosity = 0
-        result = compile_duals(args.database.read_bytes(), sha256=args.sha256)
+        result = compile_duals(
+            args.database.read_bytes(), sha256=args.sha256, lift_rules=args.lift_rules
+        )
     finally:
         mmverify.verbosity = saved
     for path, data in ((args.output, result.data), (args.study, result.study)):
@@ -421,4 +444,23 @@ def _dual(args: argparse.Namespace) -> int:
             with path.open("xb") as stream:
                 stream.write(data)
     print(json.dumps(result.report, sort_keys=True))
+    return 0
+
+
+def _lift_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .lift_study import study
+
+    if args.output and args.output.exists():
+        raise ValueError("lift study output must be a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(args.database.read_bytes(), sha256=args.sha256)
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as f:
+            f.write(unit)
+    print(json.dumps(report, sort_keys=True))
     return 0

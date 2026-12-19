@@ -10,6 +10,7 @@ from math import isqrt, prod
 from typing import TypeAlias
 
 from . import _reynolds as avg
+from ._equivariant import axis_lift, antipodes
 from ._scope_syntax import Call, Point, Problem, require
 from .witness import Frame, Row, _affine, _chart
 
@@ -152,9 +153,11 @@ def extensions(problem: Problem, seeds: set[Point]) -> Row:
                 examples.setdefault(mode, result)
                 if mode == "transport":
                     transports.append(result)
+    orbit = extension_symmetry(problem, seeds, common=q < p)
     return dict(
         kind="extension",
-        symmetry=extension_symmetry(problem, seeds),
+        reconstruction=orbit.pop("reconstruction") if orbit else None,
+        symmetry=orbit,
         common_endpoint="required" if q < p else "optional",
         uniform_obstruction=bool(counts["opposite_rays"] or counts["transverse_rays"]),
         empty_layer="endpoint"
@@ -197,7 +200,9 @@ def _bounds(problem: Problem, calls: list[Call]) -> Box:
     return box
 
 
-def extension_symmetry(problem: Problem, seeds: set[Point]) -> Row | None:
+def extension_symmetry(
+    problem: Problem, seeds: set[Point], *, common: bool = False
+) -> Row | None:
     """Probe antipodes with centre 0 and the same scalar radius in both fibers."""
     origin = (Q(0), Q(0))
     if origin not in seeds or problem.blocks != JOINT:
@@ -230,6 +235,7 @@ def extension_symmetry(problem: Problem, seeds: set[Point]) -> Row | None:
     proof = avg.separate(group, (diagonal,), independent)
     return dict(
         kind="antipodal_pair",
+        reconstruction=antipodes(a, b, common),
         starts=[show(a), show(b)],
         through=show(origin),
         metric=str(d),
@@ -385,6 +391,9 @@ def join(problem: Problem, mesh: int) -> Row:
     deletions = _deletions(problem) if sep else []
     return dict(
         kind="join",
+        reconstruction=axis_lift(problem.square, unary, m)
+        if symmetry is not None
+        else None,
         symmetry=symmetry,
         site=site,
         mesh=mesh,

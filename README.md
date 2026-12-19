@@ -115,7 +115,7 @@ skfd skill show interop
 skfd skill show style
 ```
 
-Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
+Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
 
 To make the skill available to your agent, run the installer from the proof project.
 

@@ -27,6 +27,22 @@ skfd proof-cost reuse "$DB" long --sha256 "$SHA256" --rules P Q
 3. For a declared target with a matching contract, inspect `candidates.selected.rpn` from `advise`. For a longer proof, pass `--sketch PATH` with a complete normal RPN proof of the target, whitespace-separated labels only. It must contain a proposed rule. The input vectors now describe the target's premises.
 4. For a shorter stored proof, try `reuse`. Inspect `helper` and `rpn`. A null helper means the search found no qualifying single call. If several proofs share an internal derivation and new declarations are permitted, try [extraction](extract.md).
 
+## Track duplicated premises
+
+Set `END` to the final theorem whose unfolding matters. Use `--labels P Q` to track specific rules, including unreachable ones. Omit that option for a shortlist by repeated body work. Use `--single-reference` to find bodies invoked by a single stored step yet repeated after unfolding. `stored_calls` counts named steps in each logically reachable body once, before DAG sharing. A recall of a saved result adds no named step.
+
+```sh
+skfd proof-cost trace "$DB" "$END" --sha256 "$SHA256" --single-reference
+skfd proof-cost trace "$DB" "$END" --sha256 "$SHA256" --labels P Q
+skfd proof-cost advise "$DB" T --sha256 "$SHA256" --like P \
+  --objective multiplicity --sketch steps.txt --nonincrease
+```
+
+- `expanded_calls` counts logical uses from the endpoint. Inspect `via` to see which callers multiply a body. A parent includes its descendants. Never sum `repeated_body_work` as a savings estimate.
+- Use `--like P` in place of `--rules P Q` when the entire prefix is authorized. `rank` searches the supplied snapshot. `advise` stops before T. These commands find proved rules with the same ordered contract up to renaming, including distinct-variable conditions. Give an explicit pool for restricted tasks.
+- `--objective multiplicity` prefers the smallest sum of additional copies per slot, then peak multiplicity, expanded work and height. In a sketch the adviser composes actual argument profiles into the target slots first. It searches greedily. A closed target has no external premise slots. Use `trace` to locate an intermediate rule with inputs.
+- `advise --nonincrease` compares the whole mixed proposal, each uniform replacement and the original sketch. Check `candidates.selected.vs_sketch` and `profile.uses`. A drop from (4,1) to (2,2) raises the second coefficient. This mode rejects it. `reuse --nonincrease` can also admit a shorter one-call solution with fewer uses.
+
 ## Compare complete artifacts
 
 Stage the chosen edit through the project's builder or proof session. Set `AFTER` to the rebuilt file. Replace `control` with the protected labels or omit the option if none apply.
@@ -38,5 +54,7 @@ skfd proof-cost diff "$DB" "$AFTER" --sha256 "$SHA256" --guard --protect control
 - **Exit 0.** Review `edits`, `added_proofs`, `affected`, `operations_delta` and `bytes_delta`. The guard permits unchanged operations and does not enforce a byte budget.
 - **Exit 2 with a JSON report.** Stop and inspect increased total operations or `uniform_risks`. A height or work witness gives input costs where a proof regresses. Check the rows of concrete callers separately. Also inspect changed premise multiplicities and reachable axioms.
 - **Error or missing report.** Check the input digest, contracts, protected dependencies, CLI arguments and verifier diagnostics. Resolve the cause before claiming a gain.
+
+When reductions in premise uses or axiom support are intended, add `--nonincrease` to `diff --guard`. Review `uniform_risks` even on success. The additional `regressions` list flags increases of any coefficient, height, work or axiom support. Total operations still cannot increase. Protection and declaration checks always apply.
 
 Retain both digests and the report. Recheck permitted dependencies, the public interface and the requested metric. Run the project's cold rebuild and independent verifiers before acceptance.

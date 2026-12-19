@@ -2,7 +2,7 @@
 
 [中文](032-lemma-extraction.zh.md) · [Cost profiles](032-proof-cost.en.md)
 
-2026-12-18 · Prototype v0.2
+2026-12-19 · Prototype v0.3
 
 Given a checked Metamath monolith, find repeated derivations, infer interfaces, synthesize ordinary `$p` declarations and evaluate the complete cost of replacing each occurrence with a call. The original proof terms are the specification. Unfolding only the newly introduced helpers must restore every edited term exactly.
 
@@ -45,3 +45,15 @@ The checker re-reads the emitted candidate. It rejects new axioms, removed asser
 This first implementation processes self-contained, single-turnstile databases supported by the cost meter. It skips proof bodies containing comments, contexts after a global essential premise, missing insertion points and nonuniform interfaces. The search uses depths 2–12, fragments of up to 32 logical occurrences, syntax recursion up to 64 levels, and a 2,048-visit template budget. The encoder skips a caller if rendering its own RPN would exceed 32,768 label visits. These limits apply locally, including to compressed inputs. The pattern budget limits pricing after grouping. Large inputs still require memory for the index and DAGs.
 
 Only one new helper family may rewrite a given caller in this pass. Helpers are independent of one another and can be used many times in the same proof. A newly found proof term is a candidate library abstraction. Its conceptual value, name, exposition and usefulness on future problems remain separate review questions. No global optimum, equivalence modulo algebraic laws, new mathematical result or wall-time improvement is inferred.
+
+## Prioritizing copied inputs
+
+`--endpoint END` restricts the editable pool to proofs used in the logical unfolding of END. Each has weight equal to its expanded call count. Without this option each permitted caller has weight one. The equivalent Python options are `root`, `priority` and `max_premise_uses`.
+
+The default `--priority operations` retains the storage ranking. With `--priority multiplicity`, use weighted visits to order groups before the budget cutoff. Compute each proposed helper's ordered profile. Recount live calls after the rewrite, including enclosing matches that consume inner ones. Among profitable plans prefer the largest `repeated_inputs` value, then net operations and bytes saved. Recompute scores after removing overlapping callers.
+
+$$
+R=\text{expanded_calls}\cdot\sum_i\max(0,m_i-1).
+$$
+
+This identifies repeated inputs worth investigating. Exact inlining preserves every old multiplicity. Use `--max-premise-uses 1` to admit only helpers that use each essential input at most once. This bound is independent of ranking. A separate change of proof, followed by [rule selection and comparison](032-proof-cost.en.md), is needed to reduce logical work.

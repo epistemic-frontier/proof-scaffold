@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from skfd.linker.emit.compressed import compress, compressed_lines
 
-from .cost import CostIndex, Entry, _Meter
+from .cost import CostIndex, Entry, Profile, _Meter
 from .slice import Contract, Hypothesis
 
 Node = tuple[str, tuple[int, ...]]
@@ -21,24 +22,71 @@ class Skip(Exception):
     """A candidate lies outside the supported fragment or the local search budget."""
 
 
+def demands(
+    graph: Graph,
+    entries: Mapping[str, Entry],
+    *,
+    replacements: Mapping[int, Node] | None = None,
+    helper: tuple[Contract, Profile] | None = None,
+) -> list[int]:
+    """Count logical uses at every node, summing before propagating through a DAG.
+
+    An extraction can bypass an inner match. Follow the *rewritten* edges when
+    counting actual helper calls. A saved result needs no special case here.
+    """
+    weights = [0] * len(graph)
+    weights[-1] = 1
+    for i in reversed(range(len(graph))):
+        if not weights[i]:
+            continue
+        if replacements and i in replacements:
+            assert helper is not None
+            _, children = replacements[i]
+            frame, profile = helper
+        else:
+            k, children = graph[i]
+            if k not in entries:  # hypothesis
+                continue
+            rule = entries[k]
+            frame, profile = rule.contract, rule.cost.profile
+        slots = iter(profile.uses)
+        for child, hyp in zip(children, frame.hypotheses, strict=True):
+            if hyp.kind == "$e":
+                weights[child] += weights[i] * next(slots)
+    return weights
+
+
 class Collector(_Meter):
-    def __init__(self, only: Collection[str] | None = None) -> None:
+    def __init__(
+        self,
+        only: Collection[str] | None = None,
+        *,
+        root: str | None = None,
+        track_references: bool = False,
+    ) -> None:
         super().__init__()
-        self.only = only
+        self.only = frozenset(only) if only is not None else None
+        self.root = root
+        self.track_references = track_references
+        self.references: dict[str, Counter[str]] = {}
+        self.routes: dict[str, dict[str, int]] = {}
         self.graphs: dict[str, Graph] = {}
 
     def record_assertion(self, label: str, kind: str, stat: list[str]) -> None:
         super().record_assertion(label, kind, stat)
-        if (
-            kind != "$p"
-            or stat[0] != "|-"
-            or (self.only is not None and label not in self.only)
-        ):
+        keep = self.only is None or label in self.only
+        tracing = self.root is not None and self.root not in self.routes
+        if kind != "$p" or stat[0] != "|-" or not (keep or tracing):
             return
         proof = self._proof
         steps = self.compressed_steps(stat, proof) if proof[0] == "(" else iter(proof)
         stack: list[int] = []
         saved: list[int] = []
+        # Count named assertion steps before DAG deduplication. A compressed
+        # recall reuses a result without another stored assertion call.
+        direct: Counter[str] | None = (
+            Counter() if tracing and self.track_references else None
+        )
         nodes: dict[Node, int] = {}
         for step in steps:
             if step is None:
@@ -46,11 +94,43 @@ class Collector(_Meter):
             elif isinstance(step, int):
                 stack.append(saved[step])
             else:
+                if (
+                    direct is not None
+                    and step in self.entries
+                    and self.entries[step].contract.conclusion[0] == "|-"
+                ):
+                    direct[step] += 1
                 start = len(stack) - len(self.hypothesis_order.get(step, ()))
                 key = (step, tuple(stack[start:]))
                 del stack[start:]
                 stack.append(nodes.setdefault(key, len(nodes)))
-        self.graphs[label] = tuple(nodes)
+        if direct is not None:
+            self.references[label] = direct
+        graph = tuple(nodes)
+        if keep:
+            self.graphs[label] = graph
+        if tracing:
+            counts: dict[str, int] = {}
+            for (name, _), w in zip(graph, demands(graph, self.entries), strict=True):
+                if w and name in self.entries:
+                    counts[name] = counts.get(name, 0) + w
+            self.routes[label] = counts
+
+    def expanded_calls(self) -> dict[str, int]:
+        """Accumulate calls across proof boundaries in reverse declaration order."""
+        if self.root is None or self.root not in self.routes:
+            raise ValueError("expected a logical $p root")
+        totals = {self.root: 1}
+        for caller in reversed(self.routes):
+            if n := totals.get(caller):
+                for name, uses in self.routes[caller].items():
+                    totals[name] = totals.get(name, 0) + n * uses
+        primitive = sum(
+            n for k, n in totals.items() if self.entries[k].proof_hash is None
+        )
+        if primitive != self.entries[self.root].cost.profile.work:
+            raise ValueError("expanded call count disagrees with intrinsic work")
+        return totals
 
 
 @dataclass(frozen=True)

@@ -17,6 +17,17 @@ Read the `skfd.extract.v1` report before writing anything.
 - For each helper, inspect `declaration`, typed parameters, ordered premises, disjoint pairs, `normal_proof` and the callers in `changes`. Explain the common inference in one sentence. Check that each caller is in scope and that the new dependency is allowed.
 - Require positive `net_operations_floor` per helper. Each caller pays for all arguments and the call. Savings use the smaller of its original and re-encoded costs, then pay for the helper proof once. Compare `operations_saved` with `controlled_savings` for the whole file. Keep `--shrink-bytes` when the file must also shrink.
 
+## Search by premise multiplicity
+
+```sh
+skfd proof-cost extract "$DB" --sha256 "$SHA256" --only t1 t2 t3 t4 \
+  --endpoint "$END" --priority multiplicity
+```
+
+Choose an endpoint that uses the permitted proofs. Without an endpoint each edited proof body has weight one. Under the default `--priority operations`, choose by net storage gain. To find where copies enter the unfolded proof, use `--priority multiplicity`. It orders the search budget by weighted visits, then orders profitable plans by `repeated_inputs`. Inspect the surviving `expanded_calls` and each ordered `premise_uses` vector. Add `--max-premise-uses 1` to exclude any lemma that copies an input. This filter may leave no candidate.
+
+Extraction by itself preserves multiplicities of every old proof. To reduce them, look for another proof of the same interface with [rule selection](proof-cost.md) and run a separate guarded comparison.
+
 ## Write and audit a candidate
 
 After reviewing a positive plan, repeat its exact inputs and constraints. Set `METAMATH_KNIFE` to the trusted executable. Use a fresh output path. If a command fails, stop before consuming its output.

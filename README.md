@@ -117,6 +117,8 @@ skfd skill show style
 
 To infer which interval coordinates share weights from verified hypotheses, run `skfd proof-cost scope DB`. Try `skfd proof-cost extract DB --infer-scopes --depth 12 --limit 1` for automatic caller discovery or call `witness_scopes` on a pinned index. See the [scope experiment](projects/032-quantifier-scopes.en.md) ([中文](projects/032-quantifier-scopes.zh.md)) for supported formulas, controls and limitations.
 
+Run `skfd proof-cost dual DB` to compile the supported diagonal and affine witnesses, check the resulting study proofs and measure strictly cheaper edits. The [compiler notes](projects/032-dual-witnesses.en.md) ([中文](projects/032-dual-witnesses.zh.md)) describe the two outputs and the same-encoder control.
+
 Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
 
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

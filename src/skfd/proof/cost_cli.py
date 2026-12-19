@@ -28,6 +28,17 @@ def register(parser: argparse.ArgumentParser) -> None:
     )
     inspect.add_argument("spec", type=Path)
     inspect.set_defaults(func=_inspect)
+    dual = sub.add_parser(
+        "dual",
+        help="Compile supported witness obstructions and verify strictly cheaper edits",
+    )
+    dual.add_argument("database", type=Path)
+    dual.add_argument("--sha256")
+    dual.add_argument(
+        "--output", type=Path, help="New monolith containing accepted edits only"
+    )
+    dual.add_argument("--study", type=Path, help="Separate append-only study proofs")
+    dual.set_defaults(func=_dual)
     scope = sub.add_parser(
         "scope",
         help="Infer binding and candidates from verified interval and disk formulas",
@@ -382,5 +393,26 @@ def _extract(args: argparse.Namespace) -> int:
     if args.output is not None:
         with args.output.open("xb") as f:
             f.write(result.data)
+    print(json.dumps(result.report, sort_keys=True))
+    return 0
+
+
+def _dual(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .dual import compile_duals
+
+    paths = [p.resolve() for p in (args.output, args.study) if p]
+    if len(set(paths)) != len(paths) or any(p.exists() for p in paths):
+        raise ValueError("dual outputs must be distinct new files")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        result = compile_duals(args.database.read_bytes(), sha256=args.sha256)
+    finally:
+        mmverify.verbosity = saved
+    for path, data in ((args.output, result.data), (args.study, result.study)):
+        if path is not None:
+            with path.open("xb") as stream:
+                stream.write(data)
     print(json.dumps(result.report, sort_keys=True))
     return 0

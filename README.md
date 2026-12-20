@@ -15,6 +15,12 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Changes in 0.2.0
+
+- Use the [MCP proof tools](src/skfd/skills/proofscaffold-prove/references/knowledge.md) to trace premise use, compare and check rules, extract lemmas, compile witness studies, audit a handoff or retrieve verified candidates. For the [joint search](projects/032-joint-witness-design.en.md), use `witness_design` with the same obligations as the CLI.
+- All 14 new computations require the snapshot from `index_info`. They run in memory over stdio. The ten index queries remain available to both readers. The host controls files, independent verification and worker dispatch.
+- Run `skfd harness doctor --index PATH` after installing. It checks all managed pages, reports missing or modified files per host and exits nonzero on a partial or modified copy. Review local edits before running `skfd skill install --force`. Add `--host claude` for Claude.
+
 ## Changes in 0.1.0
 
 - Link [native Metamath and Python units](src/skfd/skills/proofscaffold-prove/references/interop.md) in either direction. Install proof sources from PyPI, GitHub, wheels or local files with `skfd install`. Explicit dependencies and `SKFD_PATH` select the build environment.
@@ -35,7 +41,7 @@ On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
 3.11–3.15, the optional companion wheel installs alongside the core package:
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.1.0'
+python -m pip install 'proof-scaffold[native]==0.2.0'
 ```
 
 From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
@@ -362,7 +368,7 @@ skfd serve --index target/set.sqlite --port 8000
 
 Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
 `skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
-Both readers use the same nine queries and report the snapshot ID.
+Both readers share ten queries and report the snapshot ID. The stdio server also provides fourteen proof tools.
 The browser shows actual dependencies and class implications separately.
 Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
 

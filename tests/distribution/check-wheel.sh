@@ -24,10 +24,12 @@ env/bin/skfd skill show proof-cost > proof-cost.md
 env/bin/skfd skill show interop > interop.md
 env/bin/skfd skill show style > style.md
 env/bin/skfd skill show knowledge > knowledge.md
+env/bin/skfd skill show witness > witness.md
+env/bin/skfd skill show coordinator > coordinator.md
 env/bin/skfd skill install
 env/bin/skfd skill install --host claude
 for host in .agents .claude; do
-  for topic in extract proof-cost knowledge interop style; do
+  for topic in extract proof-cost knowledge interop style witness coordinator; do
     cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
   done
 done
@@ -66,6 +68,40 @@ extract=(env/bin/skfd proof-cost extract sample.mm --sha256 "$digest" --only t1 
 "${extract[@]}" --protect control --knife "$knife" --output candidate.mm > extraction.json
 env/bin/skfd proof-cost diff sample.mm candidate.mm --sha256 "$digest" --guard --protect control > impact.json
 
+# Compare the installed stdio server with the independently checked CLI output.
+env/bin/skfd index build sample.mm --sha256 "$digest" -o sample.sqlite > sample.json
+"$python" -I - <<'CHECK'
+import json
+from importlib.metadata import version
+import subprocess
+from pathlib import Path
+
+snapshot = json.loads(Path("sample.json").read_bytes())["snapshot"]
+requests = [
+    ("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name":"wheel", "version":"1"}}),
+    ("notifications/initialized", {}),
+    ("tools/list", {}),
+    ("tools/call", {"name":"proof_extract","arguments":{
+        "snapshot": snapshot, "only":["t1","t2","t3","t4"], "protect":["control"], "shrink_bytes":True
+    }}),
+]
+lines = []
+for i,(method,params) in enumerate(requests):
+    request = dict(jsonrpc="2.0",method=method,params=params)
+    if i != 1:
+        request["id"]=i
+    lines.append(json.dumps(request))
+out = subprocess.check_output(["env/bin/skfd","mcp","--index","sample.sqlite"],
+    input="\n".join(lines)+"\n",text=True,timeout=30)
+hello, listing, answer = [json.loads(line)["result"] for line in out.splitlines()]
+assert hello["serverInfo"]["version"]==version("proof-scaffold")
+assert {"proof_extract","witness_design","proof_team","witness_scopes"} <= {tool["name"] for tool in listing["tools"]}
+assert not answer["isError"]
+result = answer["structuredContent"]
+assert result["snapshot"]==snapshot
+assert result["artifact"]["text"].encode()==Path("candidate.mm").read_bytes()
+CHECK
+
 env/bin/skfd smoke --no-write
 "$python" -I -m skfd.proof.agent_handoff integrate "$fixture/task.json" \
   "$fixture/replay/mp3.json" "$fixture/replay/mp2.json" --knife "$knife" --out final
@@ -88,6 +124,11 @@ task = json.loads((fixture / "task.json").read_bytes())
 skill = Path(".agents/skills/proofscaffold-prove")
 for ref in re.findall(r"\]\((references/[^)]+)\)", (skill / "SKILL.md").read_text()):
     assert (skill / ref).is_file(), ref
+for page in skill.rglob("*.md"):
+    for link in re.findall(r"\]\(([^)]+)\)", page.read_text()):
+        if not link.startswith(("http://", "https://", "#")):
+            target = (page.parent / link.split("#")[0]).resolve()
+            assert target.is_relative_to(skill.resolve()) and target.is_file(), link
 guide = (skill / "references/authoring.md").read_text()
 example = {"seed": (fixture / task["base"]).read_bytes(), "verified_digest": task["base_sha256"]}
 for code in re.findall(r"```python\n(.*?)```", guide, flags=re.S):

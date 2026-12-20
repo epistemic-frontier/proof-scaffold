@@ -19,6 +19,7 @@ SCHEMA = "skfd.knowledge.v1"
 DDL = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE line (number INTEGER PRIMARY KEY, text TEXT NOT NULL);
+CREATE TABLE line_ending (number INTEGER PRIMARY KEY, ending TEXT NOT NULL);
 CREATE TABLE node (
  sid INTEGER PRIMARY KEY, label TEXT UNIQUE NOT NULL, kind TEXT NOT NULL,
  statement TEXT NOT NULL, hypotheses TEXT NOT NULL, dv TEXT NOT NULL,
@@ -249,6 +250,17 @@ def build(
                 "INSERT INTO line VALUES(?,?)",
                 enumerate((line.rstrip("\r\n") for line in io.StringIO(text)), 1),
             )
+            # Keep the existing line API. Store only exceptions to LF so that
+            # CRLF, mixed endings and a missing final newline survive replay.
+            if "\r" in text or not text.endswith("\n"):
+                con.executemany(
+                    "INSERT INTO line_ending VALUES(?,?)",
+                    (
+                        (n, line[len(line.rstrip("\r\n")) :])
+                        for n, line in enumerate(io.StringIO(text), 1)
+                        if not line.endswith("\n") or line.endswith("\r\n")
+                    ),
+                )
             tokens = _Tokens(io.StringIO(text))
             meter = _Indexer(con, tokens, info or {}, source, wiki)
             old = mmverify.verbosity

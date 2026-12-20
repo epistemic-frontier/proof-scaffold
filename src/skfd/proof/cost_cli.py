@@ -550,7 +550,7 @@ def _scope(args: argparse.Namespace) -> int:
 def _extract(args: argparse.Namespace) -> int:
     from skfd.verifier import mmverify
 
-    from .extract import extract
+    from .extract import default_minimum, extract
 
     saved = mmverify.verbosity
     try:
@@ -563,17 +563,13 @@ def _extract(args: argparse.Namespace) -> int:
             depth=args.depth,
             minimum=args.minimum
             if args.minimum is not None
-            else (
-                1
-                if args.sync_lemmas == "factor"
-                or args.rigidity_lemmas
-                or args.observer_lemmas
-                else 2
-                if args.infer_scopes
-                or args.orbit_lemmas
-                or args.lift_lemmas
-                or args.sync_lemmas
-                else 3
+            else default_minimum(
+                args.infer_scopes,
+                args.orbit_lemmas,
+                args.lift_lemmas,
+                args.sync_lemmas,
+                args.rigidity_lemmas,
+                args.observer_lemmas,
             ),
             infer_scopes=args.infer_scopes,
             orbit_lemmas=args.orbit_lemmas,

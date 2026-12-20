@@ -151,10 +151,9 @@ def _mcp(args: argparse.Namespace) -> int:
 def _doctor(args: argparse.Namespace) -> int:
     from .harness import doctor
 
-    print(
-        json.dumps(doctor(_path(args), (args.root or Path.cwd())), ensure_ascii=False)
-    )
-    return 0
+    report = doctor(_path(args), (args.root or Path.cwd()))
+    print(json.dumps(report, ensure_ascii=False))
+    return 0 if report["ok"] else 1
 
 
 def _options(p: argparse.ArgumentParser) -> None:

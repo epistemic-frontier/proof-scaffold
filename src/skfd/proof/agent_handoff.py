@@ -98,6 +98,22 @@ class Handoff:
     @classmethod
     def load(cls, path: Path) -> Handoff:
         task = _read(path.read_bytes(), "skfd.agent-task.v1")
+        return cls.from_inputs(
+            task,
+            base=(path.parent / _string(task, "base")).read_bytes(),
+            axioms=(path.parent / _string(task, "approved_axioms")).read_bytes(),
+            exports=(path.parent / _string(task, "expected_exports")).read_bytes(),
+        )
+
+    @classmethod
+    def from_inputs(
+        cls, task: dict[str, object], *, base: bytes, axioms: bytes, exports: bytes
+    ) -> Handoff:
+        """Bind the original manifest to supplied bytes without resolving its paths."""
+        if task.get("schema") != "skfd.agent-task.v1":
+            raise ValueError("expected skfd.agent-task.v1")
+        for name in ("base", "approved_axioms", "expected_exports"):
+            _string(task, name)
         unknown = task.keys() - {
             "schema",
             "base",
@@ -124,8 +140,6 @@ class Handoff:
             raise ValueError(
                 "commit_order must list each assigned theorem exactly once"
             )
-        axioms = (path.parent / _string(task, "approved_axioms")).read_bytes()
-        exports = (path.parent / _string(task, "expected_exports")).read_bytes()
         missing = helpers.keys() - policy_labels(exports.decode())
         if missing:
             raise ValueError(f"missing expected exports: {sorted(missing)}")
@@ -135,7 +149,7 @@ class Handoff:
             raise ValueError("reference constraints must name assigned targets")
         forbidden = _rules(task, "forbidden_dependencies")
         workspace = ProofWorkspace(
-            (path.parent / _string(task, "base")).read_bytes(),
+            base,
             verified_sha256=_string(task, "base_sha256"),
             helpers=helpers,
             forbidden_dependencies=forbidden,
@@ -433,7 +447,11 @@ def run(args: argparse.Namespace) -> None:
 
 
 def publish(
-    handoff: Handoff, knife: Path, out: Path, *, responses: Iterable[bytes] | None = None
+    handoff: Handoff,
+    knife: Path,
+    out: Path,
+    *,
+    responses: Iterable[bytes] | None = None,
 ) -> None:
     """Dispatch packets, or integrate the exact response bytes supplied by a host."""
     if out.exists() or out.is_symlink():

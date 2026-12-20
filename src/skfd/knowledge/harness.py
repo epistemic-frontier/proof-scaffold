@@ -8,7 +8,7 @@ import sys
 from contextlib import closing
 from pathlib import Path
 
-from skfd.skill_install import skill_topics
+from skfd.skill_install import check_installation, skill_topics
 
 from .mcp import LEGACY
 from .query import Index, Result
@@ -19,18 +19,21 @@ def doctor(path: Path, root: Path) -> Result:
     with closing(Index(path)) as index:
         expected = index.index_info()
     topics = skill_topics()
-    if "knowledge" not in topics:
-        raise ValueError("Missing bundled knowledge guide")
+    if (
+        not {"overview", "knowledge", "witness", "coordinator", "proof-cost", "extract"}
+        <= topics.keys()
+    ):
+        raise ValueError("Incomplete bundled proof guides")
     installed = {}
+    details = {}
     for host, folder in (("codex", ".agents"), ("claude", ".claude")):
-        page = root / folder / "skills/proofscaffold-prove/references/knowledge.md"
-        installed[host] = (
-            "missing"
-            if not page.is_file()
-            else "current"
-            if page.read_text(encoding="utf-8") == topics["knowledge"]
-            else "different"
-        )
+        dest = root / folder / "skills/proofscaffold-prove"
+        if not dest.exists() and not dest.is_symlink():
+            installed[host] = "missing"
+            continue
+        issues = check_installation(dest)
+        installed[host] = "different" if any(issues.values()) else "current"
+        details[host] = issues
     requests: list[Result] = [
         dict(
             id=1,
@@ -74,7 +77,8 @@ def doctor(path: Path, root: Path) -> Result:
     except (KeyError, TypeError) as exc:
         raise ValueError("Invalid MCP response") from exc
     return dict(
-        ok=True,
+        ok="different" not in installed.values(),
+        skill_issues=details,
         snapshot=expected["snapshot"],
         tools=NAMES,
         project_skill=installed,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import io
 import json
 import sqlite3
 from collections import Counter, defaultdict, deque
@@ -114,12 +116,39 @@ class Index:
         )
         return [r[0] for r in self.db.execute(sql, (sid,))]
 
+    def source_bytes(self) -> bytes:
+        """Recover exact verified bytes, including from pre-extension v1 indexes."""
+        recorded = self.db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='line_ending'"
+        ).fetchone()
+        endings = (
+            dict(self.db.execute("SELECT number,ending FROM line_ending"))
+            if recorded
+            else {}
+        )
+        buf = io.BytesIO()
+        for number, line in self.db.execute(
+            "SELECT number,text FROM line ORDER BY number"
+        ):
+            buf.write(line.encode())
+            buf.write(endings.get(number, "\n").encode())
+        data = buf.getvalue()
+        if hashlib.sha256(data).hexdigest() == self.meta["sha256"]:
+            return data
+        if not recorded:
+            # Old indexes had no per-line endings. Accept only an exact digest.
+            for base in (data.removesuffix(b"\n"), data):
+                for candidate in (base, base.replace(b"\n", b"\r\n")):
+                    if hashlib.sha256(candidate).hexdigest() == self.meta["sha256"]:
+                        return candidate
+        raise ValueError("Cannot recover pinned source digest. Rebuild the index.")
+
     def index_info(self) -> Result:
         """Describe the pinned source digest, snapshot, schema and graph counts."""
         return dict(**self.meta, **self.counts)
 
     def witness_scopes(self) -> Result:
-        """Infer interval witnesses, shared selectors, conditional rigidity rules, bracket charts, observer covers and candidate merges in the pinned index."""
+        """Discover witness joins, synchrony, rigidity, bracket charts, observer covers, reverse rules and coherent_lifts with joint_design hints. These are candidates only."""
         from skfd.proof.scopes import discover
         from skfd.proof.slice import Contract, Hypothesis
         from collections.abc import Iterator

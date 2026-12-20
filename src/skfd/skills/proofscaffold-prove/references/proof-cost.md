@@ -58,3 +58,7 @@ skfd proof-cost diff "$DB" "$AFTER" --sha256 "$SHA256" --guard --protect control
 When reductions in premise uses or axiom support are intended, add `--nonincrease` to `diff --guard`. Review `uniform_risks` even on success. The additional `regressions` list flags increases of any coefficient, height, work or axiom support. Total operations still cannot increase. Protection and declaration checks always apply.
 
 Retain both digests and the report. Recheck permitted dependencies, the public interface and the requested metric. Run the project's cold rebuild and independent verifiers before acceptance.
+
+## Compare through MCP
+
+Follow [the MCP workflow](knowledge.md). Start with `proof_profile` and `proof_trace`. Use `proof_reuse` or `proof_rank` and `proof_advise` on the same premise vectors and optional witness `spec`. Recheck the selected labels with `proof_check`. Use `proof_diff` on a complete database candidate.

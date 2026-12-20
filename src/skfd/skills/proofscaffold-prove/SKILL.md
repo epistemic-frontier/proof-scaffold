@@ -1,6 +1,6 @@
 ---
 name: proofscaffold-prove
-description: Use ProofScaffold and skfd to write or shorten Metamath proofs, install and link .mm and Python units, browse shared proof and concept indexes via Web or MCP, check the agent harness, compare proof costs, reuse or automatically extract lemmas, audit refactoring across callers, or coordinate and repair Project 030 worker replies.
+description: Use ProofScaffold and skfd to write or shorten Metamath proofs, install and link .mm and Python units, query proof indexes, check RPN, compare premise costs, design witness lifts and retrieve verified Metamath candidates via MCP, check the agent harness, compare proof costs, reuse or automatically extract lemmas, audit refactoring across callers, or coordinate and repair Project 030 worker replies.
 ---
 
 # Write and refactor checked Metamath proofs
@@ -8,6 +8,8 @@ description: Use ProofScaffold and skfd to write or shorten Metamath proofs, ins
 For an existing Python ProofBuilder project, edit its proof constructor and verify from the project root with `skfd verify path/to/proof.py` for a standalone script, or `skfd verify PROJECT_NAME` for a package build. Reuse the project’s configured logic dependencies and record which verifiers actually ran.
 
 For an existing Metamath database, start with the target label, its public statement and the task's acceptance criteria. For a shortening task, record the original size using the requested metric and count any new helpers by the same rule. The seed and its independently verified digest identify the environment.
+
+When a ProofScaffold MCP server is available, call `index_info` and inspect the advertised tools. Follow [the MCP workflow](references/knowledge.md) to obtain evidence, candidate proofs and their verification reports without editing the project. Use [witness analysis](references/witness.md) to choose between scope inference, coherent lifts and joint expression search. Keep old proof statements fixed when judging a shortening claim. Return the exact proof bytes or a verified diff when the assignment asks for a proof.
 
 Choose the entry point that matches the task. For a worker packet or manifest, read the assigned protocol first. A cost suggestion cannot expand the assignment.
 

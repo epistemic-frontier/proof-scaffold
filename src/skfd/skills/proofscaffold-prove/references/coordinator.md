@@ -50,3 +50,7 @@ Compare the verified seed and integrated artifact with [the cost guide](proof-co
 - For a shortening claim, report the metric and before/after values, including added helper proofs. Link the readable final proof or diff.
 - Point to `final/artifact.mm`, `final/verification.json` and `final/handoff.json`. Check the artifact and cold-rebuild digests, the axiom/export/dependency audit and the mmverify and knife outcomes. The handoff binds the ordered assignments and selected reply hashes to these exact bytes.
 - Retain the manifest, seed, policies and selected responses for replay. Include actual worker attribution for live collaboration. Proof Lab records task admission and any independent natural-language assessment.
+
+## Check a handoff through MCP
+
+Supply the current `snapshot`, the original manifest as JSON text in `task`, and the complete policy texts in `approved_axioms` and `expected_exports` to `proof_team`. The seed is the indexed source. Manifest names are only bindings. Omit `responses` for packets or supply an array of JSON strings, one per target. Partial replies receive local checks. A full batch runs in manifest order, audits dependencies and frames and checks the integrated database with mmverify. Treat `integrated_preview` as a rehearsal. Use the host for attribution, real dispatch, knife verification and publication. Keep blind tasks on their authorized views.

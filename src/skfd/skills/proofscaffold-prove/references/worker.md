@@ -21,3 +21,7 @@ For repeated edits keep `python -m skfd.proof.agent_handoff check-stream "$TASK"
 | `step_limit` | Resume with the returned token when available, or resubmit with a larger budget. The proof verdict is still pending. |
 
 Return the selected response file and local verdict to the coordinator. If a proof remains open, report the failing rule, the smallest useful expected/actual difference and the missing obligation.
+
+## Check a proposed reply
+
+On an authorized coordinator view, use [the MCP handoff](coordinator.md) to check a reply. An isolated worker must stay within its packet and permitted references. A full source index may reveal forbidden proofs.

@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+message: Cite the version and commit of ProofScaffold used. Identify proof projects separately. See AUTHORSHIP_AND_PROVENANCE.md
+  and docs/AI_ATTRIBUTION.md for item-level credit.
+type: software
+title: ProofScaffold
+authors:
+- family-names: Yuan
+  given-names: Mingli
+  orcid: https://orcid.org/0000-0002-6202-5671
+repository-code: https://github.com/epistemic-frontier/proof-scaffold
+version: "0.2.1"
+commit: 500a99a3d22c95fbcf52997927c2fa9071c32ff8
+date-released: '2026-12-20'
+license: GPL-2.0-only
+url: https://pypi.org/project/proof-scaffold/0.2.1/

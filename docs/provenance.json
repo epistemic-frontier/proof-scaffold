@@ -1,0 +1,443 @@
+{
+  "schema_version": 1,
+  "as_of": "2026-12-20",
+  "repository": "https://github.com/epistemic-frontier/proof-scaffold",
+  "source_commit": "500a99a3d22c95fbcf52997927c2fa9071c32ff8",
+  "software_version": "0.2.1",
+  "bibliographic_credit": {
+    "family-names": "Yuan",
+    "given-names": "Mingli",
+    "orcid": "https://orcid.org/0000-0002-6202-5671"
+  },
+  "source_license": "GPL-2.0-only",
+  "public_paper": null,
+  "review": {
+    "independent_human_review": "not established by the audited records",
+    "github_review_submissions_checked": [
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/108",
+        "head": "c107bef31f371da78866008bbfc2db3f52bf8ce7",
+        "merged_at": "2026-12-20T01:57:50Z",
+        "count": 0
+      },
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/109",
+        "head": "34637e114308b961d75b9c41de9e9084ef786126",
+        "merged_at": "2026-12-20T02:36:48Z",
+        "count": 0
+      },
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/107",
+        "head": "b8f23874a44b2e86853a5393e897366f22309730",
+        "merged_at": "2026-12-20T01:53:31Z",
+        "count": 0
+      },
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/110",
+        "head": "e4f28ef3171cd376fa078b9365cae02f0733af4b",
+        "merged_at": "2026-12-20T05:59:52Z",
+        "count": 0
+      },
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/106",
+        "head": "8e73022227f3b4e6d51dbda433b4b7d752c18a99",
+        "merged_at": "2026-12-19T10:06:08Z",
+        "count": 0
+      },
+      {
+        "url": "https://github.com/epistemic-frontier/proof-scaffold/pull/105",
+        "head": "e8b4ba7ebd5907c1752fb1318c33c3eb37cb7ab9",
+        "merged_at": "2026-12-17T20:52:16Z",
+        "count": 0
+      }
+    ]
+  },
+  "records": [
+    {
+      "id": "PS01",
+      "role": "software",
+      "question": "How can Python and Metamath units be installed together?",
+      "result": "The 0.1.0 release adds installation, lint and format. The store hashes file paths and contents.",
+      "credit": "Mingli Yuan is the declared software author and maintainer. No item-specific AI attribution was located for this implementation.",
+      "boundary": "Installation identifies a payload. Its interpretation requires a separate check.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "5f9c943fc86c7a346346187b9acb51f4680476cc",
+        "e8b4ba7ebd5907c1752fb1318c33c3eb37cb7ab9",
+        "e1a59c2d5e677a918efcdc25993114df4a018fbd"
+      ],
+      "evidence": [
+        {
+          "path": "pyproject.toml",
+          "sha256": "a2dfa3262251e693cf2f054d2f2e49945c11b2f288c52f864572bed4f09ff152"
+        },
+        {
+          "path": "src/skfd/interop/store.py",
+          "sha256": "76cde0b16a1526cacba874dc2327f52e224a9e46a3f5a00dca0a70b1561920b5"
+        },
+        {
+          "path": "tests/feature/test_interop.py",
+          "sha256": "8c5c3d2be8aefa43c210dbdf4acf0c169e13b9006ea8ea3dac37360a0f2d7aa4"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/105"
+    },
+    {
+      "id": "PS02",
+      "role": "software",
+      "question": "How does the host accept a proof?",
+      "result": "The coordinator records assignments, host labels and selected response bytes. The theorem projects pin the transport at c107bef.",
+      "credit": "The 9c28841 trailer credits Codex. Host labels record the assignment.",
+      "boundary": "Live dispatch, replay and an MCP preview differ. None of them authenticates a worker solely by its name.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "9c28841018d3eee4ba957065ba70034137726ca7",
+        "c107bef31f371da78866008bbfc2db3f52bf8ce7",
+        "1f4a730b076bf77e7dde6e74e6ff41d83f0a7d1e"
+      ],
+      "evidence": [
+        {
+          "path": "src/skfd/proof/agent_team.py",
+          "sha256": "be563772aa400accc3dc851cf989c40bc09b8bb9ad53b4023941055c1affa27c"
+        },
+        {
+          "path": "src/skfd/skills/proofscaffold-prove/references/coordinator.md",
+          "sha256": "ff7c2fac25ddc4d0f091cdd0c475a8cbdb241013c51b64f1f87c1f86f04d1b4d"
+        },
+        {
+          "path": "tests/feature/test_agent_team.py",
+          "sha256": "e858fe09d4e5289af886e50cb9e0ac303b58a0e7cebedee4b84c0f6fa212e85e"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/108",
+      "codex_trailer_at": [
+        "9c28841018d3eee4ba957065ba70034137726ca7"
+      ]
+    },
+    {
+      "id": "PS03",
+      "role": "lemma-discovery",
+      "question": "Can bounded search recover missing contracts?",
+      "result": "The budget-two catalog retained 98 contracts and found one plan for diamond.",
+      "credit": "Commit caab7e0 credits Codex. The pilot example was known to its designer.",
+      "boundary": "Evidence covers the restricted rule menu. The blind transfer test is a separate experiment.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "caab7e0aa2574e5cf956a3b28bdc590679b2da31"
+      ],
+      "evidence": [
+        {
+          "path": "benchmarks/project030/discovery/README.md",
+          "sha256": "5dd6573e8610b190e18948c492dc5ee34ddd6bbf72affeac751a91e6e9c07c55"
+        },
+        {
+          "path": "benchmarks/project030/lemma_discovery.py",
+          "sha256": "13199fa1b06c75e5b842579e08ea91008212dac4ee3f7fc5c41fd927eb9506cb"
+        },
+        {
+          "path": "tests/feature/test_lemma_discovery.py",
+          "sha256": "ecb6f1947520d08d29dbe35cff954bd0b7b19e94201dfbee476a04b9e88ff5ca"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/108",
+      "codex_trailer_at": [
+        "caab7e0aa2574e5cf956a3b28bdc590679b2da31"
+      ]
+    },
+    {
+      "id": "PS04",
+      "role": "review",
+      "question": "Does the frozen lemma transfer to B?",
+      "result": "The primary prediction had zero plans. Adding both pilot rules yielded one exploratory plan after the freeze.",
+      "credit": "The four commits credit Codex. The host reported the roles blind_setter, blind_planner and blind_prover.",
+      "boundary": "Retain the primary failure. Disclosure order relies on host coordination and shared filesystem access.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "af804f774a4b5436ba59aa164a2b70793e6069c0",
+        "18469e89fe4bee6e90f43af96817f79bbd86a5d9",
+        "017c4ba6c5bc301c6b31aae79ada8031e4ac0b1c",
+        "c107bef31f371da78866008bbfc2db3f52bf8ce7"
+      ],
+      "evidence": [
+        {
+          "path": "benchmarks/project030/blind/README.md",
+          "sha256": "090784180db4db23e927fafe0e7018a2bc6a6e0aa8330eb6a97ce794975c557a"
+        },
+        {
+          "path": "benchmarks/project030/blind/prediction.json",
+          "sha256": "ef26bfa9145d82c1a552cfe6fbb45f0fbe2fbf12d13c0d5d53e47ae624dd33c8"
+        },
+        {
+          "path": "benchmarks/project030/blind/diagnosis.json",
+          "sha256": "a776e9730bd7f55ce681cd3d2214a2c1e13d08b3808f036276ad27156631e4fc"
+        },
+        {
+          "path": "benchmarks/project030/blind/reveal.json",
+          "sha256": "a629fdbc6e85a9309abeb42663c14b6f754fd9ef5164b1b158bcc32b0203fb9f"
+        },
+        {
+          "path": "tests/feature/test_blind_trial.py",
+          "sha256": "957a52050878a17163a91438206ae0cc74090fe516106494033a5843fd22b15d"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/108",
+      "codex_trailer_at": [
+        "af804f774a4b5436ba59aa164a2b70793e6069c0",
+        "18469e89fe4bee6e90f43af96817f79bbd86a5d9",
+        "017c4ba6c5bc301c6b31aae79ada8031e4ac0b1c",
+        "c107bef31f371da78866008bbfc2db3f52bf8ce7"
+      ]
+    },
+    {
+      "id": "PS05",
+      "role": "lemma-discovery",
+      "question": "Which repeated derivations can be shared?",
+      "result": "The extractor charges helper declarations and calls, then restores edited terms by inlining. Multiplicity counts stored and unfolded uses separately.",
+      "credit": "The revisions identify the changes. No per-helper author or model is established here.",
+      "boundary": "Smaller storage does not imply less logical work. Restoration must be checked per edit.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "46b1f4ca7951e2db95d2df5f903c3c98f66e23e5",
+        "8e73022227f3b4e6d51dbda433b4b7d752c18a99",
+        "73f1d1ae989c838f69b9fb32e884c0d501a9edf7"
+      ],
+      "evidence": [
+        {
+          "path": "projects/032-lemma-extraction.en.md",
+          "sha256": "eed23cdc420cd2f6975092cc60c10d3a7e108cc4176710d99206ab9fa39e60e4"
+        },
+        {
+          "path": "src/skfd/proof/multiplicity.py",
+          "sha256": "0ac98492aa90f28234ab7b0f6f1169c38daab2e700e39a25c8c05192d3cd150c"
+        },
+        {
+          "path": "tests/feature/test_lemma_extraction.py",
+          "sha256": "164e13e154f3f82b8f3c62701d5154a697f465f4aaee893553bdae303b2f2696"
+        },
+        {
+          "path": "tests/feature/test_multiplicity.py",
+          "sha256": "7c8f1c867223f2699d7d8a5b60dfa3d4d8bfb6dc291707ee294a7f0d573e5fed"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/106"
+    },
+    {
+      "id": "PS06",
+      "role": "mathematical-design",
+      "question": "Which witnesses may be shared under the original quantifiers?",
+      "result": "Finite lifts track compatibility. Scope inference distinguishes changing segment weights from a common midpoint. Joint design varies witnesses, rules and lemmas.",
+      "credit": "The quantifier study credits Mingli Yuan with the question and direction and OpenAI Codex with derivation, implementation and checks. Two later commits credit Codex.",
+      "boundary": "The finite domains and grammar restrict the result. A missed sample can remain unknown.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "af11bac2d7f7a24725d44951b499862d4f859240",
+        "76f88d54142796d6da43b75612f326593234923a",
+        "c75c7b0893d6dc14b766d9f33787b2f14cc9ee7b",
+        "b8f23874a44b2e86853a5393e897366f22309730",
+        "ca4164df68f3158027d2fa08ea53f6ab1cda993c"
+      ],
+      "evidence": [
+        {
+          "path": "projects/032-quantifier-scopes.en.md",
+          "sha256": "7eb477f1d7def94ba209675b881c8fb92f655a29d51136beb0652d478839a4e7"
+        },
+        {
+          "path": "projects/032-witness-tower.en.md",
+          "sha256": "6aeec6c4ba0b0116eb3b8b80b7b33a8afe1d5deb66b5944b7783ba9a255ef992"
+        },
+        {
+          "path": "projects/032-joint-witness-design.en.md",
+          "sha256": "e0e5c1d3a16f733fd05645a75ac1b81bad0be8baa13298fb96659bb47d476a5a"
+        },
+        {
+          "path": "tests/feature/test_witness_tower.py",
+          "sha256": "e9dd62783aa0464776026f263b019e10c73f6cb9c51ef20864c8edfc58ac3987"
+        },
+        {
+          "path": "tests/feature/test_scope_discovery.py",
+          "sha256": "dc58619e19bd10d63c8725ee88861670e49664d46d0d4593c574cd149e3c5a5b"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/107",
+      "codex_trailer_at": [
+        "c75c7b0893d6dc14b766d9f33787b2f14cc9ee7b",
+        "b8f23874a44b2e86853a5393e897366f22309730"
+      ]
+    },
+    {
+      "id": "PS07",
+      "role": "software",
+      "question": "Can MCP expose the same checked transformations?",
+      "result": "Release 0.2.0 added proof tools and guides. Follow-up changes preserved exact large costs.",
+      "credit": "Both the implementation and follow-up commit credit Codex.",
+      "boundary": "A preview cannot replace the host release checks.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "e0925b90bb0e4c0ca51ed419915736e77fe222a4",
+        "34637e114308b961d75b9c41de9e9084ef786126",
+        "dd0299592bb0d18fcdb4cd55c601eacf2b3076ec"
+      ],
+      "evidence": [
+        {
+          "path": "src/skfd/skills/proofscaffold-prove/references/coordinator.md",
+          "sha256": "ff7c2fac25ddc4d0f091cdd0c475a8cbdb241013c51b64f1f87c1f86f04d1b4d"
+        },
+        {
+          "path": "tests/feature/test_proof_mcp.py",
+          "sha256": "1a7c31130c84530e3c3d7c3b53f2618777823cb53668865d553be07967aeea80"
+        },
+        {
+          "path": "tests/feature/test_skill_install.py",
+          "sha256": "7ef92c29ea3df011f1f5bbf844dd0b393941d48b9cc2a83c5128d48b2100b6a0"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/109",
+      "codex_trailer_at": [
+        "e0925b90bb0e4c0ca51ed419915736e77fe222a4",
+        "34637e114308b961d75b9c41de9e9084ef786126"
+      ]
+    },
+    {
+      "id": "PS08",
+      "role": "software",
+      "question": "Can the optimizer propose candidates under fixed proof constraints?",
+      "result": "Version 0.2.1 added bounded search with ten controls, replay and CLI/MCP parity tests on ordinary RPN.",
+      "credit": "The release and PR record the implementation. The products named in installation guides do not establish authorship.",
+      "boundary": "No global optimality guarantee. Compressed proofs use the extraction path.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "e4f28ef3171cd376fa078b9365cae02f0733af4b",
+        "500a99a3d22c95fbcf52997927c2fa9071c32ff8"
+      ],
+      "evidence": [
+        {
+          "path": "src/skfd/proof/optimize.py",
+          "sha256": "ae73767ddddf842efe44cdaac5b9162e93b5e0bb4b6d481b28f98219cff99996"
+        },
+        {
+          "path": "tests/feature/test_proof_optimize.py",
+          "sha256": "2df96b5fdea43b8c74cbd75c5b32ce3f911448ed339be2947da8f92129ca9d46"
+        },
+        {
+          "path": "src/skfd/skills/proofscaffold-prove/references/optimize.md",
+          "sha256": "acda1d759a3b6b1e9aede1cec2d5393cee4957b3b10a806c997e268ff76a7ebc"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/110"
+    },
+    {
+      "id": "PS09",
+      "role": "independent-verification",
+      "question": "Which checks are separate from proof generation?",
+      "result": "PR 110 reports independent verification of both examples. The repository supplies a pinned external verifier workflow and regression tests.",
+      "credit": "These sources identify tools and reported tests. They do not identify an independent human reviewer.",
+      "boundary": "The PR report and the local audit run are separate observations.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "e4f28ef3171cd376fa078b9365cae02f0733af4b",
+        "500a99a3d22c95fbcf52997927c2fa9071c32ff8"
+      ],
+      "evidence": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "sha256": "4464a2e8960c598f36f7c53e3e4877a7a5d47497b917d2b3151ab182c0043958"
+        },
+        {
+          "path": ".github/actions/install-knife/action.yml",
+          "sha256": "e5579ad578d642db814f3fec97b02d2b32c03e63aae7845c1889aa58106652dd"
+        },
+        {
+          "path": "tests/feature/test_proof_optimize.py",
+          "sha256": "2df96b5fdea43b8c74cbd75c5b32ce3f911448ed339be2947da8f92129ca9d46"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/110"
+    },
+    {
+      "id": "PS10",
+      "role": "release",
+      "question": "Which artifacts belong to this release?",
+      "result": "The tag, GitHub release, PyPI wheel, sdist and optional native wheel are pinned separately. All 194 files under skfd/ in the Python wheel match tagged src/skfd/ files.",
+      "credit": "The distribution metadata names Mingli Yuan. No individual AI attribution follows from a release job.",
+      "boundary": "The native digest identifies downloaded bytes. Reproducible native compilation was outside this check.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "500a99a3d22c95fbcf52997927c2fa9071c32ff8"
+      ],
+      "evidence": [
+        {
+          "path": ".github/workflows/release.yml",
+          "sha256": "639a592a60310e475791dd963ceceb49842b434aabd9ecda8387bdf4a228d4f1"
+        },
+        {
+          "path": "RELEASE.md",
+          "sha256": "3a003f5f7ba8a1d8b0691acb14609996b396ef28ca7f288512de9facb0f5ed99"
+        },
+        {
+          "path": "pyproject.toml",
+          "sha256": "a2dfa3262251e693cf2f054d2f2e49945c11b2f288c52f864572bed4f09ff152"
+        },
+        {
+          "path": "benchmarks/project030/native/pyproject.toml",
+          "sha256": "e07ee350d9637b02f784d9b5350f0e334d8f49ae63288815772d2bcd92eb8a62"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/110",
+      "external_source": "https://pypi.org/project/proof-scaffold/0.2.1/"
+    }
+  ],
+  "trace": {
+    "tags": {
+      "v0.0.16": "3a3f6ea3140a18e843bebc8a07a226de4e70fa49",
+      "v0.1.0": "e1a59c2d5e677a918efcdc25993114df4a018fbd",
+      "v0.2.0": "dd0299592bb0d18fcdb4cd55c601eacf2b3076ec",
+      "v0.2.1": "500a99a3d22c95fbcf52997927c2fa9071c32ff8"
+    },
+    "distributions": [
+      {
+        "project": "proof-scaffold",
+        "version": "0.2.1",
+        "name": "proof_scaffold-0.2.1-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/57/cd/ea9a00c63aa96b77853df903b4c170b5a28038542cd3ac2aa1e0bece7349/proof_scaffold-0.2.1-py3-none-any.whl",
+        "sha256": "55f7440abaca8adc9a4b237722a2a8cee8fd808798089d59d6b218dca8f2a845",
+        "uploaded": "2026-12-20T06:04:50.671895Z"
+      },
+      {
+        "project": "proof-scaffold",
+        "version": "0.2.1",
+        "name": "proof_scaffold-0.2.1.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/0c/86/a43a16ab42a9928ed2aa7885cff81b729d1be7247eba5701dfec63d6a17a/proof_scaffold-0.2.1.tar.gz",
+        "sha256": "a4368272ec2366e94e70e3cf4e87540d079a838e515cb56e8ecb1b1e254c5806",
+        "uploaded": "2026-12-20T06:04:51.900783Z"
+      },
+      {
+        "project": "proof-scaffold-native",
+        "version": "0.2.1",
+        "name": "proof_scaffold_native-0.2.1-cp311-abi3-manylinux_2_34_x86_64.whl",
+        "url": "https://files.pythonhosted.org/packages/9d/62/6abc18ce5ab96c49b655de742ec85d9af72be72c64fbfda6a1c01d7f9695/proof_scaffold_native-0.2.1-cp311-abi3-manylinux_2_34_x86_64.whl",
+        "sha256": "ae036ce1fa47825c6d84cacd85da0fc9df3b82ee1bffc39e33d7660d1518334d",
+        "uploaded": "2026-12-20T06:04:45.440370Z"
+      }
+    ],
+    "release_url": "https://github.com/epistemic-frontier/proof-scaffold/releases/tag/v0.2.1",
+    "release_published_at": "2026-12-20T06:01:24Z",
+    "blind_primary": "no_transfer",
+    "wheel_members_compared": 194
+  },
+  "preparation": {
+    "date": "2026-12-20",
+    "tool": "OpenAI Codex",
+    "model": null,
+    "scope": "candidate citation, contribution records, artifact comparison and local checks"
+  }
+}

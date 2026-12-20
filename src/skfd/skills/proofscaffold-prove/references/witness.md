@@ -84,3 +84,35 @@ skfd proof-cost lift-study rules.mm --output diagram.mm
 Use fresh paths. The alternate rule pass looks for checked proof instantiations and can bring an isolated later block forward if its dependencies are visible. Inspect `lift_pools`, `lifted`, `moved`, `impact` and `inlined_equal`. Compare the extraction to `--only` on the same reconstructed pool with `--align-roots --minimum 2`. Check `controlled_savings` and declaration bytes separately. A second pass may expose smaller fragments.
 
 The study re-infers both supported charts. It reports a finite comparison under `dual.tower` and the invariant four-term obstruction. The numeric negative theorem is emitted for the exact 2 and 11/5 nodes only. Each study file can be appended once in a separate run. They share labels. Never append both, and never use the return theorem to justify construction of the Tarski model assumed by that theorem.
+
+## Keep a section and its return map together
+
+Inspect `synchrony.matches`, `rules` and `phase_tests` in the scope report. Keep the simultaneous reindexing condition separate from convergence. Use `skfd proof-cost sync-study "$DB" --output diagrams.mm` for checked examples and rational readout tests. Append that study once to the matching database in a separate run.
+
+Use `--normal-lemmas PREFIX` with `--only` for ordinary proof repositories. Compare `--sync-lemmas focused` and `combined` against `--align-roots --minimum 2` on the same original targets. For a factorization and a left inverse, `--sync-lemmas factor` can also save steps in one long context. Check both bytes and steps, lock handoff proofs and replay the repository verifier. See [the experiment](../../../../../projects/032-synchrony.en.md).
+
+### Finite observations
+
+Read `rigidity.conditional_plans` in `proof-cost scope` or `witness_scopes`. Fix the projection or forward map before using an equality rule. For the Riemann example try `skfd proof-cost rigidity-study "$DB" --output tests.mm`. Verify the conditional proofs separately. Only the explicit disk model has a threshold report. An error bound or an unrecognized rule never justifies a merge.
+
+Compare `--rigidity-lemmas guided` and `--rigidity-lemmas all` with the same endpoint, frozen receipts, editable inputs and proposal budget. The first mode restricts search to the neighborhood of a dependency join. The second searches all editable proofs. Price the new helpers, check exact inlining, and replay both the project and its extracted endpoint. See [the controlled experiment](../../../../../projects/032-rigidity.en.md).
+
+## Select observer covers
+
+Inspect `observer_covers` in `proof-cost scope` or `witness_scopes` for typed bracket and lift interfaces. Check `missing`, `blocked_observations` and `equivariance` separately. Index the potential by the original witness and take the maximum live rank. Keep all histories during proof reconstruction.
+
+```sh
+skfd proof-cost observer-cover model.json
+skfd proof-cost observer-study "$DB" --sha256 "$DIGEST" --output charts.mm
+skfd proof-cost extract "$DB" --observer-lemmas --endpoint "$LABEL" --budget 60 --depth 8 --limit 2 --shrink-bytes
+```
+
+Use the study command on a verified database with a unique matching continuous-lift comparison and the required complex-number lemmas. It emits a suffix and verifies the concatenation. The extraction mode uses a candidate cover to focus context mining, then prices complete helpers and checks the edited database separately. A finite mask, evidence name or equality table alone never licenses a rewrite. See [inputs and examples](../../../../../projects/032-observer-cover.en.md).
+
+## Infer reverse transports
+
+Inspect `premise_reversals` and `witness_reversals` from `witness_scopes` or `proof-cost scope`. Try `skfd proof-cost reverse-study "$DB" --premises --output mirrors.mm` for Boolean rules, or omit `--premises` for the supported typed coordinate plans. Each study checks a fresh suffix against the original self-contained database. Read the inverse and obstruction fields independently. Lossy selectors cannot merge proof paths. A failed premise lift concerns only the selected action. See [the rule study](../../../../../projects/032-witness-reversal.en.md).
+
+## Price a whole group action
+
+For `coherent_lifts` hits, run `skfd proof-cost coherent-study "$DB" --source RULE1 RULE2 --certificate --output coherent.mm`. Compare `--mode action` with the default `coordinates` and inspect stabilizer obstructions. Supply independent identities using `--also-prove`. Compare `--sharing local-then-share` to `dag` on the same obligations. Read `delta` separately from any `--premise-cost` surcharge. Check the product proofs and the shared calls before using a candidate. See [joint witness coordinates](../../../../../projects/032-coherent-lifts.en.md).

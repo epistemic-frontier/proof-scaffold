@@ -111,7 +111,10 @@ class Abstractor:
         entries: Mapping[str, Entry],
         graphs: Mapping[str, Graph],
         sites: list[Site],
+        *,
+        syntax_cuts: frozenset[Column] = frozenset(),
     ) -> None:
+        self.syntax_cuts = syntax_cuts
         self.name = name
         self.entries = entries
         self.layout = layout
@@ -125,6 +128,12 @@ class Abstractor:
             if end <= self.insert
             and (layout.first_dv is None or layout.first_dv > self.insert)
         ]
+        self.candidates = self.active
+        if syntax_cuts:
+            # Prefer short names while retaining the original order in the frame.
+            self.candidates = sorted(
+                self.active, key=lambda h: not h.formula[1].isalpha()
+            )
         self.bindings: dict[Column, Hypothesis] = {}
         self.used: set[str] = set()
         self.fresh: list[Hypothesis] = []
@@ -141,7 +150,7 @@ class Abstractor:
                 h = next(
                     (
                         x
-                        for x in self.active
+                        for x in self.candidates
                         if x.label not in self.used and x.formula[0] == typ
                     ),
                     None,
@@ -171,7 +180,11 @@ class Abstractor:
         rows = [g[i] for g, i in zip(self.sources, col, strict=True)]
         rule = rows[0][0]
         if shape is None:
-            if rule not in self.entries or any(k != rule for k, _ in rows):
+            if (
+                col in self.syntax_cuts
+                or rule not in self.entries
+                or any(k != rule for k, _ in rows)
+            ):
                 return self._input(col, typ)
         else:
             self.rules.append(rule)

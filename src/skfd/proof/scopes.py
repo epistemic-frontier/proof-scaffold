@@ -19,10 +19,13 @@ from ._scope_geometry import (
     resolve,
 )
 from ._scope_syntax import Outside, Point, Problem, parse, relevant, require
+from . import brackets, observer_models, reverse_rules, premise_reversal, coherent_study
 from .cost import CostIndex
 from ._scope_rules import candidate, exclusion
 from .slice import Contract
 from .witness import Row
+from .synchrony import Selection, identify
+from .rigidity import Landmarks, identify as rigidity_role
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,14 @@ class Discovery:
     results: dict[str, Row]
     pairs: tuple[Row, ...]
     mesh: int
+    synchrony: Selection | None = None
+    rigidity: Landmarks | None = None
+    bracket_choices: tuple[brackets.Selection, ...] = ()
+
+    reversals: tuple[tuple[str, reverse_rules.Rule], ...] = ()
+
+    premise_hints: tuple[tuple[str, tuple[Row, ...]], ...] = ()
+    coherent_lifts: tuple[tuple[str, Row], ...] = ()
 
     @property
     def pools(self) -> tuple[tuple[str, ...], ...]:
@@ -45,6 +56,44 @@ class Discovery:
     def describe(self) -> Row:
         return dict(
             schema="skfd.scope.v1",
+            **(
+                {"coherent_lifts": dict(self.coherent_lifts)}
+                if self.coherent_lifts
+                else {}
+            ),
+            **(
+                {"premise_reversals": dict(self.premise_hints)}
+                if self.premise_hints
+                else {}
+            ),
+            **(
+                {
+                    "witness_reversals": {
+                        label: r.describe() for label, r in self.reversals
+                    },
+                    "bracket_sign_source": sign_source(dict(self.reversals)),
+                }
+                if self.reversals
+                else {}
+            ),
+            observer_covers=observer_models.discover(
+                self.bracket_choices, self.rigidity
+            ),
+            **(
+                {"synchrony": self.synchrony.describe()}
+                if self.synchrony and self.synchrony.hits
+                else {}
+            ),
+            **(
+                {"rigidity": self.rigidity.describe()}
+                if self.rigidity and self.rigidity.hits
+                else {}
+            ),
+            **(
+                {"bracket_charts": [item.describe() for item in self.bracket_choices]}
+                if self.bracket_choices
+                else {}
+            ),
             sha256=self.sha256,
             proofs_scanned=self.scanned,
             mesh=self.mesh,
@@ -55,13 +104,29 @@ class Discovery:
         )
 
 
+def sign_source(rules: dict[str, reverse_rules.Rule]) -> str:
+    if not any(r.kind == "alternating_candidate" for r in rules.values()):
+        return "cyclic_default"
+    return (
+        "rule_coefficients"
+        if reverse_rules.signs(rules)
+        else "inconsistent_or_unsupported"
+    )
+
+
 def discover(
     contracts: Iterable[tuple[str, Contract]], sha256: str, *, mesh: int = 100
 ) -> Discovery:
     """Recognize definitions in each local context before solving the inferred tasks."""
     if type(mesh) is not int or not 1 <= mesh <= 100:
         raise ValueError("mesh must be an integer in 1..100")
+    landmarks: dict[str, tuple[str, dict[str, str]]] = {}
+    charts: dict[str, brackets.Role] = {}
+    reverse: dict[str, reverse_rules.Rule] = {}
+    premise_hints = []
+    lifts = []
     scanned = 0
+    maps: dict[str, Row] = {}
     guards: list[tuple[int, str, Contract]] = []
     positions: dict[str, int] = {}
     tasks: dict[str, Problem] = {}
@@ -69,6 +134,18 @@ def discover(
     seeds: dict[int, set[Point]] = defaultdict(set)
     for label, c in contracts:
         scanned += 1
+        if mirrors := premise_reversal.hints(c):
+            premise_hints.append((label, mirrors))
+            if len(mirrors) >= 2 and (info := coherent_study.hint(label, c)):
+                lifts.append((label, info))
+        if (rr := reverse_rules.identify(c)) is not None:
+            reverse[label] = rr
+        if (chart := brackets.identify(c)) is not None:
+            charts[label] = chart
+        if (role := rigidity_role(c)) is not None:
+            landmarks[label] = role
+        if (candidate_map := identify(c)) is not None:
+            maps[label] = candidate_map
         if candidate(c):
             guards.append((scanned, label, c))
         if not relevant(c):
@@ -150,7 +227,22 @@ def discover(
             )
     if len(pairs) > 64:
         raise ValueError("scope search pair budget exceeded")
-    return Discovery(sha256, scanned, rejects, results, tuple(pairs), mesh)
+    return Discovery(
+        sha256,
+        scanned,
+        rejects,
+        results,
+        tuple(pairs),
+        mesh,
+        Selection(maps),
+        Landmarks(landmarks),
+        brackets.select(charts, reverse_rules.signs(reverse))
+        if sign_source(reverse) != "inconsistent_or_unsupported"
+        else (),
+        tuple(reverse.items()),
+        tuple(premise_hints),
+        tuple(lifts),
+    )
 
 
 def from_index(index: CostIndex, mesh: int = 100) -> Discovery:

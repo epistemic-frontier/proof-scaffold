@@ -123,6 +123,11 @@ For finite symmetries inspect `orbits` and `optimal_margins` in the dual report.
 
 For an inferred witness reconstruction, compare `dual --lift-rules`, `extract --lift-lemmas` and `lift-study` under `skfd proof-cost`. The [equivariant lift experiment](projects/032-equivariant.en.md) ([中文](projects/032-equivariant.zh.md)) separates the full commuting diagram from its compatibility with earlier choices.
 
+For paired maps and joint subsequences, try `skfd proof-cost sync-study DB` and `proof-cost extract` with `--sync-lemmas focused`, `combined` or `factor`. See [the Riemann experiment](projects/032-synchrony.en.md) ([中文](projects/032-synchrony.zh.md)).
+For conditional uniqueness rules and finite observations, run `skfd proof-cost rigidity-study DB`. Compare `--rigidity-lemmas guided` and `all` on the same endpoint. See [the rigidity experiment](projects/032-rigidity.en.md) ([中文](projects/032-rigidity.zh.md)).
+
+For six-point bracket products, inspect `bracket_charts` in `skfd proof-cost scope DB` or `witness_scopes`. See the [Pascal experiment](projects/032-brackets.en.md) ([中文](projects/032-brackets.zh.md)) for the chart search and the cost of reversing an equality chain.
+
 Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
 
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

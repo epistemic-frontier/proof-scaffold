@@ -119,7 +119,7 @@ class Index:
         return dict(**self.meta, **self.counts)
 
     def witness_scopes(self) -> Result:
-        """Infer interval witness scopes and candidate merges in the complete pinned index."""
+        """Infer interval witnesses, shared selectors, conditional rigidity rules, bracket charts, observer covers and candidate merges in the pinned index."""
         from skfd.proof.scopes import discover
         from skfd.proof.slice import Contract, Hypothesis
         from collections.abc import Iterator

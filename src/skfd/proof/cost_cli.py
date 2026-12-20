@@ -52,9 +52,103 @@ def register(parser: argparse.ArgumentParser) -> None:
     lifted.add_argument("--sha256")
     lifted.add_argument("--output", type=Path, help="Separate append-only lift study")
     lifted.set_defaults(func=_lift_study)
+    sync = sub.add_parser(
+        "sync-study", help="Verify paired reindexing, transport and a sign obstruction"
+    )
+    sync.add_argument("database", type=Path)
+    sync.add_argument("--sha256")
+    sync.add_argument("--output", type=Path, help="Separate ordinary-RPN study")
+    sync.set_defaults(func=_sync_study)
+    rig = sub.add_parser(
+        "rigidity-study",
+        help="Compile conditional uniqueness rules and separately test disk observations",
+    )
+    rig.add_argument("database", type=Path)
+    rig.add_argument("--output", type=Path, help="Separate ordinary-RPN study")
+    rig.add_argument("--sha256")
+    rig.add_argument("--endpoint", default="rmfinal")
+    rig.add_argument("--center", default="0")
+    rig.add_argument("--radius", default="1/4")
+    rig.add_argument("--point", default="1/8")
+    rig.add_argument(
+        "--slack", nargs="+", default=["1/4", "1/16", "1/256", "1/65536", "0"]
+    )
+    rig.add_argument("--jets", type=int, default=2)
+    rig.add_argument("--window", default="1/2")
+    rig.add_argument("--resolution", default="1/100")
+    rig.set_defaults(func=_rigidity_study)
+    observer = sub.add_parser(
+        "observer-cover", help="Select actions and independent guards on a finite model"
+    )
+    observer.add_argument("spec", type=Path)
+    observer.set_defaults(func=_observer_cover)
+    charts = sub.add_parser(
+        "observer-study",
+        help="Compile and verify conditional comparisons of continuous lifts in two closed charts",
+    )
+    charts.add_argument("database", type=Path)
+    charts.add_argument("--sha256")
+    charts.add_argument(
+        "--output", type=Path, help="New file for the three append-only study proofs"
+    )
+    charts.set_defaults(func=_observer_study)
+    reverse = sub.add_parser(
+        "reverse-study",
+        help="Infer and verify branch, interval and nonzero multiplier transports",
+    )
+    reverse.add_argument("database", type=Path)
+    reverse.add_argument("--sha256")
+    reverse.add_argument(
+        "--output", type=Path, help="New file for ordinary-RPN study proofs"
+    )
+    reverse.add_argument(
+        "--premises",
+        action="store_true",
+        help="Infer premise transports and verify reconstructed rules and fiber certificates",
+    )
+    reverse.set_defaults(func=_reverse_study)
+    coherent = sub.add_parser(
+        "coherent-study",
+        help="Jointly select finite Boolean lifts and price a verified proof DAG",
+    )
+    coherent.add_argument("database", type=Path)
+    coherent.add_argument(
+        "--source", nargs="+", required=True, help="Proved Boolean inference rules"
+    )
+    coherent.add_argument("--sha256")
+    coherent.add_argument(
+        "--premise-cost",
+        type=int,
+        default=0,
+        help="Extra price per original premise in each reconstructed support",
+    )
+    coherent.add_argument(
+        "--mode", choices=["coordinates", "admissible", "action"], default="coordinates"
+    )
+    coherent.add_argument(
+        "--encoding", choices=["rules", "polynomial", "factored"], default="rules"
+    )
+    coherent.add_argument(
+        "--sharing",
+        choices=["dag", "inline", "separate", "local-then-share"],
+        default="dag",
+    )
+    coherent.add_argument(
+        "--also-prove",
+        action="append",
+        default=[],
+        help="Additional WFF, without turnstile, to prove and price in this graph",
+    )
+    coherent.add_argument(
+        "--certificate",
+        action="store_true",
+        help="Include finite pricing and lift tables",
+    )
+    coherent.add_argument("--output", type=Path, help="New append-only study file")
+    coherent.set_defaults(func=_coherent_study)
     scope = sub.add_parser(
         "scope",
-        help="Infer binding and candidates from verified interval and disk formulas",
+        help="Infer interval bindings, shared selectors, bracket charts, observer covers and composition candidates",
     )
     scope.add_argument("database", type=Path)
     scope.add_argument("--sha256")
@@ -81,7 +175,7 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--minimum",
         type=int,
         default=None,
-        help="minimum benefiting proofs (3, or 2 for scopes, allowing paired sites in orbit mode at 2)",
+        help="minimum benefiting proofs (3, 2 for scopes, 1 for factor cuts)",
     )
     x.add_argument("--limit", type=int, default=3, help="maximum number of new lemmas")
     x.add_argument(
@@ -135,6 +229,26 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--lift-lemmas",
         action="store_true",
         help="Include nearby prerequisites of reconstructed charts in orbit extraction",
+    )
+    x.add_argument(
+        "--normal-lemmas",
+        metavar="PREFIX",
+        help="Use ordinary RPN for callers and helpers, preserve the variable vocabulary and prefix helper labels",
+    )
+    x.add_argument(
+        "--observer-lemmas",
+        action="store_true",
+        help="Mine repeated context in and next to typed observer-cover interfaces",
+    )
+    x.add_argument(
+        "--rigidity-lemmas",
+        choices=("guided", "all"),
+        help="Mine repeated context around certified rigidity rules, or in all eligible callers as a control (requires --endpoint)",
+    )
+    x.add_argument(
+        "--sync-lemmas",
+        choices=("focused", "combined", "factor"),
+        help="Focus on joint selectors, supplement global mining, or abstract a factorization and left inverse within a single proof",
     )
     x.set_defaults(func=_extract)
 
@@ -400,11 +514,24 @@ def _extract(args: argparse.Namespace) -> int:
             minimum=args.minimum
             if args.minimum is not None
             else (
-                2 if args.infer_scopes or args.orbit_lemmas or args.lift_lemmas else 3
+                1
+                if args.sync_lemmas == "factor"
+                or args.rigidity_lemmas
+                or args.observer_lemmas
+                else 2
+                if args.infer_scopes
+                or args.orbit_lemmas
+                or args.lift_lemmas
+                or args.sync_lemmas
+                else 3
             ),
             infer_scopes=args.infer_scopes,
             orbit_lemmas=args.orbit_lemmas,
             lift_lemmas=args.lift_lemmas,
+            normal_lemmas=args.normal_lemmas,
+            sync_lemmas=args.sync_lemmas,
+            rigidity_lemmas=args.rigidity_lemmas,
+            observer_lemmas=args.observer_lemmas,
             limit=args.limit,
             budget=args.budget,
             shrink_bytes=args.shrink_bytes,
@@ -462,5 +589,134 @@ def _lift_study(args: argparse.Namespace) -> int:
     if args.output:
         with args.output.open("xb") as f:
             f.write(unit)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _sync_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .sync_study import study
+
+    if args.output and args.output.exists():
+        raise ValueError("synchrony study output must be a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(args.database.read_bytes(), sha256=args.sha256)
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _rigidity_study(args: argparse.Namespace) -> int:
+    from fractions import Fraction
+    from skfd.verifier import mmverify
+    from .rigidity_study import study, experiment
+
+    if args.output and args.output.exists():
+        raise ValueError("rigidity study output must be a new path")
+    try:
+        model = experiment(
+            Fraction(args.radius),
+            Fraction(args.point),
+            tuple(map(Fraction, args.slack)),
+            args.jets,
+            Fraction(args.window),
+            Fraction(args.resolution),
+            Fraction(args.center),
+        )
+    except ZeroDivisionError as e:
+        raise ValueError("zero denominator") from e
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(
+            args.database.read_bytes(), sha256=args.sha256, root=args.endpoint
+        )
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
+    print(json.dumps(dict(report, model=model), sort_keys=True))
+    return 0
+
+
+def _observer_cover(args: argparse.Namespace) -> int:
+    from .observer_input import inspect
+
+    print(json.dumps(inspect(args.spec.read_bytes()), sort_keys=True))
+    return 0
+
+
+def _observer_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .observer_study import study
+
+    if args.output and args.output.exists():
+        raise ValueError("observer study requires a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(args.database.read_bytes(), sha256=args.sha256)
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _reverse_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from . import premise_reversal, reverse_study
+
+    study = premise_reversal.study if args.premises else reverse_study.study
+
+    if args.output and args.output.exists():
+        raise ValueError("reverse study requires a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(args.database.read_bytes(), sha256=args.sha256)
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _coherent_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .coherent_study import study
+
+    if args.output and args.output.exists():
+        raise ValueError("coherent study requires a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(
+            args.database.read_bytes(),
+            tuple(args.source),
+            sha256=args.sha256,
+            mode=args.mode,
+            encoding=args.encoding,
+            sharing=args.sharing,
+            also_prove=tuple(args.also_prove),
+            certificate=args.certificate,
+            premise_cost=args.premise_cost,
+        )
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
     print(json.dumps(report, sort_keys=True))
     return 0

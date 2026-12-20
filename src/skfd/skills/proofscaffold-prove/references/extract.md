@@ -64,3 +64,7 @@ $}
 ```
 
 The four targets finish differently but all derive `|- c` from `|- a`. Sharing those two inferences saves one operation per caller and costs three to define. Expect one helper, four exact restorations and **20 → 19** operations including the control. Repeat the preview with `--protect control t4`. The remaining three savings just pay for the definition, so `helpers` must be empty.
+
+## Extract through MCP
+
+Read [the MCP workflow](knowledge.md). Give `proof_extract` the same snapshot, protections and budget as the control. Use underscores for options such as `infer_scopes`, `max_premise_uses`, `shrink_bytes` and `rigidity_lemmas`. Supply a custom tower as JSON text in `spec`. Read the returned candidate and compare it with `proof_diff` before any source edit.

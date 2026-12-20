@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable
-from typing import get_type_hints
+from typing import Literal, get_args, get_origin, get_type_hints, Any
+
+from skfd.verifier import mmverify
+from .proofs import PROOF_NAMES, ProofQueries
 
 from .query import Index, Result
 
-NAMES = (
+INDEX_NAMES = (
     "index_info",
     "search",
     "assertion",
@@ -20,38 +23,96 @@ NAMES = (
     "witness",
     "witness_scopes",
 )
+NAMES = INDEX_NAMES + PROOF_NAMES
 CHOICES = {
     "direction": ["depends_on", "used_by"],
     "mode": ["label", "statement", "wiki"],
 }
-BOUNDS = {"radius": (0, 50), "limit": (1, 50), "offset": (0, 2**31 - 1)}
-TYPES: dict[object, str] = {
-    str: "string",
-    int: "integer",
-    bool: "boolean",
-    list[str] | None: "array",
+BOUNDS = {
+    "radius": (0, 50),
+    "limit": (1, 50),
+    "offset": (0, 2**31 - 1),
+    "premise_cost": (0, 10**6),
+    "case_limit": (1, 100000),
+    "budget": (1, 2000),
+    "depth": (2, 12),
+    "minimum": (1, 10000),
+    "max_premise_uses": (0, 10**6),
 }
+LENGTHS = {
+    "spec": 16384,
+    "task": 65536,
+    "approved_axioms": 131072,
+    "expected_exports": 131072,
+    "responses": 65536,
+    "also_prove": 2048,
+}
+ARRAY_LIMITS = {
+    "sources": 12,
+    "pin": 12,
+    "rpn": 65536,
+    "sketch": 65536,
+    "only": 4096,
+    "protect": 4096,
+    "labels": 256,
+    "rules": 256,
+    "work": 256,
+    "heights": 256,
+}
+TYPES = {str: "string", int: "integer", bool: "boolean"}
 
 
-def _property(name: str, typ: object) -> Result:
+def _property(name: str, typ: Any) -> Result:
+    if type(None) in get_args(typ):
+        typ = next(t for t in get_args(typ) if t is not type(None))
+    if get_origin(typ) is Literal:
+        return dict(type="string", enum=list(get_args(typ)), maxLength=512)
+    if get_origin(typ) is list:
+        item = get_args(typ)[0]
+        return dict(
+            type="array",
+            items=(
+                dict(type="integer", minimum=0, maximum=2**53 - 1)
+                if item is int
+                else dict(type="string", maxLength=LENGTHS.get(name, 512))
+            ),
+            maxItems=ARRAY_LIMITS.get(name, 32),
+        )
     field: Result = {"type": TYPES[typ]}
     if name in CHOICES:
         field["enum"] = CHOICES[name]
-    if name in BOUNDS:
+    if typ is int:
         lo, hi = BOUNDS[name]
         field.update(minimum=lo, maximum=hi)
-    if field["type"] == "string":
-        field["maxLength"] = 16384 if name == "spec" else 512
-    if name == "exclude":
-        field.update(items=dict(type="string", maxLength=512), maxItems=32)
+    if typ is str:
+        field["maxLength"] = LENGTHS.get(name, 512)
     return field
+
+
+def _valid(value: object, field: dict[str, Any]) -> bool:
+    if field["type"] == "array":
+        return (
+            isinstance(value, list)
+            and len(value) <= field["maxItems"]
+            and all(_valid(v, field["items"]) for v in value)
+        )
+    if field["type"] == "integer":
+        return type(value) is int and field["minimum"] <= value <= field["maximum"]
+    if field["type"] == "boolean":
+        return type(value) is bool
+    return (
+        isinstance(value, str)
+        and len(value) <= field["maxLength"]
+        and ("enum" not in field or value in field["enum"])
+    )
 
 
 class Tools:
     def __init__(self, index: Index) -> None:
         self.index = index
+        self.proofs = ProofQueries(index)
         self.handlers: dict[str, Callable[..., Result]] = {
-            n: getattr(index, n) for n in NAMES
+            n: getattr(index if n in INDEX_NAMES else self.proofs, n) for n in NAMES
         }
         self.schemas: dict[str, dict[str, Result]] = {}
         self.tools: list[Result] = []
@@ -61,6 +122,13 @@ class Tools:
             fields = {k: _property(k, hints[k]) for k in params}
             self.schemas[n] = fields
             required = []
+            if n in PROOF_NAMES:
+                fields["snapshot"] = dict(
+                    type="string",
+                    maxLength=64,
+                    description="Use index_info.snapshot from this session.",
+                )
+                required.append("snapshot")
             for k, p in params.items():
                 if p.default is inspect.Parameter.empty:
                     required.append(k)
@@ -92,7 +160,7 @@ class Tools:
             )
 
     def call(self, name: str, args: Result, *, http: bool = False) -> Result:
-        if name not in self.handlers:
+        if name not in self.handlers or (http and name not in INDEX_NAMES):
             raise ValueError("Unknown tool")
         fn = self.handlers[name]
         values: Result = {}
@@ -105,30 +173,36 @@ class Tools:
                     v = int(v)
                 elif typ == "boolean" and v in ("true", "false"):
                     v = v == "true"
-            if typ == "integer":
-                low, high = BOUNDS[k]
-                if type(v) is not int or not low <= v <= high:
-                    raise ValueError(f"{k} must be in {low}..{high}")
-            elif typ == "boolean":
-                if not isinstance(v, bool):
-                    raise ValueError(f"{k} must be a boolean")
-            elif typ == "array":
-                if (
-                    not isinstance(v, list)
-                    or len(v) > 32
-                    or not all(isinstance(x, str) and len(x) <= 512 for x in v)
-                ):
-                    raise ValueError("exclude expects at most 32 labels")
-            elif (
-                not isinstance(v, str)
-                or len(v) > (16384 if k == "spec" else 512)
-                or (k in CHOICES and v not in CHOICES[k])
-            ):
+            if not _valid(v, self.schemas[name][k]):
                 raise ValueError(f"Invalid {k}")
             values[k] = v
+        snapshot = self.index.meta["snapshot"]
+        if name in PROOF_NAMES and values.pop("snapshot", None) != snapshot:
+            raise ValueError("Expected current snapshot from index_info")
         try:
             inspect.signature(fn).bind(**values)
         except TypeError as exc:
             raise ValueError(str(exc)) from exc
         with self.index.lock:
-            return {"snapshot": self.index.meta["snapshot"], **fn(**values)}
+            if name in INDEX_NAMES:
+                return {"snapshot": snapshot, **fn(**values)}
+            saved = mmverify.verbosity
+            try:
+                mmverify.verbosity = 0
+                report = self.proofs.bound_report(fn(**values))
+                return {
+                    **report,
+                    "snapshot": snapshot,
+                    "source_sha256": self.proofs.digest,
+                }
+            except (
+                mmverify.MMError,
+                KeyError,
+                IndexError,
+                OverflowError,
+                RecursionError,
+                TypeError,
+            ) as exc:
+                raise ValueError(f"Rejected {name} request: {exc}") from exc
+            finally:
+                mmverify.verbosity = saved

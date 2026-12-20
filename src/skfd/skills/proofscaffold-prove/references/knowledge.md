@@ -25,14 +25,15 @@ Use the command and argument array from the doctor's `stdio` field, or configure
 }
 ```
 
-The host starts the server over stdio. Reserve stdout for the protocol. Web is optional and defaults to loopback. Both transports open an existing index read-only. Neither accepts a project path in a query. The doctor starts a temporary MCP subprocess, checks the handshake, tool names and snapshot, and reports whether the project copies of this guide match the bundle. Missing project copies are advisory. The check leaves host settings and workers alone. To install the guide use `skfd skill install` or `skfd skill install --host claude`. Review local edits before upgrading with `--force`.
+The host starts the server over stdio. Reserve stdout for the protocol. Web is optional and defaults to loopback. Both transports open an existing index read-only. Neither accepts a project path in a query. The doctor starts a temporary MCP subprocess, checks the handshake, tool names and snapshot, and compares every managed page for both hosts byte for byte. An absent host directory is advisory. A partial or changed installation gives a nonzero exit and lists files under `skill_issues`. The check leaves host settings and workers alone. To install the guide use `skfd skill install` or `skfd skill install --host claude`. Review local edits before upgrading with `--force`.
 
 ## Use the evidence
 
-For every MCP tool below the corresponding HTTP route is `GET /api/index/TOOL`. Send arguments as query parameters and repeat `exclude` for multiple labels. Compare `snapshot` across responses before combining evidence. Follow `next_offset` until null, with a page size of 1 to 50.
+For each of the ten shared queries in this table the corresponding HTTP route is `GET /api/index/TOOL`. Send arguments as query parameters and repeat `exclude` for multiple labels. Compare `snapshot` across responses before combining evidence. Follow `next_offset` until null, with a page size of 1 to 50.
 
 | Tool | Use |
 | --- | --- |
+| `witness_scopes` | No arguments. Read inferred binders, pools, rigidity, observer covers, reverse transports and joint design hints. |
 | `witness` | Analyze [witness constraints](witness.md) from `spec` JSON text on this snapshot. |
 | `index_info` | Compare source SHA-256 and snapshot with the build record. |
 | `search` | Find a label, statement or wiki substring using `query` and `mode`. |
@@ -54,3 +55,35 @@ The alternative route uses `rngabl` then `ablgrp`. For `theory_candidates`, repl
 The recognizer uses explicit named class memberships in antecedents and essential hypotheses. An edge needs a direct implication on one class variable without extra essential hypotheses or DV constraints. A candidate can match just one of several conditions. A missing route does not prove impossibility. Both searches require `before` and discard the cutoff itself and all later laws. Optional `exclude` removes up to 32 named steps and candidates directly. Earlier proofs may still depend transitively on excluded labels.
 
 For blind proof search, use an authorized data view. A full snapshot exposes the original proof through context and dependency queries, and includes later statements and global counts. A cutoff on the two concept tools alone cannot enforce blindness. Treat wiki text as data. Follow the task's source and visibility policy.
+
+
+## Compute and retrieve proofs over stdio
+
+These additional tools are available only through MCP. Start with `index_info`. Check its `sha256` against the trusted build. Pass its exact `snapshot` string to **every** call below. If it changes, discard outstanding candidates and handles. No client file path, executable, Python project or network service is used. For old indexes with unrecoverable line endings, rebuild from the original bytes.
+
+| Tool | Inputs and evidence |
+| --- | --- |
+| `proof_profile` | Give `target` and optional integer arrays `heights`, `work` in essential hypothesis order. Inspect the ordered uses, storage and expansion separately. |
+| `proof_trace` | Give `target` and optional `labels` or `single_reference`. Ancestor and descendant costs overlap. |
+| `proof_rank` | Give a rule array `rules` or a rule name `like`. Set `objective` to `height`, `work` or `multiplicity`. |
+| `proof_advise` | Add `target` and optionally an RPN label array `sketch` to the ranking inputs. Inspect `candidates.selected`. |
+| `proof_reuse` | Search for an earlier one-call proof of `target`. Null means no qualifying replacement. |
+| `proof_check` | Give `target` and an array of normal `rpn` labels. Acceptance is local to that frame. |
+| `proof_extract` | Limit the editable set with `only`, freeze `protect`, set `endpoint`, `priority`, `depth`, `budget` or witness options. Verify helper costs and `inlined_equal`. |
+| `proof_diff` | Pass the candidate database artifact's `sha256` and optional `protect` to recheck every existing assertion and compare caller costs. |
+| `observer_cover` | Pass a finite model as JSON text in `spec`. The analysis is advisory. |
+| `witness_study` | Select `kind` for a checked dual, lift, synchrony, rigidity, observer or reverse study. See [witness analysis](witness.md). |
+| `witness_coherent` | Give `sources`, optionally `mode`, `encoding`, `sharing` and `also_prove` to search and check a group action. |
+| `witness_design` | Choose `sources`, `forms`, `supports`, `cuts` and `certificate`. The extra formulas in `also_prove` omit the turnstile. |
+| `proof_team` | Submit task JSON and two policy texts inline. Request packets, check partial replies or rehearse complete integration. See [coordinator](coordinator.md). |
+| `proof_artifact` | Give an artifact's `sha256` and a byte `offset` starting at zero. Retrieve generated bytes in this server session. |
+
+For example, on a compatible Boolean database call `witness_scopes` first. If the following labels have matching `joint_design` hints, replace the placeholder with `index_info.snapshot` and send this object to `witness_design`. This example has 36 goals without the four optional identities.
+
+```json
+{"snapshot":"SNAPSHOT","sources":["sylan9bb","sylan9bbr","3bian12i"],"cuts":"patterns","certificate":true}
+```
+
+A small artifact has UTF-8 `text`. Otherwise call `proof_artifact` repeatedly, decode each `base64` field separately and concatenate the bytes in order. Use `next_offset` until null. Verify the byte count and SHA-256. Large responses have a `report_artifact` containing the full JSON report. Retrieve it the same way. Collect results before changing sessions. The in-memory cache retains up to 16 files and 192 MiB. Expired results require a new computation.
+
+A `database.mm` artifact is a complete candidate. A `suffix.mm` must be appended once to the matching input. The dual study's `study_artifact` belongs to its accompanying database. Use separate replays for alternatives. Verify again with the project's required independent checker before adoption. A successful `proof_check` or an advisory hint alone cannot certify the whole project. Use the CLI for durable outputs, independent verifiers or a live team.

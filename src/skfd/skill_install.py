@@ -19,6 +19,18 @@ def _bundled_pages() -> dict[Path, bytes]:
     return pages
 
 
+def check_installation(root: Path) -> dict[str, list[str]]:
+    """Check every managed page byte for byte, ignoring user-added files."""
+    issues: dict[str, list[str]] = {"missing": [], "different": []}
+    for name, expected in sorted(_bundled_pages().items()):
+        path = root / name
+        if not path.is_file():
+            issues["missing"].append(name.as_posix())
+        elif path.read_bytes() != expected:
+            issues["different"].append(name.as_posix())
+    return issues
+
+
 def skill_topics() -> dict[str, str]:
     """Resolve topics from package resources only, never from a user-supplied path."""
     return {

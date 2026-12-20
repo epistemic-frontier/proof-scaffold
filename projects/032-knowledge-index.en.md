@@ -4,6 +4,14 @@
 
 A reviewer and a proof author should be able to ask about the same label and compare evidence from exactly the same build. Phase 1 gives the Web browser and an MCP host a shared read-only view. One process opens one snapshot. Use separate indexes for separate databases. Labels refer to emitted Metamath names. Numeric IDs are local to a snapshot.
 
+## Proof tools in 0.2.0
+
+Web and MCP share ten queries. Fourteen additional stdio tools use the source identified by `index_info.snapshot`. An index retains line endings for exact reconstruction. An older index can be used when the reconstructed SHA-256 matches. Otherwise build a new index. No call can supply a local path, a verifier command or a Python project.
+
+For the 40-goal [joint search](032-joint-witness-design.en.md), obtain candidates through `witness_scopes`, then pass the three ordered labels and the same four additional goals to `witness_design`. Check the returned digest and the report before appending the suffix to a separate copy of the seed. For a refactor use `proof_extract` followed by `proof_diff` on the resulting database. For a team, `proof_team` prepares packets and checks supplied responses. The host still handles dispatch and the independent release check.
+
+Run `python -m pytest --no-cov tests/feature/test_proof_mcp.py` for protocol, snapshot, integration and packaging regressions. A missing installation is advisory. A missing or changed page in an existing installation makes the doctor fail and identifies the path in `skill_issues`.
+
 ## Build and inspect
 
 ```bash

@@ -303,6 +303,20 @@ class Extraction:
     report: dict[str, object]
 
 
+def default_minimum(
+    infer_scopes: bool,
+    orbit_lemmas: bool,
+    lift_lemmas: bool,
+    sync_lemmas: str | None,
+    rigidity_lemmas: str | None,
+    observer_lemmas: bool,
+) -> int:
+    """Shared CLI and MCP threshold for a profitable proof fragment."""
+    if sync_lemmas == "factor" or rigidity_lemmas or observer_lemmas:
+        return 1
+    return 2 if infer_scopes or orbit_lemmas or lift_lemmas or sync_lemmas else 3
+
+
 def extract(
     data: bytes,
     *,

@@ -32,7 +32,27 @@ def hint(label: str, c: Contract) -> Row | None:
         lifts = t.space.enumerate(4096)
     except ValueError:
         return None
+    from ._design_forms import forms, mapping, supports
+    from ._coherent_graph import subst
+
+    # Syntax and support alternatives are independent of the proof compiler.
+    variants = ambiguous = 0
+    try:
+        for g in range(1, len(t.space.group)):
+            for mask in {v.masks[g] for v in lifts if v.coordinates is not None}:
+                terms = forms(t.public, t.hidden, mask)
+                variants += len(terms) - 1
+                sub = mapping(t, g, terms[0])
+                ambiguous += sum(len(supports(t, subst(h, sub))) > 1 for h in t.hyp)
+        design: Row = dict(
+            extra_expressions=variants,
+            nonunique_supports=ambiguous,
+            study="proof-cost design-study",
+        )
+    except ValueError:
+        design = dict(status="unsupported")
     return dict(
+        joint_design=design,
         public=t.public,
         hidden=t.hidden,
         group=t.space.group,

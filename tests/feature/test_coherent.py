@@ -224,7 +224,7 @@ def _signatures() -> bytes:
                 args.append(name)
                 out.append(f"{name} $e {h} $.")
         out.append(f"{label} $a {items[-1]} $.")
-        if label in ("sylan9bb", "sylan9bbr", "bitr2i"):
+        if label in ("sylan9bb", "sylan9bbr", "bitr2i", "3bian12i", "pm5.21nii"):
             out.append(f"test{label} $p {items[-1]} $= {' '.join(args)} {label} $.")
         out.append("$}")
     return "\n".join(out).encode()
@@ -301,3 +301,161 @@ def test_cli_refuses_to_overwrite(
     first = dest.read_bytes()
     assert main(args) == 1 and "new path" in capsys.readouterr().err
     assert dest.read_bytes() == first
+
+
+def test_joint_design_changes_coordinate_and_extraction() -> None:
+    from skfd.proof.design_study import study as design
+    from typing import cast
+
+    data = _signatures()
+    sources = ("testsylan9bb", "testsylan9bbr", "test3bian12i")
+    extra = (
+        "( ( ta <-> ( ps <-> ( ps <-> ( ta <-> ch ) ) ) ) <-> ch )",
+        "( ( ps <-> ( ta <-> ( ps <-> ( ta <-> ch ) ) ) ) <-> ch )",
+        "( ( ch <-> ( ta <-> ( ph <-> ( ch <-> ps ) ) ) ) <-> ( ph <-> ( ta <-> ps ) ) )",
+        "( ( th <-> ( ta <-> ( ph <-> ( th <-> ps ) ) ) ) <-> ( ph <-> ( ta <-> ps ) ) )",
+    )
+    ix = CostIndex.read(data)
+    hint_row = hint("any", ix.entries[sources[-1]].contract)
+    assert hint_row
+    assert cast(dict[str, int], hint_row["joint_design"])["nonunique_supports"] > 0
+    for cuts, forms, expected, anchor in (
+        ("roots", "fixed", 2267, "ph"),
+        ("roots", "all", 2241, "ch"),
+        ("nested", "fixed", 1663, "ph"),
+        ("nested", "all", 1624, "ch"),
+        ("patterns", "all", 1457, "ch"),
+    ):
+        r, u = design(
+            data, sources, forms=forms, cuts=cuts, also_prove=extra, certificate=True
+        )
+        assert r["delta"] == expected and r["required"] == 40
+        selected = cast(list[dict[str, dict[str, tuple[str, ...]]]], r["selected"])
+        assert selected[-1]["frame"]["invariant_bit"][2] == anchor
+        assert b"$a" not in u and b"?" not in u
+        assert CostIndex.read(data + u).operations == ix.operations + expected
+        if cuts == "patterns":
+            assert len(cast(list[int], r["patterns"])) == 2
+            summary = cast(dict[str, int], r["search"])
+            assert summary["evaluated"] == 524288
+            assert summary["solves"] < summary["evaluated"]
+            assert summary["tied_rows"] == 4
+            assert summary["next_evaluated_cost"] == 1460
+    with pytest.raises(ValueError, match="incumbent"):
+        design(data, sources, case_limit=500)
+    with pytest.raises(ValueError, match="no design"):
+        design(data, sources, case_limit=1, pin=("test3bian12i=0",))
+
+
+def test_pinned_support_and_surcharge() -> None:
+    from skfd.proof.design_study import study as design
+
+    data = _signatures()
+    source = ("testpm5.21nii",)
+    pin = ("testpm5.21nii=1",)
+    a, _ = design(data, source, pin=pin, supports="first")
+    b, _ = design(data, source, pin=pin, premise_cost=3)
+    free, _ = design(data, source, action=True)
+    assert a["delta"] == 1175 and b["delta"] == 1174 and b["cost"] == 1192
+    assert b["supports"] == {"cwg0m1": [[2, 3], [1, 3], [1, 2]]}
+    assert free["delta"] == 13
+    for invalid in [("other=1",), ("testpm5.21nii=7",), pin * 2]:
+        with pytest.raises(ValueError):
+            design(data, source, pin=invalid)
+    with pytest.raises(ValueError):
+        design(data, source, cuts="unbounded")
+    with pytest.raises(ValueError):
+        design(data, source, premise_cost=-1)
+    with pytest.raises(ValueError):
+        design(data, source * 2)
+    with pytest.raises(ValueError):
+        design(data, ("pm5.21nii",))
+
+
+def test_nested_cuts_against_every_subset() -> None:
+    from skfd.proof._design_cuts import Cuts, Part
+
+    rng = Random(501)
+    for _ in range(260):
+        n = rng.randrange(1, 9)
+        parts = [
+            Part(
+                rng.randrange(1, 11),
+                rng.randrange(1, 9),
+                tuple(rng.randrange(i) for _ in range(rng.randrange(4))) if i else (),
+                bool(rng.randrange(3)),
+            )
+            for i in range(n)
+        ]
+        solver = Cuts(parts)
+        items = tuple(rng.randrange(n) for _ in range(rng.randrange(1, 8)))
+        roots = frozenset(k for k in items if rng.randrange(3) == 0)
+        force = frozenset(
+            k
+            for k in roots
+            if parts[k].allowed and parts[k].call <= solver.hi[k] and rng.randrange(2)
+        )
+
+        def value(mask: int) -> int:
+            need = [items.count(i) for i in range(n)]
+            invoice = 0
+            for k in reversed(range(n)):
+                t = need[k]
+                if not t:
+                    continue
+                p = parts[k]
+                if k in force or p.allowed and mask & (1 << k):
+                    invoice += p.call * (t - int(k in roots))
+                    t = 1
+                invoice += t * p.private
+                for x in p.children:
+                    need[x] += t
+            return invoice
+
+        answer = solver.solve(items, roots, force=force)
+        assert answer.cost == min(value(mask) for mask in range(1 << n))
+        assert answer.cost == value(sum(1 << k for k in answer.cuts))
+    with pytest.raises(ValueError, match="graph"):
+        Cuts([Part(1, 2, (0,))])
+    problem = Cuts([Part(20, 1, ()), Part(1, 3, (0,))])
+    with pytest.raises(ValueError, match="roots"):
+        problem.solve((1,), frozenset({0}))
+    with pytest.raises(ValueError, match="budget"):
+        problem.solve((1, 1), frozenset(), budget=0)
+
+
+def test_donor_preserves_declared_order_when_first_use_is_reversed() -> None:
+    from skfd.proof._coherent_emit import Compiler
+    from skfd.proof._design_menu import Recipes
+    from skfd.proof._design_cuts import Forest
+    from skfd.proof._design_emit import Emit
+    from skfd.proof._dual_rpn import RPN, leaf
+    from skfd.proof._orbit_study import _Case
+
+    data = _signatures()
+    ix = CostIndex.read(data)
+    c = Compiler(ix, Recipes(RPN(ix.entries)))
+    f = Forest(c, True)
+    a, b, d = [c.atoms[x] for x in ("ph", "ps", "ch")]
+    hs = [
+        leaf("@0", "|-", *c.r("wb", b, d).formula[1:]),
+        leaf("@1", "|-", *c.r("wb", a, b).formula[1:]),
+    ]
+    term = c.r("bitr2i", a, b, d, hs[1], hs[0])
+    ref = f._intern(f._tree(term, hs), hs)
+    assert ref.support == (1, 0)
+    em = Emit(f)
+    for label in ("donor", "consumer"):
+        case = _Case(c.r, label)
+        given = [case.hyp(*h.body) for h in hs]
+        proof = em._draw(ref, given)
+        c.emit(case, proof, "Ordered arguments")
+        if label == "donor":
+            em.register(label, ref)
+        else:
+            assert proof.proof[-3:] == ("consumer.1", "consumer.2", "donor")
+    with pytest.raises(ValueError, match="donor"):
+        em.register("dup", ref)
+    assert (
+        CostIndex.read(data + b"\n" + b"".join(c.units)).entries["consumer"].proof_hash
+    )

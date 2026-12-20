@@ -116,3 +116,7 @@ Inspect `premise_reversals` and `witness_reversals` from `witness_scopes` or `pr
 ## Price a whole group action
 
 For `coherent_lifts` hits, run `skfd proof-cost coherent-study "$DB" --source RULE1 RULE2 --certificate --output coherent.mm`. Compare `--mode action` with the default `coordinates` and inspect stabilizer obstructions. Supply independent identities using `--also-prove`. Compare `--sharing local-then-share` to `dag` on the same obligations. Read `delta` separately from any `--premise-cost` surcharge. Check the product proofs and the shared calls before using a candidate. See [joint witness coordinates](../../../../../projects/032-coherent-lifts.en.md).
+
+## Choose a presentation and its shared lemmas
+
+For a `joint_design` hint, compare `skfd proof-cost design-study "$DB" --source RULE1 RULE2 --forms fixed --cuts roots` with `--forms all --cuts patterns --certificate --output joint.mm` on the same goals. Freeze a semantic lift with `--pin RULE1=ORDINAL` and compare `--supports first` with `--supports all`. Keep each product law tied to its chosen term. If old statements must remain public, compare every ordered contract before replacing a proof. See [joint selection](../../../../../projects/032-joint-witness-design.en.md).

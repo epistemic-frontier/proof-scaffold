@@ -146,6 +146,56 @@ def register(parser: argparse.ArgumentParser) -> None:
     )
     coherent.add_argument("--output", type=Path, help="New append-only study file")
     coherent.set_defaults(func=_coherent_study)
+    design = sub.add_parser(
+        "design-study",
+        help="Optimize witness lifts, formulas, minimal supports and shared lemmas",
+    )
+    design.add_argument("database", type=Path)
+    design.add_argument(
+        "--source", nargs="+", required=True, help="Proved Boolean inference rules"
+    )
+    design.add_argument("--sha256")
+    design.add_argument(
+        "--premise-cost",
+        type=int,
+        default=0,
+        help="Extra price per original premise in each reconstructed support",
+    )
+    design.add_argument("--forms", choices=["fixed", "all"], default="all")
+    design.add_argument("--supports", choices=["first", "all"], default="all")
+    design.add_argument(
+        "--cuts", choices=["roots", "nested", "patterns"], default="nested"
+    )
+    design.add_argument(
+        "--case-limit",
+        type=int,
+        default=3000,
+        help="Drop indivisible case proofs above this bound only when a cheaper incumbent exists",
+    )
+    design.add_argument(
+        "--pin",
+        action="append",
+        default=[],
+        help="Freeze one coordinate lift by source=ordinal",
+    )
+    design.add_argument(
+        "--action",
+        action="store_true",
+        help="Also include actions without ambient invariant coordinates",
+    )
+    design.add_argument(
+        "--also-prove",
+        action="append",
+        default=[],
+        help="Additional WFF, without turnstile, to prove and price in this graph",
+    )
+    design.add_argument(
+        "--certificate",
+        action="store_true",
+        help="Include finite pricing and lift tables",
+    )
+    design.add_argument("--output", type=Path, help="New append-only study file")
+    design.set_defaults(func=_design_study)
     scope = sub.add_parser(
         "scope",
         help="Infer interval bindings, shared selectors, bracket charts, observer covers and composition candidates",
@@ -709,6 +759,38 @@ def _coherent_study(args: argparse.Namespace) -> int:
             mode=args.mode,
             encoding=args.encoding,
             sharing=args.sharing,
+            also_prove=tuple(args.also_prove),
+            certificate=args.certificate,
+            premise_cost=args.premise_cost,
+        )
+    finally:
+        mmverify.verbosity = saved
+    if args.output:
+        with args.output.open("xb") as stream:
+            stream.write(unit)
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+def _design_study(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .design_study import study
+
+    if args.output and args.output.exists():
+        raise ValueError("design study requires a new path")
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        report, unit = study(
+            args.database.read_bytes(),
+            tuple(args.source),
+            sha256=args.sha256,
+            forms=args.forms,
+            supports=args.supports,
+            cuts=args.cuts,
+            case_limit=args.case_limit,
+            action=args.action,
+            pin=tuple(args.pin),
             also_prove=tuple(args.also_prove),
             certificate=args.certificate,
             premise_cost=args.premise_cost,

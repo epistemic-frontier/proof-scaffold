@@ -401,5 +401,25 @@
     "|- ( ph <-> ps )",
     "|- ( ps <-> ch )",
     "|- ( ch <-> ph )"
+  ],
+  "3bian12i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "wff ta",
+    "|- ( ph <-> ps )",
+    "|- ( ps <-> ch )",
+    "|- ( th <-> ta )",
+    "|- ( ( ph /\\ th ) <-> ( ch /\\ ta ) )"
+  ],
+  "pm5.21nii": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ch -> ps )",
+    "|- ( ps -> ( ph <-> ch ) )",
+    "|- ( ph <-> ch )"
   ]
 }

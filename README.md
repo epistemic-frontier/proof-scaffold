@@ -128,6 +128,8 @@ For conditional uniqueness rules and finite observations, run `skfd proof-cost r
 
 For six-point bracket products, inspect `bracket_charts` in `skfd proof-cost scope DB` or `witness_scopes`. See the [Pascal experiment](projects/032-brackets.en.md) ([中文](projects/032-brackets.zh.md)) for the chart search and the cost of reversing an equality chain.
 
+To choose witness coordinates, equivalent expressions, minimal supports and shared derivations together, run `skfd proof-cost design-study DB --source RULE1 RULE2 --cuts patterns --certificate`. See [joint selection](projects/032-joint-witness-design.en.md) ([中文](projects/032-joint-witness-design.zh.md)).
+
 Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
 
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.

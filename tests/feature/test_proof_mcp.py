@@ -63,6 +63,8 @@ def session(path: Path, data: bytes) -> Iterator[Any]:
 def test_costs_rules_check_and_boundary(tmp_path: Path) -> None:
     with session(tmp_path / "cost.sqlite", DB) as (rpc, t):
         assert rpc("proof_profile", target="dup", work=[10])["expanded_work"] == 21
+        huge = rpc("proof_profile", target="dup", work=[2**53 - 1])
+        assert huge["expanded_work"] == str(2**54 - 1)
         assert rpc("proof_trace", target="last", labels=["T"])["rows"]
         assert (
             rpc("proof_rank", rules=["P", "Q"], objective="work")["ranking"][0]["rule"]

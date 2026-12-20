@@ -7,8 +7,9 @@ import hashlib
 import json
 from collections import OrderedDict
 from dataclasses import asdict
+from decimal import Decimal
 from functools import cached_property
-from typing import Literal
+from typing import Literal, Protocol
 
 from skfd.proof.cost import CostIndex
 from skfd.proof.cost_advice import (
@@ -43,6 +44,21 @@ PROOF_NAMES = (
 )
 _CHUNK = 24 * 1024
 _MAX_CACHE = 192 * 1024 * 1024
+
+
+class _Study(Protocol):
+    def __call__(self, data: bytes, *, sha256: str | None) -> tuple[Result, bytes]: ...
+
+
+def _exact(value: object) -> object:
+    """Keep expanded proof costs exact in clients that parse JSON numbers as doubles."""
+    if isinstance(value, int) and abs(value) >= 2**53:
+        return format(Decimal(value), "f")
+    if isinstance(value, (list, tuple)):
+        return [_exact(item) for item in value]
+    if isinstance(value, dict):
+        return {key: _exact(item) for key, item in value.items()}
+    return value
 
 
 def _vector(v: list[int] | None) -> tuple[int, ...] | None:
@@ -120,6 +136,7 @@ class ProofQueries:
 
     def bound_report(self, report: Result) -> Result:
         """Keep certificates retrievable even if the client truncates large messages."""
+        report = {key: _exact(value) for key, value in report.items()}
         full = json.dumps(report, ensure_ascii=False, separators=(",", ":")).encode()
         if len(full) <= 2 * _CHUNK:
             return report
@@ -385,14 +402,14 @@ class ProofQueries:
             premise_reversal,
         )
 
-        study = {
+        studies: dict[str, _Study] = {
             "lift": lift_study.study,
             "sync": sync_study.study,
             "observer": observer_study.study,
             "reverse": reverse_study.study,
             "premises": premise_reversal.study,
-        }[kind]
-        return self._study(study(self.data, sha256=self.digest))
+        }
+        return self._study(studies[kind](self.data, sha256=self.digest))
 
     def witness_coherent(
         self,

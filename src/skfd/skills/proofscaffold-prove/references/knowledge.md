@@ -84,6 +84,8 @@ For example, on a compatible Boolean database call `witness_scopes` first. If th
 {"snapshot":"SNAPSHOT","sources":["sylan9bb","sylan9bbr","3bian12i"],"cuts":"patterns","certificate":true}
 ```
 
+Proof results use decimal strings for integers outside the exact JSON range from −(2^53−1) through 2^53−1. Parse these with arbitrary-precision integers. The first cost computation on a large database may take longer than a minute because it replays the source.
+
 A small artifact has UTF-8 `text`. Otherwise call `proof_artifact` repeatedly, decode each `base64` field separately and concatenate the bytes in order. Use `next_offset` until null. Verify the byte count and SHA-256. Large responses have a `report_artifact` containing the full JSON report. Retrieve it the same way. Collect results before changing sessions. The in-memory cache retains up to 16 files and 192 MiB. Expired results require a new computation.
 
 A `database.mm` artifact is a complete candidate. A `suffix.mm` must be appended once to the matching input. The dual study's `study_artifact` belongs to its accompanying database. Use separate replays for alternatives. Verify again with the project's required independent checker before adoption. A successful `proof_check` or an advisory hint alone cannot certify the whole project. Use the CLI for durable outputs, independent verifiers or a live team.

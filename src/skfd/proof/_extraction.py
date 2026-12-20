@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from skfd.linker.emit.compressed import compress, compressed_lines
@@ -63,11 +63,13 @@ class Collector(_Meter):
         *,
         root: str | None = None,
         track_references: bool = False,
+        retain: Callable[[Contract], bool] | None = None,
     ) -> None:
         super().__init__()
         self.only = frozenset(only) if only is not None else None
         self.root = root
         self.track_references = track_references
+        self.retain = retain
         self.references: dict[str, Counter[str]] = {}
         self.routes: dict[str, dict[str, int]] = {}
         self.graphs: dict[str, Graph] = {}
@@ -75,6 +77,8 @@ class Collector(_Meter):
     def record_assertion(self, label: str, kind: str, stat: list[str]) -> None:
         super().record_assertion(label, kind, stat)
         keep = self.only is None or label in self.only
+        if keep and self.retain is not None:
+            keep = self.retain(self.entries[label].contract)
         tracing = self.root is not None and self.root not in self.routes
         if kind != "$p" or stat[0] != "|-" or not (keep or tracing):
             return

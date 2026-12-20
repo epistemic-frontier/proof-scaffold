@@ -10,6 +10,7 @@ from typing import Literal
 from .cost import Cost, CostIndex, Profile, Vector, _measure
 from .session import ProofSession
 from .slice import Contract, TheoremSlice
+from .witness import Witness
 
 Objective = Literal["height", "work", "multiplicity"]
 
@@ -105,6 +106,13 @@ class RuleFamily:
             raise ValueError(f"rule is not visible before {before}: {like}")
         return cls(index, (like, *(k for k in options if k != like)))
 
+    def permitted(self, witness: Witness | None) -> tuple[str, ...]:
+        """Filter before scoring. Unannotated alternatives are closed by default."""
+        if witness is None:
+            return self.rules
+        witness.check(self.index.sha256, self.index.entries.keys())
+        return tuple(k for k in self.rules if witness.allows(k))
+
     def rank(
         self,
         *,
@@ -112,6 +120,7 @@ class RuleFamily:
         work: Vector | None = None,
         objective: Objective = "height",
         prefer: str | None = None,
+        witness: Witness | None = None,
     ) -> tuple[str, ...]:
         """Rank a single call. The caller still checks visibility, substitution and DV."""
 
@@ -119,7 +128,7 @@ class RuleFamily:
             p = self.index.entries[name].cost.profile
             return _priority(p, heights, work, objective), name != prefer, name
 
-        return tuple(sorted(self.rules, key=key))
+        return tuple(sorted(self.permitted(witness), key=key))
 
 
 def advise(
@@ -133,6 +142,7 @@ def advise(
     work: Vector | None = None,
     objective: Objective = "height",
     nonincrease: bool = False,
+    witness: Witness | None = None,
 ) -> Mapping[str, Candidate]:
     """Fill selected rule positions in a checked sketch, preserving all other steps.
 
@@ -164,6 +174,12 @@ def advise(
     initial = assess(index, env, body)
     initial.cost.profile.height(heights)
     initial.cost.profile.expanded(work)
+    permitted = family.permitted(witness)
+    if not permitted:
+        return {}
+    # Rejected calls still mark editable slots. They may never re-enter via
+    # the original sketch or a nonincrease fallback.
+    alternatives = RuleFamily(index, permitted)
     choices: list[str] = []
 
     def select(label: str, children: tuple[Profile, ...]) -> str:
@@ -175,12 +191,14 @@ def advise(
                 applied = rule.apply(children, len(entry.slots))
                 return _priority(applied, heights, work, objective), name != label, name
 
-            label = min(family.rules, key=key)
+            label = min(permitted, key=key)
         elif label in allowed:
             x = tuple(c.height(heights) for c in children)
             y = tuple(c.expanded(work) for c in children)
 
-            label = family.rank(heights=x, work=y, objective=objective, prefer=label)[0]
+            label = alternatives.rank(
+                heights=x, work=y, objective=objective, prefer=label
+            )[0]
         choices.append(label)
         return label
 
@@ -194,7 +212,7 @@ def advise(
             f"only:{r}": assess(
                 index, env, tuple(r if t in allowed else t for t in body)
             )
-            for r in rules
+            for r in permitted
         },
         "selected": assess(index, env, mixed),
     }
@@ -203,13 +221,19 @@ def advise(
         # complete candidates, including the unchanged sketch as a fallback.
         eligible = (
             c
-            for c in proposals.values()
-            if c.cost.operations <= initial.cost.operations
+            for name, c in proposals.items()
+            if (name != "sketch" or allowed.intersection(body) <= set(permitted))
+            and c.cost.operations <= initial.cost.operations
             and _dominates(c.cost, initial.cost)
         )
-        proposals["selected"] = min(
-            eligible, key=lambda c: _priority(c.cost.profile, heights, work, objective)
+        winner = min(
+            eligible,
+            key=lambda c: _priority(c.cost.profile, heights, work, objective),
+            default=None,
         )
+        if winner is None:
+            return {}
+        proposals["selected"] = winner
     return proposals
 
 
@@ -227,11 +251,14 @@ def reuse_rule(
     *,
     allowed: Collection[str] | None = None,
     nonincrease: bool = False,
+    witness: Witness | None = None,
 ) -> str | None:
     """Find a shorter one-call replacement under a conservative, uniform policy.
 
     This is a shortlist of one. Use advise to materialize and check its RPN.
     """
+    if witness is not None:
+        witness.check(index.sha256, index.entries.keys())
     goal = index.entries[target]
     if goal.proof_hash is None or goal.contract.conclusion[0] != "|-":
         raise ValueError("expected a logical $p target")
@@ -247,6 +274,7 @@ def reuse_rule(
         if (
             e.proof_hash is None
             or (allowed is not None and k not in allowed)
+            or (witness is not None and not witness.allows(k))
             or len(e.contract.hypotheses) != width
             or (
                 not nonincrease

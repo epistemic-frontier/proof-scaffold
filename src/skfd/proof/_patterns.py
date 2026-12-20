@@ -111,7 +111,10 @@ class Abstractor:
         entries: Mapping[str, Entry],
         graphs: Mapping[str, Graph],
         sites: list[Site],
+        *,
+        syntax_cuts: frozenset[Column] = frozenset(),
     ) -> None:
+        self.syntax_cuts = syntax_cuts
         self.name = name
         self.entries = entries
         self.layout = layout
@@ -125,6 +128,12 @@ class Abstractor:
             if end <= self.insert
             and (layout.first_dv is None or layout.first_dv > self.insert)
         ]
+        self.candidates = self.active
+        if syntax_cuts:
+            # Prefer short names while retaining the original order in the frame.
+            self.candidates = sorted(
+                self.active, key=lambda h: not h.formula[1].isalpha()
+            )
         self.bindings: dict[Column, Hypothesis] = {}
         self.used: set[str] = set()
         self.fresh: list[Hypothesis] = []
@@ -141,7 +150,7 @@ class Abstractor:
                 h = next(
                     (
                         x
-                        for x in self.active
+                        for x in self.candidates
                         if x.label not in self.used and x.formula[0] == typ
                     ),
                     None,
@@ -171,7 +180,11 @@ class Abstractor:
         rows = [g[i] for g, i in zip(self.sources, col, strict=True)]
         rule = rows[0][0]
         if shape is None:
-            if rule not in self.entries or any(k != rule for k, _ in rows):
+            if (
+                col in self.syntax_cuts
+                or rule not in self.entries
+                or any(k != rule for k, _ in rows)
+            ):
                 return self._input(col, typ)
         else:
             self.rules.append(rule)
@@ -235,3 +248,42 @@ class Abstractor:
             self.insert,
             tuple(self.rules),
         )
+
+
+def align_roots(
+    graphs: Mapping[str, Graph], entries: Mapping[str, Entry], depth: int, minimum: int
+) -> list[tuple[Shape, list[Site]]]:
+    """Keep the common ordered proof down to the first disagreement on EACH branch.
+
+    Only compare roots with the same final inference. Never treat a permutation
+    of essential slots as an identification. The ordinary Abstractor later
+    checks every typed substitution, shared input, scope and disjoint pair.
+    """
+    buckets: dict[str, list[Site]] = defaultdict(list)
+    for k, g in graphs.items():
+        buckets[g[-1][0]].append((k, len(g) - 1))
+
+    def match(sites: list[Site], remaining: int, room: list[int]) -> Shape | None:
+        if not remaining or not room:
+            return None
+        rows = [graphs[k][i] for k, i in sites]
+        rule = rows[0][0]
+        if rule not in entries or any(k != rule for k, _ in rows):
+            return None
+        room.pop()
+        hs = entries[rule].contract.hypotheses
+        return rule, tuple(
+            match([(k, graphs[k][i][1][j]) for k, i in sites], remaining - 1, room)
+            if remaining > 1 and room
+            else None
+            for j, h in enumerate(hs)
+            if h.kind == "$e"
+        )
+
+    result = []
+    for sites in buckets.values():
+        if len(sites) >= minimum:
+            shape = match(sites, depth, list(range(32)))
+            if shape is not None and any(shape[1]):
+                result.append((shape, sites))
+    return result

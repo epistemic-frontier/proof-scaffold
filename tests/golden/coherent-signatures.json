@@ -1,0 +1,425 @@
+{
+  "wn": [
+    "wff ph",
+    "wff -. ph"
+  ],
+  "wi": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph -> ps )"
+  ],
+  "wa": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph /\\ ps )"
+  ],
+  "wo": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph \\/ ps )"
+  ],
+  "wb": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph <-> ps )"
+  ],
+  "ax-mp": [
+    "wff ph",
+    "wff ps",
+    "|- ph",
+    "|- ( ph -> ps )",
+    "|- ps"
+  ],
+  "id": [
+    "wff ph",
+    "|- ( ph -> ph )"
+  ],
+  "adantr": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ( ph /\\ ch ) -> ps )"
+  ],
+  "simpr": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph /\\ ps ) -> ps )"
+  ],
+  "simpl": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph /\\ ps ) -> ph )"
+  ],
+  "notnotd": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph -> ps )",
+    "|- ( ph -> -. -. ps )"
+  ],
+  "pm2.21d": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> -. ps )",
+    "|- ( ph -> ( ps -> ch ) )"
+  ],
+  "orcd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ( ps \\/ ch ) )"
+  ],
+  "nsyl": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> -. ps )",
+    "|- ( ch -> ps )",
+    "|- ( ph -> -. ch )"
+  ],
+  "a1d": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ( ch -> ps ) )"
+  ],
+  "jcnd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> -. ch )",
+    "|- ( ph -> -. ( ps -> ch ) )"
+  ],
+  "jca": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ch )",
+    "|- ( ph -> ( ps /\\ ch ) )"
+  ],
+  "olcd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ( ch \\/ ps ) )"
+  ],
+  "sylibr": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ch <-> ps )",
+    "|- ( ph -> ch )"
+  ],
+  "ioran": [
+    "wff ph",
+    "wff ps",
+    "|- ( -. ( ph \\/ ps ) <-> ( -. ph /\\ -. ps ) )"
+  ],
+  "2thd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ch )",
+    "|- ( ph -> ( ps <-> ch ) )"
+  ],
+  "2falsed": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> -. ps )",
+    "|- ( ph -> -. ch )",
+    "|- ( ph -> ( ps <-> ch ) )"
+  ],
+  "biimp": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph <-> ps ) -> ( ph -> ps ) )"
+  ],
+  "biimpr": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph <-> ps ) -> ( ps -> ph ) )"
+  ],
+  "pm2.61i": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph -> ps )",
+    "|- ( -. ph -> ps )",
+    "|- ps"
+  ],
+  "pm2.61dan": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ( ph /\\ ps ) -> ch )",
+    "|- ( ( ph /\\ -. ps ) -> ch )",
+    "|- ( ph -> ch )"
+  ],
+  "bitri": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ps <-> ch )",
+    "|- ( ph <-> ch )"
+  ],
+  "bitrd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ch <-> th ) )",
+    "|- ( ph -> ( ps <-> th ) )"
+  ],
+  "biidd": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph -> ( ps <-> ps ) )"
+  ],
+  "biid": [
+    "wff ph",
+    "|- ( ph <-> ph )"
+  ],
+  "bicomd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ch <-> ps ) )"
+  ],
+  "a1i": [
+    "wff ph",
+    "wff ps",
+    "|- ph",
+    "|- ( ps -> ph )"
+  ],
+  "bicomi": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph <-> ps )",
+    "|- ( ps <-> ph )"
+  ],
+  "bicom": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph <-> ps ) <-> ( ps <-> ph ) )"
+  ],
+  "orcom": [
+    "wff ph",
+    "wff ps",
+    "|- ( ( ph \\/ ps ) <-> ( ps \\/ ph ) )"
+  ],
+  "bibi1i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ( ph <-> ch ) <-> ( ps <-> ch ) )"
+  ],
+  "bibi2i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ( ch <-> ph ) <-> ( ch <-> ps ) )"
+  ],
+  "bibi12i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph <-> ps )",
+    "|- ( ch <-> th )",
+    "|- ( ( ph <-> ch ) <-> ( ps <-> th ) )"
+  ],
+  "orbi1i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ( ph \\/ ch ) <-> ( ps \\/ ch ) )"
+  ],
+  "orbi2i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ( ch \\/ ph ) <-> ( ch \\/ ps ) )"
+  ],
+  "orbi12i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph <-> ps )",
+    "|- ( ch <-> th )",
+    "|- ( ( ph \\/ ch ) <-> ( ps \\/ th ) )"
+  ],
+  "syl": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ps -> ch )",
+    "|- ( ph -> ch )"
+  ],
+  "pm5.501": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph -> ( ps <-> ( ph <-> ps ) ) )"
+  ],
+  "biass": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ( ( ph <-> ps ) <-> ch ) <-> ( ph <-> ( ps <-> ch ) ) )"
+  ],
+  "birot": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ( ph <-> ( ps <-> ch ) ) <-> ( ps <-> ( ch <-> ph ) ) )"
+  ],
+  "com12": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ( ps -> ch ) )",
+    "|- ( ps -> ( ph -> ch ) )"
+  ],
+  "syl6": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps -> ch ) )",
+    "|- ( ch -> th )",
+    "|- ( ph -> ( ps -> th ) )"
+  ],
+  "bibi2d": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ( th <-> ps ) <-> ( th <-> ch ) ) )"
+  ],
+  "bitrdi": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ch <-> th )",
+    "|- ( ph -> ( ps <-> th ) )"
+  ],
+  "bibi1d": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ( ps <-> th ) <-> ( ch <-> th ) ) )"
+  ],
+  "jaod": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps -> ch ) )",
+    "|- ( ph -> ( th -> ch ) )",
+    "|- ( ph -> ( ( ps \\/ th ) -> ch ) )"
+  ],
+  "biimpd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ps -> ch ) )"
+  ],
+  "biimprd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ch -> ps ) )"
+  ],
+  "olc": [
+    "wff ph",
+    "wff ps",
+    "|- ( ph -> ( ps \\/ ph ) )"
+  ],
+  "impbid": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ( ps -> ch ) )",
+    "|- ( ph -> ( ch -> ps ) )",
+    "|- ( ph -> ( ps <-> ch ) )"
+  ],
+  "sylib": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ps <-> ch )",
+    "|- ( ph -> ch )"
+  ],
+  "sylan9bb": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "wff ta",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( th -> ( ch <-> ta ) )",
+    "|- ( ( ph /\\ th ) -> ( ps <-> ta ) )"
+  ],
+  "sylan9bbr": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "wff ta",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( th -> ( ch <-> ta ) )",
+    "|- ( ( th /\\ ph ) -> ( ps <-> ta ) )"
+  ],
+  "bitr2i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph <-> ps )",
+    "|- ( ps <-> ch )",
+    "|- ( ch <-> ph )"
+  ],
+  "3bian12i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "wff ta",
+    "|- ( ph <-> ps )",
+    "|- ( ps <-> ch )",
+    "|- ( th <-> ta )",
+    "|- ( ( ph /\\ th ) <-> ( ch /\\ ta ) )"
+  ],
+  "pm5.21nii": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ( ph -> ps )",
+    "|- ( ch -> ps )",
+    "|- ( ps -> ( ph <-> ch ) )",
+    "|- ( ph <-> ch )"
+  ]
+}

@@ -1,0 +1,302 @@
+{
+  "rule_equal_lifts": {
+    "hypotheses": [
+      "wff ph",
+      "class B",
+      "class C",
+      "class F",
+      "class J",
+      "class K",
+      "class M",
+      "class N",
+      "class O",
+      "class Y",
+      "|- B = U. C",
+      "|- Y = U. K",
+      "|- ( ph -> F e. ( C CovMap J ) )",
+      "|- ( ph -> K e. Conn )",
+      "|- ( ph -> K e. N-Locally Conn )",
+      "|- ( ph -> O e. Y )",
+      "|- ( ph -> M e. ( K Cn C ) )",
+      "|- ( ph -> N e. ( K Cn C ) )",
+      "|- ( ph -> ( F o. M ) = ( F o. N ) )",
+      "|- ( ph -> ( M ` O ) = ( N ` O ) )"
+    ],
+    "statement": "|- ( ph -> M = N )",
+    "dv": []
+  },
+  "rule_maximal_onto": {
+    "hypotheses": [
+      "wff ph",
+      "setvar y",
+      "class A",
+      "class B",
+      "class C",
+      "setvar g",
+      "class F",
+      "class M",
+      "|- ( ph -> F : A -1-1-> B )",
+      "|- ( ph -> F e. C )",
+      "|- ( ph -> M : C --> RR )",
+      "|- ( ph -> A. g e. C ( M ` g ) <_ ( M ` F ) )",
+      "|- ( ( ph /\\ y e. ( B \\ ran F ) ) -> E. g e. C ( M ` F ) < ( M ` g ) )"
+    ],
+    "statement": "|- ( ph -> F : A -1-1-onto-> B )",
+    "dv": [
+      [
+        "B",
+        "y"
+      ],
+      [
+        "C",
+        "g"
+      ],
+      [
+        "F",
+        "g"
+      ],
+      [
+        "F",
+        "y"
+      ],
+      [
+        "M",
+        "g"
+      ],
+      [
+        "ph",
+        "y"
+      ]
+    ]
+  },
+  "rule_inverse_recovery": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class F",
+      "class G",
+      "|- ( ph -> F : A -1-1-onto-> B )",
+      "|- ( ph -> G : B --> CC )",
+      "|- ( ph -> ( G o. F ) = ( _I |` A ) )"
+    ],
+    "statement": "|- ( ph -> `' F = G )",
+    "dv": []
+  },
+  "rule_pointed_unique": {
+    "hypotheses": [
+      "wff ph",
+      "setvar z",
+      "class A",
+      "class P",
+      "setvar f",
+      "class G",
+      "class O",
+      "|- ( ph -> A e. ( TopOpen ` CCfld ) )",
+      "|- ( ph -> ( ( TopOpen ` CCfld ) |`t A ) e. SConn )",
+      "|- ( ph -> O e. A )",
+      "|- ( ph -> G e. ( A -cn-> CC ) )",
+      "|- ( ph -> -. 0 e. ran G )",
+      "|- ( ph -> ( z e. ( CC \\ { 0 } ) |-> ( z ^ 2 ) ) e. ( ( ( TopOpen ` CCfld ) |`t ( CC \\ { 0 } ) ) CovMap ( ( TopOpen ` CCfld ) |`t ( CC \\ { 0 } ) ) ) )",
+      "|- ( ph -> P e. CC )",
+      "|- ( ph -> ( P ^ 2 ) = ( G ` O ) )"
+    ],
+    "statement": "|- ( ph -> E! f e. ( ( ( TopOpen ` CCfld ) |`t A ) Cn ( ( TopOpen ` CCfld ) |`t ( CC \\ { 0 } ) ) ) ( ( ( z e. ( CC \\ { 0 } ) |-> ( z ^ 2 ) ) o. f ) = G /\\ ( f ` O ) = P ) )",
+    "dv": [
+      [
+        "A",
+        "f"
+      ],
+      [
+        "G",
+        "f"
+      ],
+      [
+        "O",
+        "f"
+      ],
+      [
+        "P",
+        "f"
+      ],
+      [
+        "P",
+        "z"
+      ],
+      [
+        "f",
+        "ph"
+      ],
+      [
+        "f",
+        "z"
+      ]
+    ]
+  },
+  "rule_disk_family": {
+    "hypotheses": [
+      "wff ph",
+      "setvar z",
+      "class A",
+      "class C",
+      "setvar f",
+      "setvar h",
+      "class M",
+      "class X",
+      "setvar d",
+      "setvar l",
+      "|- C = { d e. ( ( 0 ( ball ` ( abs o. - ) ) 1 ) ^m A ) | ( ( d ` 0 ) = 0 /\\ A C_ dom ( CC _D d ) /\\ E. l e. ( ( 0 ( ball ` ( abs o. - ) ) 1 ) ^m ( 0 ( ball ` ( abs o. - ) ) 1 ) ) ( ( 0 ( ball ` ( abs o. - ) ) 1 ) C_ dom ( CC _D l ) /\\ ( l o. d ) = ( _I |` A ) ) ) }",
+      "|- M = ( h e. C |-> ( abs ` ( h ` X ) ) )",
+      "|- ( ph -> A e. ( TopOpen ` CCfld ) )",
+      "|- ( ph -> ( ( TopOpen ` CCfld ) |`t A ) e. SConn )",
+      "|- ( ph -> A C_ ( 0 ( ball ` ( abs o. - ) ) 1 ) )",
+      "|- ( ph -> 0 e. A )",
+      "|- ( ph -> X e. A )",
+      "|- ( ph -> X =/= 0 )",
+      "|- ( ph -> ( z e. ( CC \\ { 0 } ) |-> ( z ^ 2 ) ) e. ( ( ( TopOpen ` CCfld ) |`t ( CC \\ { 0 } ) ) CovMap ( ( TopOpen ` CCfld ) |`t ( CC \\ { 0 } ) ) ) )",
+      "|- ( ph -> ran M e. ( Clsd ` ( topGen ` ran (,) ) ) )"
+    ],
+    "statement": "|- ( ph -> E. f e. C ( f : A -1-1-onto-> ( 0 ( ball ` ( abs o. - ) ) 1 ) /\\ 0 < ( M ` f ) ) )",
+    "dv": [
+      [
+        "A",
+        "d"
+      ],
+      [
+        "A",
+        "f"
+      ],
+      [
+        "A",
+        "h"
+      ],
+      [
+        "A",
+        "l"
+      ],
+      [
+        "A",
+        "z"
+      ],
+      [
+        "C",
+        "f"
+      ],
+      [
+        "C",
+        "h"
+      ],
+      [
+        "M",
+        "f"
+      ],
+      [
+        "X",
+        "f"
+      ],
+      [
+        "X",
+        "h"
+      ],
+      [
+        "X",
+        "z"
+      ],
+      [
+        "d",
+        "f"
+      ],
+      [
+        "d",
+        "l"
+      ],
+      [
+        "f",
+        "h"
+      ],
+      [
+        "f",
+        "l"
+      ],
+      [
+        "f",
+        "ph"
+      ],
+      [
+        "f",
+        "z"
+      ],
+      [
+        "h",
+        "ph"
+      ],
+      [
+        "h",
+        "z"
+      ]
+    ]
+  },
+  "eqtr3d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> A = C )"
+    ],
+    "statement": "|- ( ph -> B = C )",
+    "dv": []
+  },
+  "eqtr4d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> C = B )"
+    ],
+    "statement": "|- ( ph -> A = C )",
+    "dv": []
+  },
+  "ccnv": {
+    "hypotheses": [
+      "class A"
+    ],
+    "statement": "class `' A",
+    "dv": []
+  },
+  "ccom": {
+    "hypotheses": [
+      "class A",
+      "class B"
+    ],
+    "statement": "class ( A o. B )",
+    "dv": []
+  },
+  "cfv": {
+    "hypotheses": [
+      "class A",
+      "class F"
+    ],
+    "statement": "class ( F ` A )",
+    "dv": []
+  },
+  "wi": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps"
+    ],
+    "statement": "wff ( ph -> ps )",
+    "dv": []
+  },
+  "wceq": {
+    "hypotheses": [
+      "class A",
+      "class B"
+    ],
+    "statement": "wff A = B",
+    "dv": []
+  }
+}

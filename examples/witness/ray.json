@@ -1,0 +1,7 @@
+{"schema": "skfd.witness.v1",
+ "sha256": "d419060e5b0d8d17d3a5b62aa6dbccea268c0f71d95797ce843d8f43c64613c9",
+ "vertices": ["X","X/2"],"edges": [[0,1]],
+ "layers": [{"name": "point","values": ["V"],"allowed": [[0],[0]],"maps": [[0]]},
+            {"name": "carried","literal": "weights","frames": [[[[-2,0,2],[-2,0,2]],[[-1,0,2],[-1,0,2]]]]}],
+ "extract": {"callers": ["ppma4coord","pprsegment","ppbuildmul","ppbuildscalar","ppmbuildproj","ppbuild","ppma4ext","ppma4safe"],"through": "carried"},
+ "rules": {"pprsegment": "point","ppma4safe": "carried"}}

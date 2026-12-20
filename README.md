@@ -115,6 +115,23 @@ skfd skill show interop
 skfd skill show style
 ```
 
+To infer which interval coordinates share weights from verified hypotheses, run `skfd proof-cost scope DB`. Try `skfd proof-cost extract DB --infer-scopes --depth 12 --limit 1` for automatic caller discovery or call `witness_scopes` on a pinned index. See the [scope experiment](projects/032-quantifier-scopes.en.md) ([中文](projects/032-quantifier-scopes.zh.md)) for supported formulas, controls and limitations.
+
+Run `skfd proof-cost dual DB` to compile the supported diagonal and affine witnesses, check the resulting study proofs and measure strictly cheaper edits. The [compiler notes](projects/032-dual-witnesses.en.md) ([中文](projects/032-dual-witnesses.zh.md)) describe the two outputs and the same-encoder control.
+
+For finite symmetries inspect `orbits` and `optimal_margins` in the dual report. Use `skfd proof-cost extract DB --orbit-lemmas --depth 12 --limit 5 --budget 400` to mine exchanged estimates and mirrored projection sites. See [invariant dual search](projects/032-reynolds.en.md) ([中文](projects/032-reynolds.zh.md)).
+
+For an inferred witness reconstruction, compare `dual --lift-rules`, `extract --lift-lemmas` and `lift-study` under `skfd proof-cost`. The [equivariant lift experiment](projects/032-equivariant.en.md) ([中文](projects/032-equivariant.zh.md)) separates the full commuting diagram from its compatibility with earlier choices.
+
+For paired maps and joint subsequences, try `skfd proof-cost sync-study DB` and `proof-cost extract` with `--sync-lemmas focused`, `combined` or `factor`. See [the Riemann experiment](projects/032-synchrony.en.md) ([中文](projects/032-synchrony.zh.md)).
+For conditional uniqueness rules and finite observations, run `skfd proof-cost rigidity-study DB`. Compare `--rigidity-lemmas guided` and `all` on the same endpoint. See [the rigidity experiment](projects/032-rigidity.en.md) ([中文](projects/032-rigidity.zh.md)).
+
+For six-point bracket products, inspect `bracket_charts` in `skfd proof-cost scope DB` or `witness_scopes`. See the [Pascal experiment](projects/032-brackets.en.md) ([中文](projects/032-brackets.zh.md)) for the chart search and the cost of reversing an equality chain.
+
+To choose witness coordinates, equivalent expressions, minimal supports and shared derivations together, run `skfd proof-cost design-study DB --source RULE1 RULE2 --cuts patterns --certificate`. See [joint selection](projects/032-joint-witness-design.en.md) ([中文](projects/032-joint-witness-design.zh.md)).
+
+Inspect a [witness tower](src/skfd/skills/proofscaffold-prove/references/witness.md) with `skfd proof-cost witness examples/witness/ray.json`. Use `--witness` to constrain extraction, ranking, advice or reuse. See [Project 032](projects/032-witness-tower.en.md) ([中文](projects/032-witness-tower.zh.md)) for the A4 and A10 checks.
+
 Run `skfd proof-cost trace DB END` to locate repeated logical calls, then compare alternatives with `--objective multiplicity` or prioritize repeated inputs with `extract --endpoint END --priority multiplicity`. Use [proof costs and reuse](src/skfd/skills/proofscaffold-prove/references/proof-cost.md) to choose between allowed rules and check downstream changes. For repeated reasoning across several proofs, [automatic lemma extraction](src/skfd/skills/proofscaffold-prove/references/extract.md) includes a worked example where protecting one more theorem removes the entire gain.
 
 To make the skill available to your agent, run the installer from the proof project.
@@ -341,7 +358,7 @@ skfd serve --index target/set.sqlite --port 8000
 
 Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
 `skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
-Both readers use the same eight queries and report the snapshot ID.
+Both readers use the same nine queries and report the snapshot ID.
 The browser shows actual dependencies and class implications separately.
 Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
 

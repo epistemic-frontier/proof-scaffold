@@ -1,0 +1,371 @@
+{
+  "3eqtr3d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "class D",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> A = C )",
+      "|- ( ph -> B = D )"
+    ],
+    "statement": "|- ( ph -> C = D )",
+    "dv": []
+  },
+  "3eqtr4d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "class D",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> C = A )",
+      "|- ( ph -> D = B )"
+    ],
+    "statement": "|- ( ph -> C = D )",
+    "dv": []
+  },
+  "absvalsq2d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> ( ( abs ` A ) ^ 2 ) = ( ( ( Re ` A ) ^ 2 ) + ( ( Im ` A ) ^ 2 ) ) )",
+    "dv": []
+  },
+  "addcan2ad": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "|- ( ph -> A e. CC )",
+      "|- ( ph -> B e. CC )",
+      "|- ( ph -> C e. CC )",
+      "|- ( ph -> ( A + C ) = ( B + C ) )"
+    ],
+    "statement": "|- ( ph -> A = B )",
+    "dv": []
+  },
+  "c2": {
+    "hypotheses": [],
+    "statement": "class 2",
+    "dv": []
+  },
+  "cabs": {
+    "hypotheses": [],
+    "statement": "class abs",
+    "dv": []
+  },
+  "caddc": {
+    "hypotheses": [],
+    "statement": "class +",
+    "dv": []
+  },
+  "cc0": {
+    "hypotheses": [],
+    "statement": "class 0",
+    "dv": []
+  },
+  "cexp": {
+    "hypotheses": [],
+    "statement": "class ^",
+    "dv": []
+  },
+  "cfv": {
+    "hypotheses": [
+      "class A",
+      "class F"
+    ],
+    "statement": "class ( F ` A )",
+    "dv": []
+  },
+  "ci": {
+    "hypotheses": [],
+    "statement": "class _i",
+    "dv": []
+  },
+  "cim": {
+    "hypotheses": [],
+    "statement": "class Im",
+    "dv": []
+  },
+  "cle": {
+    "hypotheses": [],
+    "statement": "class <_",
+    "dv": []
+  },
+  "cmul": {
+    "hypotheses": [],
+    "statement": "class x.",
+    "dv": []
+  },
+  "cneg": {
+    "hypotheses": [
+      "class A"
+    ],
+    "statement": "class -u A",
+    "dv": []
+  },
+  "co": {
+    "hypotheses": [
+      "class A",
+      "class B",
+      "class F"
+    ],
+    "statement": "class ( A F B )",
+    "dv": []
+  },
+  "cr": {
+    "hypotheses": [],
+    "statement": "class RR",
+    "dv": []
+  },
+  "cre": {
+    "hypotheses": [],
+    "statement": "class Re",
+    "dv": []
+  },
+  "test_equal_lifts": {
+    "hypotheses": [
+      "wff ph",
+      "class B",
+      "class C",
+      "class F",
+      "class J",
+      "class K",
+      "class M",
+      "class N",
+      "class O",
+      "class Y",
+      "|- B = U. C",
+      "|- Y = U. K",
+      "|- ( ph -> F e. ( C CovMap J ) )",
+      "|- ( ph -> K e. Conn )",
+      "|- ( ph -> K e. N-Locally Conn )",
+      "|- ( ph -> O e. Y )",
+      "|- ( ph -> M e. ( K Cn C ) )",
+      "|- ( ph -> N e. ( K Cn C ) )",
+      "|- ( ph -> ( F o. M ) = ( F o. N ) )",
+      "|- ( ph -> ( M ` O ) = ( N ` O ) )"
+    ],
+    "statement": "|- ( ph -> M = N )",
+    "dv": []
+  },
+  "eqtr4d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> C = B )"
+    ],
+    "statement": "|- ( ph -> A = C )",
+    "dv": []
+  },
+  "imcld": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> ( Im ` A ) e. RR )",
+    "dv": []
+  },
+  "jca": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps",
+      "wff ch",
+      "|- ( ph -> ps )",
+      "|- ( ph -> ch )"
+    ],
+    "statement": "|- ( ph -> ( ps /\\ ch ) )",
+    "dv": []
+  },
+  "mpbid": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps",
+      "wff ch",
+      "|- ( ph -> ps )",
+      "|- ( ph -> ( ps <-> ch ) )"
+    ],
+    "statement": "|- ( ph -> ch )",
+    "dv": []
+  },
+  "neg11d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "|- ( ph -> A e. CC )",
+      "|- ( ph -> B e. CC )",
+      "|- ( ph -> -u A = -u B )"
+    ],
+    "statement": "|- ( ph -> A = B )",
+    "dv": []
+  },
+  "negcld": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> -u A e. CC )",
+    "dv": []
+  },
+  "oveq12d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "class D",
+      "class F",
+      "|- ( ph -> A = B )",
+      "|- ( ph -> C = D )"
+    ],
+    "statement": "|- ( ph -> ( A F C ) = ( B F D ) )",
+    "dv": []
+  },
+  "oveq1d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "class F",
+      "|- ( ph -> A = B )"
+    ],
+    "statement": "|- ( ph -> ( A F C ) = ( B F C ) )",
+    "dv": []
+  },
+  "oveq2d": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "class B",
+      "class C",
+      "class F",
+      "|- ( ph -> A = B )"
+    ],
+    "statement": "|- ( ph -> ( C F A ) = ( C F B ) )",
+    "dv": []
+  },
+  "recld": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> ( Re ` A ) e. RR )",
+    "dv": []
+  },
+  "recnd": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. RR )"
+    ],
+    "statement": "|- ( ph -> A e. CC )",
+    "dv": []
+  },
+  "replimd": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> A = ( ( Re ` A ) + ( _i x. ( Im ` A ) ) ) )",
+    "dv": []
+  },
+  "sq11": {
+    "hypotheses": [
+      "class A",
+      "class B"
+    ],
+    "statement": "|- ( ( ( A e. RR /\\ 0 <_ A ) /\\ ( B e. RR /\\ 0 <_ B ) ) -> ( ( A ^ 2 ) = ( B ^ 2 ) <-> A = B ) )",
+    "dv": []
+  },
+  "sqcld": {
+    "hypotheses": [
+      "wff ph",
+      "class A",
+      "|- ( ph -> A e. CC )"
+    ],
+    "statement": "|- ( ph -> ( A ^ 2 ) e. CC )",
+    "dv": []
+  },
+  "syl2anc": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps",
+      "wff ch",
+      "wff th",
+      "|- ( ph -> ps )",
+      "|- ( ph -> ch )",
+      "|- ( ( ps /\\ ch ) -> th )"
+    ],
+    "statement": "|- ( ph -> th )",
+    "dv": []
+  },
+  "wa": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps"
+    ],
+    "statement": "wff ( ph /\\ ps )",
+    "dv": []
+  },
+  "wb": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps"
+    ],
+    "statement": "wff ( ph <-> ps )",
+    "dv": []
+  },
+  "wbr": {
+    "hypotheses": [
+      "class A",
+      "class B",
+      "class R"
+    ],
+    "statement": "wff A R B",
+    "dv": []
+  },
+  "wcel": {
+    "hypotheses": [
+      "class A",
+      "class B"
+    ],
+    "statement": "wff A e. B",
+    "dv": []
+  },
+  "wceq": {
+    "hypotheses": [
+      "class A",
+      "class B"
+    ],
+    "statement": "wff A = B",
+    "dv": []
+  },
+  "cc": {
+    "hypotheses": [],
+    "statement": "class CC",
+    "dv": []
+  },
+  "wi": {
+    "hypotheses": [
+      "wff ph",
+      "wff ps"
+    ],
+    "statement": "wff ( ph -> ps )",
+    "dv": []
+  }
+}

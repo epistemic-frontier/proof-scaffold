@@ -220,3 +220,43 @@ def test_native_verifier() -> None:
         pytest.skip("metamath-knife is not installed")
     result = extract(chains(8), depth=2, knife=Path(knife))
     assert result.report["knife"] and result.data != chains(8)
+
+
+def test_normal_lemma_mode_and_synchrony_fallback() -> None:
+    data = chains()
+    ans = extract(data, depth=2, limit=1, normal_lemmas="ord", align=True)
+    assert ans.report["operations_saved"] == ans.report["controlled_savings"]
+    assert (
+        ans.report["operations_saved"]
+        and b"ord" in ans.data
+        and b"$= (" not in ans.data
+    )
+    assert ans.data.count(b"$v ") == data.count(b"$v ")
+    assert (
+        extract(
+            data, depth=2, limit=1, normal_lemmas="ord", sync_lemmas="combined"
+        ).data
+        == ans.data
+    )
+    assert (
+        extract(data, depth=2, limit=1, normal_lemmas="ord", sync_lemmas="focused").data
+        == data
+    )
+    with pytest.raises(ValueError, match="prefix"):
+        extract(data, normal_lemmas="ord $.")
+    with pytest.raises(ValueError, match="ordinary"):
+        extract(compress_committed(data), normal_lemmas="ord")
+    with pytest.raises(ValueError, match="orbit"):
+        extract(data, normal_lemmas="ord", lift_lemmas=True)
+    with pytest.raises(ValueError, match="one witness"):
+        extract(data, infer_scopes=True, sync_lemmas="focused")
+
+
+def test_sync_priority_without_selector_keeps_multiplicity_order() -> None:
+    data = chains(7)
+    assert (
+        extract(
+            data, priority="multiplicity", sync_lemmas="combined", depth=2, budget=5
+        ).data
+        == extract(data, priority="multiplicity", align=True, depth=2, budget=5).data
+    )

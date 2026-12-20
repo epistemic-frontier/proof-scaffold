@@ -1,0 +1,7 @@
+{"schema": "skfd.witness.v1",
+ "sha256": "d419060e5b0d8d17d3a5b62aa6dbccea268c0f71d95797ce843d8f43c64613c9",
+ "vertices": ["AB"],"edges": [],
+ "layers": [{"name": "point","values": ["6,6","10,4"],"allowed": [[0,1]],"maps": []},
+            {"name": "carried","literal": "weights","frames": [[[["6",2,-2],[-2,2,"6"]]],[[["10",2,-2],[-2,2,"4"]]]]}],
+ "extract": {"callers": ["ppseple","ppsepno"],"through": "weights"},
+ "rules": {}}

@@ -1,0 +1,312 @@
+{
+  "0lt1": [
+    "|- 0 < 1"
+  ],
+  "0re": [
+    "|- 0 e. RR"
+  ],
+  "1re": [
+    "|- 1 e. RR"
+  ],
+  "3eqtrd": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "class D",
+    "|- ( ph -> A = B )",
+    "|- ( ph -> B = C )",
+    "|- ( ph -> C = D )",
+    "|- ( ph -> A = D )"
+  ],
+  "3pm3.2i": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ph",
+    "|- ps",
+    "|- ch",
+    "|- ( ph /\\ ps /\\ ch )"
+  ],
+  "a1i": [
+    "wff ph",
+    "wff ps",
+    "|- ph",
+    "|- ( ps -> ph )"
+  ],
+  "any_transport": [
+    "wff ph",
+    "setvar t",
+    "class A",
+    "setvar k",
+    "class H",
+    "class L",
+    "class N",
+    "|- ( ph -> N : NN --> NN )",
+    "|- ( ( ph /\\ k e. NN ) -> ( ( L ` k ) o. ( H ` k ) ) = ( _I |` A ) )",
+    "|- ( ( ph /\\ t e. NN ) -> ( ( ( L o. N ) ` t ) o. ( ( H o. N ) ` t ) ) = ( _I |` A ) )"
+  ],
+  "ax-1cn": [
+    "|- 1 e. CC"
+  ],
+  "bitr3d": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ps <-> th ) )",
+    "|- ( ph -> ( ch <-> th ) )"
+  ],
+  "bitrd": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "|- ( ph -> ( ps <-> ch ) )",
+    "|- ( ph -> ( ch <-> th ) )",
+    "|- ( ph -> ( ps <-> th ) )"
+  ],
+  "c1": [
+    "class 1"
+  ],
+  "cc": [
+    "class CC"
+  ],
+  "cc0": [
+    "class 0"
+  ],
+  "ccom": [
+    "class A",
+    "class B",
+    "class ( A o. B )"
+  ],
+  "cdiv": [
+    "class /"
+  ],
+  "cfv": [
+    "class A",
+    "class F",
+    "class ( F ` A )"
+  ],
+  "cid": [
+    "class _I"
+  ],
+  "clt": [
+    "class <"
+  ],
+  "cmul": [
+    "class x."
+  ],
+  "cn": [
+    "class NN"
+  ],
+  "cneg": [
+    "class A",
+    "class -u A"
+  ],
+  "co": [
+    "class A",
+    "class B",
+    "class F",
+    "class ( A F B )"
+  ],
+  "coass": [
+    "class A",
+    "class B",
+    "class C",
+    "|- ( ( A o. B ) o. C ) = ( A o. ( B o. C ) )"
+  ],
+  "cocan1": [
+    "class A",
+    "class B",
+    "class C",
+    "class F",
+    "class H",
+    "class K",
+    "|- ( ( F : B -1-1-> C /\\ H : A --> B /\\ K : A --> B ) -> ( ( F o. H ) = ( F o. K ) <-> H = K ) )"
+  ],
+  "coeq2d": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "|- ( ph -> A = B )",
+    "|- ( ph -> ( C o. A ) = ( C o. B ) )"
+  ],
+  "cres": [
+    "class A",
+    "class B",
+    "class ( A |` B )"
+  ],
+  "cv": [
+    "setvar x",
+    "class x"
+  ],
+  "divmul2d": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "|- ( ph -> A e. CC )",
+    "|- ( ph -> B e. CC )",
+    "|- ( ph -> C e. CC )",
+    "|- ( ph -> C =/= 0 )",
+    "|- ( ph -> ( ( A / C ) = B <-> A = ( C x. B ) ) )"
+  ],
+  "eqeq2d": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "|- ( ph -> A = B )",
+    "|- ( ph -> ( C = A <-> C = B ) )"
+  ],
+  "eqnetri": [
+    "class A",
+    "class B",
+    "class C",
+    "|- A = B",
+    "|- B =/= C",
+    "|- A =/= C"
+  ],
+  "fcod": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "class F",
+    "class G",
+    "|- ( ph -> F : B --> C )",
+    "|- ( ph -> G : A --> B )",
+    "|- ( ph -> ( F o. G ) : A --> C )"
+  ],
+  "ltneii": [
+    "class A",
+    "class B",
+    "|- A e. RR",
+    "|- A < B",
+    "|- A =/= B"
+  ],
+  "lttri": [
+    "class A",
+    "class B",
+    "class C",
+    "|- A e. RR",
+    "|- B e. RR",
+    "|- C e. RR",
+    "|- ( ( A < B /\\ B < C ) -> A < C )"
+  ],
+  "mp2an": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "|- ph",
+    "|- ps",
+    "|- ( ( ph /\\ ps ) -> ch )",
+    "|- ch"
+  ],
+  "mulcan2d": [
+    "wff ph",
+    "class A",
+    "class B",
+    "class C",
+    "|- ( ph -> A e. CC )",
+    "|- ( ph -> B e. CC )",
+    "|- ( ph -> C e. CC )",
+    "|- ( ph -> C =/= 0 )",
+    "|- ( ph -> ( ( A x. C ) = ( B x. C ) <-> A = B ) )"
+  ],
+  "mulcld": [
+    "wff ph",
+    "class A",
+    "class B",
+    "|- ( ph -> A e. CC )",
+    "|- ( ph -> B e. CC )",
+    "|- ( ph -> ( A x. B ) e. CC )"
+  ],
+  "mullidi": [
+    "class A",
+    "|- A e. CC",
+    "|- ( 1 x. A ) = A"
+  ],
+  "mulridi": [
+    "class A",
+    "|- A e. CC",
+    "|- ( A x. 1 ) = A"
+  ],
+  "neg1cn": [
+    "|- -u 1 e. CC"
+  ],
+  "neg1lt0": [
+    "|- -u 1 < 0"
+  ],
+  "neg1mulneg1e1": [
+    "|- ( -u 1 x. -u 1 ) = 1"
+  ],
+  "renegcli": [
+    "class A",
+    "|- A e. RR",
+    "|- -u A e. RR"
+  ],
+  "syl3anc": [
+    "wff ph",
+    "wff ps",
+    "wff ch",
+    "wff th",
+    "wff ta",
+    "|- ( ph -> ps )",
+    "|- ( ph -> ch )",
+    "|- ( ph -> th )",
+    "|- ( ( ps /\\ ch /\\ th ) -> ta )",
+    "|- ( ph -> ta )"
+  ],
+  "wa": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph /\\ ps )"
+  ],
+  "wb": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph <-> ps )"
+  ],
+  "wbr": [
+    "class A",
+    "class B",
+    "class R",
+    "wff A R B"
+  ],
+  "wcel": [
+    "class A",
+    "class B",
+    "wff A e. B"
+  ],
+  "wceq": [
+    "class A",
+    "class B",
+    "wff A = B"
+  ],
+  "wf": [
+    "class A",
+    "class B",
+    "class F",
+    "wff F : A --> B"
+  ],
+  "wf1": [
+    "class A",
+    "class B",
+    "class F",
+    "wff F : A -1-1-> B"
+  ],
+  "wi": [
+    "wff ph",
+    "wff ps",
+    "wff ( ph -> ps )"
+  ],
+  "wne": [
+    "class A",
+    "class B",
+    "wff A =/= B"
+  ]
+}

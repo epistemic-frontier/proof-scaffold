@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping
@@ -23,9 +24,18 @@ from ._extraction import (
     normal,
     splice,
 )
-from ._patterns import Abstractor, Fragment, Site, mine
+from ._patterns import Abstractor, Column, Fragment, Shape, Site, align_roots, mine
 from .cost import CostIndex, Entry, Profile, _measure
 from .slice import Contract, Formula, fingerprint
+from ._scope_syntax import relevant
+from . import _orbit_mining, _lift_rules
+from .scopes import from_index
+from .observer_models import focus as observer_focus
+from .witness import Witness
+from .synchrony import find as find_synchrony
+from .rigidity import find as find_rigidity
+from ._rigidity_cuts import cuts as rigidity_cuts
+from ._factor_cut import SQUARE, factors
 
 
 def _family(frame: Contract) -> str:
@@ -153,12 +163,20 @@ def _price(
     shrink_bytes: bool,
     profile: Profile,
     counts: Mapping[str, int] | None,
+    *,
+    plain: bool = False,
 ) -> _Plan:
     """Rewrite each caller once. Enclosing matches consume nested ones naturally."""
     arity = len(part.frame.hypotheses)
-    encoded = min(
-        (encode(entries, part.frame, part.proof, mode) for mode in (False, True)),
-        key=lambda e: (e.operations, len(e.text)),
+    if plain and part.fresh:
+        raise Skip("new variable declarations")
+    encoded = (
+        encode(entries, part.frame, part.proof, False)
+        if plain
+        else min(
+            (encode(entries, part.frame, part.proof, mode) for mode in (False, True)),
+            key=lambda e: (e.operations, len(e.text)),
+        )
     )
     by_label: dict[str, dict[int, tuple[str, tuple[int, ...]]]] = defaultdict(dict)
     for row, (k, i) in enumerate(sites):
@@ -220,6 +238,8 @@ def _select(
     minimum: int,
     shrink: bool,
     priority: str,
+    *,
+    single_orbits: Collection[str] = (),
 ) -> list[_Plan]:
     """Greedily reserve whole callers and reprice overlapping proposals."""
     selected: list[_Plan] = []
@@ -227,7 +247,7 @@ def _select(
         eligible = [
             p
             for p in plans
-            if len(p.changes) >= minimum
+            if len(p.changes) >= (1 if p.fragment.name in single_orbits else minimum)
             and p.net > 0
             and (not shrink or p.byte_gain > 0)
         ]
@@ -298,10 +318,54 @@ def extract(
     priority: Literal["operations", "multiplicity"] = "operations",
     root: str | None = None,
     max_premise_uses: int | None = None,
+    witness: Witness | None = None,
+    align: bool = False,
+    infer_scopes: bool = False,
+    orbit_lemmas: bool = False,
+    lift_lemmas: bool = False,
+    normal_lemmas: str | None = None,
+    sync_lemmas: Literal["focused", "combined", "factor"] | None = None,
+    observer_lemmas: bool = False,
+    rigidity_lemmas: Literal["guided", "all"] | None = None,
 ) -> Extraction:
     """Propose a new database. Never mutate the input or add an axiom."""
-    if not 2 <= depth <= 12 or minimum < 2 or limit < 1 or budget < 1:
-        raise ValueError("depth must be 2..12, minimum >= 2, limit and budget positive")
+    if observer_lemmas and (
+        minimum != 1
+        or witness is not None
+        or infer_scopes
+        or orbit_lemmas
+        or lift_lemmas
+        or sync_lemmas is not None
+        or rigidity_lemmas is not None
+    ):
+        raise ValueError(
+            "observer cuts require minimum 1 and no competing witness analysis"
+        )
+    context_cuts = bool(rigidity_lemmas or observer_lemmas)
+    if rigidity_lemmas is not None and (
+        rigidity_lemmas not in ("guided", "all")
+        or root is None
+        or witness is not None
+        or infer_scopes
+        or orbit_lemmas
+        or lift_lemmas
+        or sync_lemmas is not None
+        or depth < 2
+        or minimum != 1
+    ):
+        raise ValueError(
+            "rigidity cuts require an endpoint, minimum 1 and no competing witness analysis"
+        )
+    factor_mode = sync_lemmas == "factor"
+    if (
+        not 2 <= depth <= 12
+        or (minimum < (1 if factor_mode or context_cuts else 2))
+        or limit < 1
+        or budget < 1
+    ):
+        raise ValueError(
+            "depth must be 2..12, minimum >= 2 (1 for factor, observer or rigidity cuts), limit and budget positive"
+        )
     if isinstance(only, str) or isinstance(protect, str):
         raise TypeError("expected a collection of labels")
     if priority not in ("operations", "multiplicity"):
@@ -310,10 +374,58 @@ def extract(
         type(max_premise_uses) is not int or max_premise_uses < 0
     ):
         raise ValueError("max_premise_uses must be a nonnegative integer")
-    reader = Collector(only, root=root)
+    if witness is not None:
+        if not witness.callers or witness.through is None:
+            raise ValueError("missing witness extraction binding")
+        if only is not None and not set(witness.callers) <= set(only):
+            raise ValueError("witness callers outside editable pool")
+        only = witness.callers
+        align = True
+    orbit_lemmas = orbit_lemmas or lift_lemmas
+    infer_scopes = infer_scopes or orbit_lemmas
+    if infer_scopes and (witness is not None or only is not None):
+        raise ValueError("inferred scopes cannot use --only or --witness")
+    if factor_mode and depth < 3:
+        raise ValueError("factor cuts require depth >= 3")
+    if sync_lemmas is not None:
+        if (
+            sync_lemmas not in ("focused", "combined", "factor")
+            or infer_scopes
+            or witness is not None
+        ):
+            raise ValueError("select one witness analysis")
+        align = True
+    if normal_lemmas is not None:
+        if not re.fullmatch(r"[A-Za-z][a-zA-Z0-9_-]{0,31}", normal_lemmas):
+            raise ValueError("invalid normal lemma prefix")
+        if orbit_lemmas:
+            raise ValueError("orbit mode forces compressed encoding")
+    reader = Collector(
+        only,
+        root=root,
+        retain=None
+        if lift_lemmas
+        else _orbit_mining.retain
+        if orbit_lemmas
+        else relevant
+        if infer_scopes
+        else None,
+    )
     before = CostIndex._checked(data, sha256, reader)
     if only is not None and (bad := set(only) - reader.graphs.keys()):
         raise ValueError(f"unknown or nonlogical proof targets: {sorted(bad)}")
+    if witness is not None:
+        witness.check(before.sha256, before.entries.keys())
+    discovery = from_index(before) if infer_scopes else None
+    orbit_pools = (
+        _orbit_mining.pools(before, discovery) if discovery and orbit_lemmas else {}
+    )
+    if discovery and lift_lemmas:
+        orbit_pools.update(_lift_rules.pools(before, discovery))
+    if discovery:
+        align = True
+        keep = {k for pool in (*discovery.pools, *orbit_pools.values()) for k in pool}
+        reader.graphs = {k: g for k, g in reader.graphs.items() if k in keep}
     frozen = _frozen(before, protect)
     counts = reader.expanded_calls() if root is not None else None
     layout = Layout.scan(data)
@@ -323,13 +435,106 @@ def extract(
         if k in layout.proofs and k not in frozen and (counts is None or k in counts)
     }
     del reader
+    sync_report: dict[str, object] = {}
+    focus: tuple[str, ...] = ()
+    if observer_lemmas:
+        scopes = from_index(before)
+        summary, sites_near = observer_focus(
+            scopes.bracket_choices, scopes.rigidity, before.entries
+        )
+        graphs = {k: g for k, g in graphs.items() if k in sites_near}
+        sync_report["observer"] = dict(**summary, pool=sorted(graphs))
+    if rigidity_lemmas and root is not None:
+        analysis = find_rigidity(
+            (k, e.contract) for k, e in before.entries.items() if e.proof_hash
+        )
+        corridor, candidates = analysis.corridor(before.entries, root)
+        focus = tuple(k for k in candidates if k in graphs)
+        sync_report["rigidity"] = dict(
+            analysis.describe(), **corridor, mode=rigidity_lemmas, pool=focus
+        )
+        if rigidity_lemmas == "guided":
+            graphs = {k: graphs[k] for k in focus}
+    if sync_lemmas:
+        detected = find_synchrony((k, before.entries[k].contract) for k in graphs)
+        focus = detected.neighborhood(before.entries, graphs)
+        sync_report = {
+            "synchrony": dict(detected.describe(), mode=sync_lemmas, pool=focus)
+        }
+        if sync_lemmas == "focused":
+            graphs = {k: graphs[k] for k in focus}
+    if normal_lemmas is not None and any(layout.proofs[k].compressed for k in graphs):
+        raise ValueError("restrict normal extraction to ordinary RPN proofs")
+    if orbit_lemmas:
+        # Use identical compressed encodings of the old DAG and the rewrite.
+        for label in graphs:
+            layout.proofs[label] = replace(layout.proofs[label], compressed=True)
     entries = before.entries
     seen = {
         _family(e.contract)
         for e in entries.values()
         if e.contract.conclusion[0] == "|-"
     }
-    groups = mine(graphs, entries, depth, minimum)
+    eligible = witness is None or witness.admits(witness.through)
+    # A group is an allowed diagonal, never the union of unrelated callers.
+    pools = discovery.pools if discovery else (tuple(graphs),)
+    groups = []
+    aligned = []
+    cuts = factors(graphs) if factor_mode else {}
+    ports: dict[tuple[Shape, Site], frozenset[Column]] = {}
+    if context_cuts:
+        proposals, oversized = rigidity_cuts(entries, graphs, depth, budget)
+        sync_report["oversized_proofs"] = oversized
+        for _, site, tree, columns in proposals:
+            groups.append((tree, [site]))
+            ports[tree, site] = columns
+    elif factor_mode:
+        if len(cuts) > 1:
+            groups.append((SQUARE, list(cuts)))
+        if minimum == 1:
+            groups.extend((SQUARE, [site]) for site in cuts)
+        sync_report["factor_sites"] = list(cuts)
+    elif eligible:
+        for pool in pools:
+            subset = {k: graphs[k] for k in pool if k in graphs}
+            if len(subset) < minimum:
+                continue
+            groups.extend(mine(subset, entries, depth, minimum))
+            if align:
+                aligned.extend(align_roots(subset, entries, depth, minimum))
+    mirrored = 0
+    if orbit_lemmas:
+        for role, pool in orbit_pools.items():
+            subset = {k: graphs[k] for k in pool if k in graphs}
+            if not subset:
+                continue
+            groups.extend(mine(subset, entries, depth, minimum))
+            if (
+                lift_lemmas
+                and role.startswith("reconstructed_disk_")
+                and len(subset) >= minimum
+            ):
+                aligned.extend(align_roots(subset, entries, depth, minimum))
+            if role == "coordinate_projections" and minimum == 2:
+                for k, g in subset.items():
+                    image = _orbit_mining.mirrors(g, entries)
+                    if not image:
+                        continue
+                    for shape, sites in mine({k: g}, entries, depth, 1):
+                        loc = {i for _, i in sites}
+                        paired = [
+                            site for site in sites if image.get(site[1], -1) in loc
+                        ]
+                        if len(paired) >= 2:
+                            groups.append((shape, paired))
+                            mirrored += 1
+    if aligned:
+        keys = {(shape, tuple(sites)) for shape, sites in aligned}
+        groups = aligned + [
+            (shape, sites)
+            for shape, sites in groups
+            if (shape, tuple(sites)) not in keys
+        ]
     if priority == "multiplicity":
         # Prefer often-expanded sites within the search budget. Stable ties
         # retain the original shape order. Price the exact live cuts below.
@@ -339,17 +544,73 @@ def extract(
             key=lambda group: -sum(weights[k] * demand[k][i] for k, i in group[1])
         )
         del demand
-    prefix = "px"
+    if sync_lemmas == "combined" and len(focus) >= minimum:
+        # At most a quarter of the budget follows the equations for a
+        # shared selector. Keep the ordinary ranking for the other slots.
+        targeted = {k: graphs[k] for k in focus}
+        boosted = align_roots(targeted, entries, depth, minimum) + mine(
+            targeted, entries, depth, minimum
+        )
+        known_sites = {
+            (shape, tuple(sites)) for shape, sites in groups[: budget - budget // 4]
+        }
+        extra: list[tuple[Shape, list[Site]]] = []
+        for shape, sites in boosted:
+            identity = (shape, tuple(sites))
+            if identity not in known_sites and len(extra) < budget // 4:
+                extra.append((shape, sites))
+                known_sites.add(identity)
+        cut = budget - len(extra)
+        leaders = groups[:cut]
+        leading_keys = {(shape, tuple(sites)) for shape, sites in leaders}
+        groups = (
+            leaders
+            + [
+                (shape, sites)
+                for shape, sites in extra
+                if (shape, tuple(sites)) not in leading_keys
+            ]
+            + [
+                (shape, sites)
+                for shape, sites in groups[cut:]
+                if (shape, tuple(sites)) not in known_sites
+            ]
+        )
+    prefix = normal_lemmas or "px"
     while any(t.startswith(prefix) for t in layout.occupied):
         prefix += "x"
     width = len(str(min(budget, len(groups))))
     controls: dict[str, Encoding] = {}
     plans: list[_Plan] = []
     skipped: Counter[str] = Counter()
+    if not eligible:
+        skipped["no common witness"] = 1
+
+    def required(sites: list[Site]) -> int:
+        if (
+            orbit_lemmas
+            and minimum == 2
+            and len(sites) > 1
+            and len({k for k, _ in sites}) == 1
+        ):
+            return 1
+        return minimum
+
     for j, (shape, sites) in enumerate(groups[:budget], 1):
         name = prefix + str(j).zfill(width)
         try:
-            frag = Abstractor(name, layout, entries, graphs, sites).build(shape)
+            frag = Abstractor(
+                name,
+                layout,
+                entries,
+                graphs,
+                sites,
+                syntax_cuts=ports[shape, sites[0]]
+                if context_cuts
+                else frozenset(zip(*(cuts[site] for site in sites), strict=True))
+                if factor_mode
+                else frozenset(),
+            ).build(shape)
             family = _family(frag.frame)
             if family in seen:
                 raise Skip("existing statement family")
@@ -370,8 +631,9 @@ def extract(
                 shrink_bytes,
                 profile,
                 counts,
+                plain=normal_lemmas is not None,
             )
-            if len(plan.changes) < minimum:
+            if len(plan.changes) < required(sites):
                 raise Skip("too few profitable callers")
             if plan.net <= 0:
                 raise Skip("definition cost")
@@ -380,7 +642,14 @@ def extract(
             plans.append(plan)
         except Skip as err:
             skipped[str(err)] += 1
-    selected = _select(plans, limit, minimum, shrink_bytes, priority)
+    selected = _select(
+        plans,
+        limit,
+        minimum,
+        shrink_bytes,
+        priority,
+        single_orbits={p.fragment.name for p in plans if len(p.changes) == 1},
+    )
     rewrites = [c for p in selected for c in p.changes]
     changed = {c.label for c in rewrites}
     added = {p.fragment.name for p in selected}
@@ -414,6 +683,19 @@ def extract(
         result,
         {
             "schema": "skfd.extract.v1",
+            **sync_report,
+            **({"aligned_patterns": len(aligned)} if align else {}),
+            **(
+                {"witness": {**witness.describe(), "snapshot_checked": True}}
+                if witness is not None
+                else {}
+            ),
+            **({"scopes": discovery.describe()} if discovery else {}),
+            **(
+                dict(orbit_pools=orbit_pools, mirrored_patterns=mirrored)
+                if orbit_lemmas
+                else {}
+            ),
             "before_sha256": before.sha256,
             "after_sha256": after.sha256,
             "eligible_proofs": len(graphs),
@@ -437,6 +719,11 @@ def extract(
             "mmverify": True,
             "knife": knife is not None,
             "constraints": {
+                **(
+                    {"normal_lemmas": normal_lemmas}
+                    if normal_lemmas is not None
+                    else {}
+                ),
                 "priority": priority,
                 "root": root,
                 "max_premise_uses": max_premise_uses,

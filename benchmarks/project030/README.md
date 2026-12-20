@@ -1,5 +1,13 @@
 # Project 030 cold-build control
 
+The separate [lemma discovery experiment](discovery/README.md) searches for
+intermediate rules and checks reuse on a second goal. It leaves the pinned
+cold-build control and its policies unchanged.
+
+The [first blind trial](blind/README.md) records a failed transfer, the
+independent agents' submissions and a comparison of two decompositions
+of a single verified proof.
+
 The target `minimp-syllsimp` derives `|- ( ( ( ph -> ps ) -> ch ) -> ( ps -> ch ) )` in 5,117 normal RPN steps. It directly uses `ax-mp`, `minimp`, `mp2`, `mp2b` and `wi`. The fixed candidate trace removes its final call to `mp2b`, then restores the original proof. Both verifiers must diagnose the rejected target and accept the original monolith.
 
 Run from the ProofScaffold checkout with two sibling clones available under a common directory. The runner reads the pinned Git objects, extracts them to fresh temporary directories and invokes the package driver at conformance level 1. No checkout of either input is modified. Use Python 3.12 or later for the benchmark.

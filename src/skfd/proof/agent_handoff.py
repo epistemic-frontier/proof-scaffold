@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -421,7 +422,20 @@ def run(args: argparse.Namespace) -> None:
         handoff.apply(response, commit=False)
         print(json.dumps({"target": response["target"], "status": "accepted_locally"}))
         return
-    out: Path = args.out
+    publish(
+        handoff,
+        args.knife,
+        args.out,
+        responses=(path.read_bytes() for path in args.responses)
+        if args.action == "integrate"
+        else None,
+    )
+
+
+def publish(
+    handoff: Handoff, knife: Path, out: Path, *, responses: Iterable[bytes] | None = None
+) -> None:
+    """Dispatch packets, or integrate the exact response bytes supplied by a host."""
     if out.exists() or out.is_symlink():
         raise ValueError(f"expected new output directory: {out}")
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -429,14 +443,13 @@ def run(args: argparse.Namespace) -> None:
         stage = Path(tmp) / "output"
         stage.mkdir()
         base_record = stage / "evidence" / "base-verification.json"
-        handoff.verify(args.knife, base_record)
-        if args.action == "dispatch":
+        handoff.verify(knife, base_record)
+        if responses is None:
             for target in handoff.order:
                 _write(stage / f"{target}.json", handoff.packet(target))
         else:
             replies: dict[str, tuple[dict[str, object], bytes]] = {}
-            for path in args.responses:
-                data = path.read_bytes()
+            for data in responses:
                 reply = _read(data, "skfd.agent-response.v1", "skfd.agent-response.v2")
                 target = _string(reply, "target")
                 if target in replies:
@@ -461,7 +474,7 @@ def run(args: argparse.Namespace) -> None:
                     }
                 )
             record = stage / "verification.json"
-            artifact = handoff.verify(args.knife, record, final=True)
+            artifact = handoff.verify(knife, record, final=True)
             (stage / "artifact.mm").write_bytes(artifact)
             _write(
                 stage / "handoff.json",

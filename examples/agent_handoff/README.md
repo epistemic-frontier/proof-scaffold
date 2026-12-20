@@ -32,6 +32,12 @@ Tool digests and the verification-record digest can vary across hosts.
 
 ## Live assignments
 
+For concurrent dispatch, retries and host attribution, use the
+[proof team runner](../agent_team/README.md) with this directory's
+`task.json`. A fresh proof can use `mp` followed by `mp2` for `mp3`.
+The recorded replay uses `mp2` followed by `mp`. Both orders can satisfy
+the same public contract and yield different artifact hashes.
+
 Give each worker the task path, the interpreter, its packet and a separate
 response path. The packet supplies the active environment, ordered contracts
 and original normal RPN proof. Copy its `response_template`, fill the

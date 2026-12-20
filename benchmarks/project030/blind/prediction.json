@@ -1,0 +1,36 @@
+{
+  "B": {
+    "countermodels_true_atoms": {
+      "1": [],
+      "2": [
+        "v",
+        "w",
+        "x",
+        "y"
+      ],
+      "3": [
+        "x"
+      ],
+      "4": [
+        "v",
+        "w",
+        "x"
+      ]
+    },
+    "plans": {
+      "automatic_plus_mp": 0,
+      "frozen_plus_mp": 0,
+      "full": 2,
+      "mp": 0,
+      "pilot_plus_mp": 0,
+      "remove_from_frozen": {
+        "h1": 0
+      }
+    },
+    "steps": [],
+    "tree": null
+  },
+  "B_sha256": "d9fd150075f9fe79fb5b54a42d5fcf633fa16fce6490ef62ad1904e2cf88355b",
+  "freeze_sha256": "2ab5c83a2148c0c023527ec77570fb5b33b38c742b312ff11c0c1a2c47acac47",
+  "proofs": null
+}

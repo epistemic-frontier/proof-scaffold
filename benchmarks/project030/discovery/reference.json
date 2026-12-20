@@ -1,0 +1,83 @@
+{
+  "artifact_sha256": "3af768daa5cb9e9412b2b93488ad48f50de30c650e8876c30259090a41fe6a61",
+  "callers": {
+    "diamond": {
+      "inline_labels": 79,
+      "modular_labels": 13,
+      "steps": [
+        "cut-xyKaSaa ( p -> ( r -> s ) )",
+        "cut-xySaa ( p -> s )"
+      ]
+    },
+    "relay": {
+      "inline_labels": 118,
+      "modular_labels": 18,
+      "steps": [
+        "cut-xyKaSaa ( p -> r )",
+        "cut-xyKaSaa ( p -> ( s -> t ) )",
+        "cut-xySaa ( p -> t )"
+      ]
+    }
+  },
+  "catalog": [
+    {
+      "frames": 1,
+      "limit": 0,
+      "plans": 0,
+      "terms": 1
+    },
+    {
+      "frames": 11,
+      "limit": 1,
+      "plans": 0,
+      "terms": 13
+    },
+    {
+      "frames": 98,
+      "limit": 2,
+      "plans": 1,
+      "terms": 133
+    }
+  ],
+  "catalog_sha256": "33ce8eca7d5424558fac8014929e9b95cc168877c9f845562fd2cae7a57154c1",
+  "frozen": [
+    {
+      "inputs": [
+        "( p -> q )",
+        "( q -> r )"
+      ],
+      "label": "cut-xyKaSaa",
+      "output": "( p -> r )",
+      "proof_labels": 40
+    },
+    {
+      "inputs": [
+        "( p -> q )",
+        "( p -> ( q -> r ) )"
+      ],
+      "label": "cut-xySaa",
+      "output": "( p -> r )",
+      "proof_labels": 26
+    }
+  ],
+  "plans_after_removing_one_frame": {
+    "cut-xyKaSaa": {
+      "diamond": 0,
+      "relay": 0
+    },
+    "cut-xySaa": {
+      "diamond": 0,
+      "relay": 0
+    }
+  },
+  "reuse_caller_sizes": [
+    18,
+    20
+  ],
+  "reuse_plans": 2,
+  "rpn_labels": {
+    "helper_bodies": 66,
+    "inline": 197,
+    "modular_including_helpers": 97
+  }
+}

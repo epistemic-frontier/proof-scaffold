@@ -148,6 +148,10 @@ For a task with a pinned database and digest, try this request.
 
 For worker replies and independent final review, see the [two-target replay and worker protocol](examples/agent_handoff/README.md). Dispatch and integration require the project's metamath-knife executable.
 
+## Coordinate a proof team
+
+Use the [three-author implication example](examples/agent_team/README.md) to replace two lemmas and their caller in parallel. The host can use its own workers or start separate Codex CLI sessions. Each author receives one verified contract. A coordinator checks the replies, retries rejected candidates within a budget and integrates the selected bytes in the task's commit order. The example includes a separate offline replay.
+
 ## Example: a tiny proof script
 
 ```python

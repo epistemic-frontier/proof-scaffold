@@ -1,0 +1,131 @@
+{
+  "A_inline_word": "23S@S@@1@",
+  "B_distinct_expanded_proofs": 1,
+  "B_full_plans": [
+    {
+      "B_inline_labels": 143,
+      "B_inline_word": "13K@S@@42S@@S@S@@",
+      "proofs": {
+        "caller_labels": {
+          "A": 16,
+          "B": 20
+        },
+        "helper_labels": 121,
+        "inline_labels": 208,
+        "inline_sha256": "0c26ed20e64863012dbc8e0a29a633946adf5f118446ea45de2d54b2738b24c2",
+        "modular_including_helpers": 157,
+        "modular_sha256": "aa1af7133d352f29baae53cd3aa345c27d05a02cd73a38f926533f08e3a53b79"
+      },
+      "steps": [
+        "cut-xyKaSaa ( ( v -> w ) -> v )",
+        "cut-xySaa ( v -> ( w -> z ) )",
+        "cut-xySaSaa ( ( v -> w ) -> z )"
+      ],
+      "tree": [
+        "cut-xySaSaa",
+        [
+          "cut-xyKaSaa",
+          1,
+          3
+        ],
+        [
+          "cut-xySaa",
+          4,
+          2
+        ]
+      ]
+    },
+    {
+      "B_inline_labels": 143,
+      "B_inline_word": "13K@S@@42S@@S@S@@",
+      "proofs": {
+        "caller_labels": {
+          "A": 16,
+          "B": 21
+        },
+        "helper_labels": 172,
+        "inline_labels": 208,
+        "inline_sha256": "0c26ed20e64863012dbc8e0a29a633946adf5f118446ea45de2d54b2738b24c2",
+        "modular_including_helpers": 209,
+        "modular_sha256": "d1eeda4bc424a92cb8adf61737a1d42ef864a6a9fead4b97e35e1e5aa7895301"
+      },
+      "steps": [
+        "cut-xyKaSaa ( ( v -> w ) -> v )",
+        "cut-xySaaSa ( ( v -> w ) -> ( v -> z ) )",
+        "cut-xySaa ( ( v -> w ) -> z )"
+      ],
+      "tree": [
+        "cut-xySaa",
+        [
+          "cut-xyKaSaa",
+          1,
+          3
+        ],
+        [
+          "cut-xySaaSa",
+          4,
+          2
+        ]
+      ]
+    }
+  ],
+  "B_full_without_each_rule": {
+    "cut-xyKaSaa": 0,
+    "cut-xySaSaa": 1,
+    "cut-xySaa": 0
+  },
+  "B_subsets_plus_mp": [
+    {
+      "plans": 0,
+      "rules": []
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xySaa"
+      ]
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xyKaSaa"
+      ]
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xySaSaa"
+      ]
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xySaa",
+        "cut-xyKaSaa"
+      ]
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xySaa",
+        "cut-xySaSaa"
+      ]
+    },
+    {
+      "plans": 0,
+      "rules": [
+        "cut-xyKaSaa",
+        "cut-xySaSaa"
+      ]
+    },
+    {
+      "plans": 1,
+      "rules": [
+        "cut-xySaa",
+        "cut-xyKaSaa",
+        "cut-xySaSaa"
+      ]
+    }
+  ],
+  "prediction_sha256": "ef26bfa9145d82c1a552cfe6fbb45f0fbe2fbf12d13c0d5d53e47ae624dd33c8"
+}

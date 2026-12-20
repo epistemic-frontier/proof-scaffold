@@ -1,0 +1,19 @@
+$( Caller interfaces only. No intermediate rules are supplied. $)
+$c wff |- ( -> ) $.
+$v a b c d e $.
+fa $f wff a $.
+fb $f wff b $.
+fc $f wff c $.
+fd $f wff d $.
+fe $f wff e $.
+${ left $e |- ( a -> b ) $.
+   right $e |- ( a -> c ) $.
+   combine $e |- ( b -> ( c -> d ) ) $.
+   diamond $a |- ( a -> d ) $.
+$}
+${ first $e |- ( a -> b ) $.
+   second $e |- ( b -> c ) $.
+   branch $e |- ( a -> d ) $.
+   join $e |- ( c -> ( d -> e ) ) $.
+   relay $a |- ( a -> e ) $.
+$}

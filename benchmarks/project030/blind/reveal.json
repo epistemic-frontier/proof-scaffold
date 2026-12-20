@@ -1,0 +1,11 @@
+{
+  "challenge_valid": true,
+  "diagnosis_sha256": "a776e9730bd7f55ce681cd3d2214a2c1e13d08b3808f036276ad27156631e4fc",
+  "identical_expansions": [
+    "alternative-1",
+    "alternative-2"
+  ],
+  "key_sha256": "00b49c247f6e97db87e7075d95c6490c1aeeffd1b2d359bcc87c53fd05dec04a",
+  "primary_outcome": "no_transfer",
+  "reference_sha256": "0c26ed20e64863012dbc8e0a29a633946adf5f118446ea45de2d54b2738b24c2"
+}

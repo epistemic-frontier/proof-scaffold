@@ -2,6 +2,29 @@
 
 Use the same ProofScaffold interpreter for dispatch, workers and integration. Set `TASK` to the manifest and `KNIFE` to the project's trusted metamath-knife executable. The manifest pins a self-contained normal-RPN seed, approved axiom frames, expected public export frames and assigned targets. Use `final_forbidden_dependencies` for a rule that the seed may use but the delivered proof must eliminate. The ordinary forbidden-dependency policy also applies to the seed and intermediate commits.
 
+## Request live authors
+
+When the user requests collaboration and the host provides workers, run the coordinator in the background. Choose a fresh output path and leave it absent before starting.
+
+```sh
+RUN="$(mktemp -d)/team"
+python -m skfd.proof.agent_team "$TASK" --knife "$KNIFE" --out "$RUN" --host --jobs 3 --attempts 2 --timeout 600
+```
+
+1. Watch stdout or `$RUN/events.jsonl`. For each `assigned` event, use its `target` and `request`. Launch a distinct author for each target. Give it the interpreter, the task, `$RUN/packets/$target.json`, the [worker instructions](worker.md) and the sole output path `$RUN/attempts/$request/response.json`. Keep other replies and replay fixtures out of the assignment.
+2. After the worker closes its reply, match the returned bytes to the worker's report. The **host** records the real worker identifier from its own tools. In a separate shell with the run path, request and worker ID set, acknowledge the file atomically.
+
+```sh
+job="$RUN/attempts/$request"
+printf '%s\n' "$worker_id" > "$job/worker.tmp" && mv "$job/worker.tmp" "$job/worker.id"
+```
+
+3. On a new request for the same target, return its diagnostic and previous candidate to the author. Use the new reply path. Accepted targets keep their selected bytes. The coordinator handles integration. Check for `verified` and review `final/team.json` alongside the handoff. The host controls the shared filesystem and attribution. Identifiers and hashes alone cannot prove independent authorship.
+
+With an authorized, configured Codex CLI, `--codex` launches a fresh read-only session per attempt and extracts its thread ID directly. This sends the packet and any retry context to the configured provider. Use the host mode when the parent already controls the worker pool. If either route fails, report the failure and keep any replay explicitly separate.
+
+## Dispatch files or replay saved responses
+
 ```sh
 RUN="$(mktemp -d)"
 mkdir "$RUN/responses"

@@ -1,0 +1,21 @@
+{
+  "base_sha256": "42c6698f75a148fca6fa37f7f46ec8fdf7aebb12f8c38e42b09287ee3922a2fc",
+  "packet_sha256": "f918db97475e03f49c2eb0001c11f80ead2615a6aa5765b1ea503ece81fbe09f",
+  "proof": [
+    "wp",
+    "wr",
+    "ws",
+    "diamond.2",
+    "wp",
+    "wq",
+    "wr",
+    "ws",
+    "wi",
+    "diamond.1",
+    "diamond.3",
+    "syl",
+    "mpd"
+  ],
+  "schema": "skfd.agent-response.v1",
+  "target": "diamond"
+}

@@ -1,5 +1,7 @@
 # Compare witness choices before sharing a proof
 
+For a blind search on existing ordinary proofs, start with [Witness search on existing proofs](optimize.md). Record the unchanged project cost first.
+
 ## Work through MCP
 
 Use the [tool list and artifact protocol](knowledge.md) on a pinned snapshot. Start with `witness_scopes` without arguments. For a custom tower use `witness` with JSON text in `spec`. Give the same text and the current `snapshot` to `proof_rank`, `proof_advise`, `proof_reuse` or `proof_extract` to keep that constraint in the search. Check all bindings when the input digest changes.

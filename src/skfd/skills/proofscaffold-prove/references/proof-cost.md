@@ -1,5 +1,7 @@
 # Choose a rule and check the effect on callers
 
+For a blind search on existing ordinary proofs, start with [Witness search on existing proofs](optimize.md). Record the unchanged project cost first.
+
 Agree on the metric first. A smaller stored proof may have the same expanded tree. A shallower proof at one input may be deeper for a different caller.
 
 | Question | Measure |

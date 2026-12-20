@@ -4,13 +4,15 @@
 
 第一阶段解决一个协作问题。人审阅某个定理、智能体寻找可用定理时，双方可以用同一份数据核对每条判断。一个进程读取一份固定快照，标签采用输出的 Metamath 名称，数字编号只在快照内有效。不同数据库分开建库。
 
-## 0.2.0 的证明工具
+## 0.2.1 的证明工具
 
-网页和 MCP 共享十项查询。另有十四项证明工具仅通过标准输入输出提供。每次调用都要提交 `index_info.snapshot`。新索引保存原始换行信息，旧索引在能恢复相同 SHA-256 时仍然可用。不能复原时须重新建立索引。客户端不能传入本地文件路径、验证器命令或 Python 工程。
+网页和 MCP 共享十项查询。另有十五项证明工具仅通过标准输入输出提供。每次调用都要提交 `index_info.snapshot`。新索引保存原始换行信息，旧索引在能恢复相同 SHA-256 时仍然可用。不能复原时须重新建立索引。客户端不能传入本地文件路径、验证器命令或 Python 工程。
+
+对普通证明，`skfd proof-cost optimize` 与 `proof_optimize` 使用[相同的搜索参数](../src/skfd/skills/proofscaffold-prove/references/optimize.md)。用 `only` 或 `prefix` 指定范围，二者必选其一。`lock` 只固定证明正文，`protect` 同时冻结其依赖闭包。默认的 `uniform` 检查会拒绝增加前提使用次数或引入新公理依赖的方案。用 `proof_diff` 复核变化，再独立验证候选合卷。
 
 复现[四十个目标的联合搜索](032-joint-witness-design.zh.md)时，先由 `witness_scopes` 发现候选，再把三条有序规则和相同的四个额外目标交给 `witness_design`。核对摘要和完整报告后，在原数据库副本末尾追加一次生成的证明。做引理抽取时，先用 `proof_extract` 取得候选合卷，再以它的摘要调用 `proof_diff` 检查旧声明和所有调用者。协作时，`proof_team` 生成任务包、检查回件并预演合卷。宿主负责实际分派和独立验收。
 
-运行 `python -m pytest --no-cov tests/feature/test_proof_mcp.py` 可重放协议、快照、合卷和安装检查。某个宿主完全未安装指南时只作提示。已经安装却有缺页或改动时，自检会以非零状态退出，并在 `skill_issues` 列出具体文件。
+运行 `python -m pytest --no-cov tests/feature/test_proof_mcp.py tests/feature/test_proof_optimize.py` 可重放协议、快照、合卷和安装检查。某个宿主完全未安装指南时只作提示。已经安装却有缺页或改动时，自检会以非零状态退出，并在 `skill_issues` 列出具体文件。
 
 ## 使用方法
 

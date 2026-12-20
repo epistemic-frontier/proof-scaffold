@@ -515,3 +515,33 @@ def test_packed_descriptor_uses_the_same_tree_as_checkout(tmp_path: Path) -> Non
     assert a.sha256 == b.sha256 and b.dependencies == ["db"]
     install(write(tmp_path / "db.mm", "$c T $. ax $a T $."))
     assert main(["verify", "proof-demo"]) == 0
+
+
+@pytest.mark.parametrize(
+    "required,mismatch",
+    [
+        ("0.2.0", False),
+        ("0.2.0+demo.1", False),
+        ("0.2.0+demo.2", True),
+        ("0.2.1", True),
+    ],
+)
+def test_public_pin_accepts_a_local_build_only_for_the_same_release(
+    required: str, mismatch: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skfd.interop.store import pin_differences
+
+    monkeypatch.setattr("skfd.__version__", "0.2.0+demo.1")
+    unit = Manifest(
+        "sample",
+        "main.mm",
+        "mm",
+        "sample",
+        [],
+        False,
+        "local:sample",
+        "local",
+        ["proof-scaffold==" + required],
+        "a" * 64,
+    )
+    assert bool(pin_differences(unit, [])) is mismatch

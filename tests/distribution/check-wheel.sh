@@ -20,6 +20,7 @@ uv pip check --python "$python"
 env/bin/skfd init-proof first_proof.py
 env/bin/skfd verify first_proof.py | tee first-proof.log
 env/bin/skfd skill show extract > extract.md
+env/bin/skfd skill show optimize > optimize.md
 env/bin/skfd skill show proof-cost > proof-cost.md
 env/bin/skfd skill show interop > interop.md
 env/bin/skfd skill show style > style.md
@@ -29,7 +30,7 @@ env/bin/skfd skill show coordinator > coordinator.md
 env/bin/skfd skill install
 env/bin/skfd skill install --host claude
 for host in .agents .claude; do
-  for topic in extract proof-cost knowledge interop style witness coordinator; do
+  for topic in extract optimize proof-cost knowledge interop style witness coordinator; do
     cmp "$topic.md" "$host/skills/proofscaffold-prove/references/$topic.md"
   done
 done
@@ -68,39 +69,70 @@ extract=(env/bin/skfd proof-cost extract sample.mm --sha256 "$digest" --only t1 
 "${extract[@]}" --protect control --knife "$knife" --output candidate.mm > extraction.json
 env/bin/skfd proof-cost diff sample.mm candidate.mm --sha256 "$digest" --guard --protect control > impact.json
 
-# Compare the installed stdio server with the independently checked CLI output.
+# Replay the two examples from the installed Skill through real stdio.
 env/bin/skfd index build sample.mm --sha256 "$digest" -o sample.sqlite > sample.json
+sed -n '/^```metamath$/,/^```$/ { /^```/!p; }' optimize.md > witness.mm
+env/bin/skfd index build witness.mm -o witness.sqlite > witness.json
 "$python" -I - <<'CHECK'
-import json
+import hashlib
 from importlib.metadata import version
-import subprocess
+import json
 from pathlib import Path
+import re
+import shlex
+import subprocess
 
-snapshot = json.loads(Path("sample.json").read_bytes())["snapshot"]
-requests = [
-    ("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name":"wheel", "version":"1"}}),
-    ("notifications/initialized", {}),
-    ("tools/list", {}),
-    ("tools/call", {"name":"proof_extract","arguments":{
-        "snapshot": snapshot, "only":["t1","t2","t3","t4"], "protect":["control"], "shrink_bytes":True
-    }}),
-]
-lines = []
-for i,(method,params) in enumerate(requests):
-    request = dict(jsonrpc="2.0",method=method,params=params)
-    if i != 1:
-        request["id"]=i
-    lines.append(json.dumps(request))
-out = subprocess.check_output(["env/bin/skfd","mcp","--index","sample.sqlite"],
-    input="\n".join(lines)+"\n",text=True,timeout=30)
-hello, listing, answer = [json.loads(line)["result"] for line in out.splitlines()]
-assert hello["serverInfo"]["version"]==version("proof-scaffold")
-assert {"proof_extract","witness_design","proof_team","witness_scopes"} <= {tool["name"] for tool in listing["tools"]}
-assert not answer["isError"]
-result = answer["structuredContent"]
-assert result["snapshot"]==snapshot
-assert result["artifact"]["text"].encode()==Path("candidate.mm").read_bytes()
+
+def call(index, name, arguments):
+    requests = [
+        ("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name":"wheel", "version":"1"}}),
+        ("notifications/initialized", {}),
+        ("tools/list", {}),
+        ("tools/call", {"name": name, "arguments": arguments}),
+    ]
+    lines = []
+    for i, (method, params) in enumerate(requests):
+        request = dict(jsonrpc="2.0", method=method, params=params)
+        if i != 1:
+            request["id"] = i
+        lines.append(json.dumps(request))
+    out = subprocess.check_output(["env/bin/skfd", "mcp", "--index", index],
+        input="\n".join(lines)+"\n", text=True, timeout=30)
+    hello, listing, answer = [json.loads(line)["result"] for line in out.splitlines()]
+    assert hello["serverInfo"]["version"] == version("proof-scaffold")
+    tools = {tool["name"] for tool in listing["tools"]}
+    documented = set(re.findall(r"^\| `([a-z_]+)` \|", Path("knowledge.md").read_text(), re.M))
+    assert tools == documented, tools ^ documented
+    assert not answer["isError"], answer
+    result = answer["structuredContent"]
+    assert result.pop("snapshot") == arguments["snapshot"]
+    return result
+
+
+result = call("sample.sqlite", "proof_extract", {
+    "snapshot": json.loads(Path("sample.json").read_bytes())["snapshot"],
+    "only": ["t1", "t2", "t3", "t4"], "protect": ["control"], "shrink_bytes": True,
+})
+assert result["artifact"]["text"].encode() == Path("candidate.mm").read_bytes()
+
+guide = Path("optimize.md").read_text()
+command = shlex.split(re.search(r"^skfd proof-cost optimize witness\.mm .*", guide, re.M)[0])
+assert command[:4] == ["skfd", "proof-cost", "optimize", "witness.mm"]
+report = json.loads(subprocess.check_output(["env/bin/skfd", *command[1:]], timeout=30))
+arguments = json.loads(re.search(r"```json\n(.*?)```", guide, re.S)[1])
+assert arguments["snapshot"] == "SNAPSHOT"
+arguments["snapshot"] = json.loads(Path("witness.json").read_bytes())["snapshot"]
+result = call("witness.sqlite", "proof_optimize", arguments)
+artifact = result.pop("artifact")
+assert result.pop("source_sha256") == report["before_sha256"]
+assert result == report
+assert result["selected"] == ["t1", "t2"] and result["helpers"] == ["join1"]
+assert result["operations_delta"] == -5 and result["inlined_to_selected"]
+candidate = Path("optimized.mm").read_bytes()
+assert artifact["text"].encode() == candidate
+assert artifact["sha256"] == result["after_sha256"] == hashlib.sha256(candidate).hexdigest()
 CHECK
+"$knife" --verify optimized.mm
 
 env/bin/skfd smoke --no-write
 "$python" -I -m skfd.proof.agent_handoff integrate "$fixture/task.json" \

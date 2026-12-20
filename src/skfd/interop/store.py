@@ -131,6 +131,13 @@ def pin_differences(unit: Manifest, units: list[Manifest]) -> list[str]:
         )
         if pin:
             actual = versions.get(normalized(pin[1]))
-            if actual and actual != pin[2]:
+            # A public == pin also matches a local build of that release.
+            # A requested local identifier remains significant. This check
+            # is independent of the exact proof payload digests.
+            if actual and "+" not in pin[2]:
+                selected: str | None = actual.partition("+")[0]
+            else:
+                selected = actual
+            if actual and selected != pin[2]:
                 differences.append(f"{unit.name} declares {item}, selected {actual}")
     return differences

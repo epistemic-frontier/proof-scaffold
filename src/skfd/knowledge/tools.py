@@ -29,6 +29,8 @@ CHOICES = {
     "mode": ["label", "statement", "wiki"],
 }
 BOUNDS = {
+    "max_sites": (0, 8),
+    "max_helpers": (0, 4096),
     "radius": (0, 50),
     "limit": (1, 50),
     "offset": (0, 2**31 - 1),
@@ -54,6 +56,7 @@ ARRAY_LIMITS = {
     "sketch": 65536,
     "only": 4096,
     "protect": 4096,
+    "lock": 4096,
     "labels": 256,
     "rules": 256,
     "work": 256,

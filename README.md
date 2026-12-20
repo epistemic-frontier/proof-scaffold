@@ -15,6 +15,13 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Changes in 0.2.1
+
+- Run `skfd proof-cost optimize` or call `proof_optimize` over stdio to search verified ordinary proofs without proposing rules or lemmas. Both use the same bounded search for typed witnesses, matching formulas, ordered premise proofs and shared helpers. The [worked example](src/skfd/skills/proofscaffold-prove/references/optimize.md) includes both calls.
+- Each plan pays for helper definitions and calls. The default `uniform` guard checks work, height, premise uses and axiom support, and replays affected callers. Use `proof_extract` for compressed proof bodies.
+- The [agent guide](src/skfd/skills/proofscaffold-prove/references/knowledge.md) covers all 25 MCP tools (10 index queries and 15 proof tools). Refresh existing Codex and Claude copies after reviewing local edits, restart the stdio server and run `skfd harness doctor --index PATH`.
+- Dependency diagnostics now accept local builds of a pinned public version while still checking explicit local identifiers and proof digests.
+
 ## Changes in 0.2.0
 
 - Use the [MCP proof tools](src/skfd/skills/proofscaffold-prove/references/knowledge.md) to trace premise use, compare and check rules, extract lemmas, compile witness studies, audit a handoff or retrieve verified candidates. For the [joint search](projects/032-joint-witness-design.en.md), use `witness_design` with the same obligations as the CLI.
@@ -41,7 +48,7 @@ On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
 3.11–3.15, the optional companion wheel installs alongside the core package:
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.2.0'
+python -m pip install 'proof-scaffold[native]==0.2.1'
 ```
 
 From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
@@ -133,6 +140,8 @@ For paired maps and joint subsequences, try `skfd proof-cost sync-study DB` and 
 For conditional uniqueness rules and finite observations, run `skfd proof-cost rigidity-study DB`. Compare `--rigidity-lemmas guided` and `all` on the same endpoint. See [the rigidity experiment](projects/032-rigidity.en.md) ([中文](projects/032-rigidity.zh.md)).
 
 For six-point bracket products, inspect `bracket_charts` in `skfd proof-cost scope DB` or `witness_scopes`. See the [Pascal experiment](projects/032-brackets.en.md) ([中文](projects/032-brackets.zh.md)) for the chart search and the cost of reversing an equality chain.
+
+For a checked ordinary project with no proposed rules, run `skfd proof-cost optimize DB --prefix PROJECT --endpoint END` or call `proof_optimize` on a pinned MCP snapshot. The [search protocol](src/skfd/skills/proofscaffold-prove/references/optimize.md) covers hidden arguments, actual ordered premises, shared cuts, whole-database replay and the limits of the search.
 
 To choose witness coordinates, equivalent expressions, minimal supports and shared derivations together, run `skfd proof-cost design-study DB --source RULE1 RULE2 --cuts patterns --certificate`. See [joint selection](projects/032-joint-witness-design.en.md) ([中文](projects/032-joint-witness-design.zh.md)).
 
@@ -368,7 +377,7 @@ skfd serve --index target/set.sqlite --port 8000
 
 Open [the browser](http://127.0.0.1:8000/). Configure the MCP host to run
 `skfd mcp --index /absolute/path/to/target/set.sqlite` over stdio.
-Both readers share ten queries and report the snapshot ID. The stdio server also provides fourteen proof tools.
+Both readers share ten queries and report the snapshot ID. The stdio server also provides fifteen proof tools.
 The browser shows actual dependencies and class implications separately.
 Inspect all hypotheses and disjoint-variable conditions before using a suggested law.
 

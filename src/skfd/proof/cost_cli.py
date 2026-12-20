@@ -206,6 +206,53 @@ def register(parser: argparse.ArgumentParser) -> None:
         "--mesh", type=int, default=100, help="endpoint grid denominator (1..100)"
     )
     scope.set_defaults(func=_scope)
+    opt = sub.add_parser(
+        "optimize",
+        help="Discover typed witness alternatives and price shared cuts in ordinary project proofs",
+    )
+    opt.add_argument("database", type=Path)
+    edits = opt.add_mutually_exclusive_group(required=True)
+    edits.add_argument("--only", nargs="+", help="explicit project proofs")
+    edits.add_argument("--prefix", help="project proof label prefix")
+    opt.add_argument("--endpoint", help="report live project cost from this endpoint")
+    opt.add_argument(
+        "--protect",
+        nargs="+",
+        default=[],
+        help="freeze proofs and their dependency closures",
+    )
+    opt.add_argument(
+        "--lock",
+        nargs="+",
+        default=[],
+        help="preserve these project proof bodies without freezing their dependencies",
+    )
+    opt.add_argument("--sha256")
+    opt.add_argument("--sharing", choices=("none", "logic", "all"), default="logic")
+    opt.add_argument(
+        "--guard",
+        choices=("uniform", "storage"),
+        default="uniform",
+        help="storage permits reported profile regressions",
+    )
+    opt.add_argument(
+        "--max-sites",
+        type=int,
+        default=4,
+        help="number of callers with alternative coordinates (0..8)",
+    )
+    opt.add_argument(
+        "--max-helpers",
+        type=int,
+        default=50,
+        help="cap on fresh helper proofs (0..4096)",
+    )
+    opt.add_argument("--helper-prefix", default="skopt")
+    opt.add_argument(
+        "--output", type=Path, help="write the verified candidate to a fresh file"
+    )
+    opt.set_defaults(func=_optimize)
+
     x = sub.add_parser(
         "extract", help="Mine repeated open proofs and check a candidate monolith"
     )
@@ -544,6 +591,36 @@ def _scope(args: argparse.Namespace) -> int:
         print(json.dumps(from_index(idx, args.mesh).describe(), sort_keys=True))
     finally:
         mmverify.verbosity = saved
+    return 0
+
+
+def _optimize(args: argparse.Namespace) -> int:
+    from skfd.verifier import mmverify
+    from .optimize import optimize
+
+    saved = mmverify.verbosity
+    try:
+        mmverify.verbosity = 0
+        result = optimize(
+            args.database.read_bytes(),
+            sha256=args.sha256,
+            only=args.only,
+            prefix=args.prefix,
+            endpoint=args.endpoint,
+            protect=args.protect,
+            lock=args.lock,
+            sharing=args.sharing,
+            max_sites=args.max_sites,
+            max_helpers=args.max_helpers,
+            guard=args.guard,
+            helper_prefix=args.helper_prefix,
+        )
+    finally:
+        mmverify.verbosity = saved
+    if args.output is not None:
+        with args.output.open("xb") as f:
+            f.write(result.data)
+    print(json.dumps(result.report, sort_keys=True))
     return 0
 
 

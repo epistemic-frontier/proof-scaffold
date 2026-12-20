@@ -34,6 +34,7 @@ PROOF_NAMES = (
     "proof_reuse",
     "proof_check",
     "proof_extract",
+    "proof_optimize",
     "proof_diff",
     "observer_cover",
     "witness_study",
@@ -342,6 +343,38 @@ class ProofQueries:
             sync_lemmas=sync_lemmas,
             rigidity_lemmas=rigidity_lemmas,
             observer_lemmas=observer_lemmas,
+        )
+        return {**result.report, "artifact": self._save(result.data, "database.mm")}
+
+    def proof_optimize(
+        self,
+        only: list[str] | None = None,
+        prefix: str | None = None,
+        endpoint: str | None = None,
+        protect: list[str] | None = None,
+        lock: list[str] | None = None,
+        sharing: Literal["none", "logic", "all"] = "logic",
+        max_sites: int = 4,
+        max_helpers: int = 50,
+        guard: Literal["uniform", "storage"] = "uniform",
+        helper_prefix: str = "skopt",
+    ) -> Result:
+        """Discover hidden witnesses and ordered supports in ordinary proofs. Supply only or a project prefix. Reprice shared lemmas per plan and replay every caller."""
+        from skfd.proof.optimize import optimize
+
+        result = optimize(
+            self.data,
+            sha256=self.digest,
+            only=only,
+            prefix=prefix,
+            endpoint=endpoint,
+            protect=protect or (),
+            lock=lock or (),
+            sharing=sharing,
+            max_sites=max_sites,
+            max_helpers=max_helpers,
+            guard=guard,
+            helper_prefix=helper_prefix,
         )
         return {**result.report, "artifact": self._save(result.data, "database.mm")}
 

@@ -1,5 +1,7 @@
 # Extract a lemma from repeated proof steps
 
+For a blind search on existing ordinary proofs, start with [Witness search on existing proofs](optimize.md). Record the unchanged project cost first.
+
 Use this workflow when several existing proofs share reasoning and the task allows new proved declarations. For a single target, try [reuse](proof-cost.md) first. A worker assigned one proof or window can report a pattern to its coordinator. A new `$p` declaration belongs in a separate database proposal.
 
 ## Preview the change

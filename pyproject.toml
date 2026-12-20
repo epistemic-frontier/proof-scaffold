@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "proof-scaffold"
-version = "0.2.0"
+version = "0.2.1"
 description = "A layered, sanity-checked scaffold for building modular Metamath artifacts."
 readme = "README.md"
 license = "GPL-2.0-only"
@@ -35,7 +35,7 @@ skfd = "skfd.cli:main"
 
 [project.optional-dependencies]
 style = ["ruff>=0.5.7"]
-native = ["proof-scaffold-native==0.2.0"]
+native = ["proof-scaffold-native==0.2.1"]
 dev = [
   "mypy>=1.8",
   "pytest>=8.0",

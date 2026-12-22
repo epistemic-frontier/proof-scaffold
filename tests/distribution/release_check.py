@@ -13,6 +13,17 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def requested_tag(marker: Path) -> str:
+    lines = [
+        line
+        for line in marker.read_text(encoding="utf-8").splitlines()
+        if line and not line.startswith("#")
+    ]
+    if len(lines) != 1:
+        raise ValueError("Expected exactly one release tag")
+    return lines[0]
+
+
 def version(root: Path) -> str:
     native = root / "benchmarks/project030/native"
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))[
@@ -94,13 +105,16 @@ def check_set(directory: Path, release: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag")
+    request = parser.add_mutually_exclusive_group()
+    request.add_argument("--tag")
+    request.add_argument("--request", type=Path)
     parser.add_argument("--native-dir", type=Path)
     parser.add_argument("--dist", type=Path)
     args = parser.parse_args()
     v = version(ROOT)
-    if args.tag is not None and args.tag != f"v{v}":
-        parser.error(f"Expected v{v}, got {args.tag!r}")
+    tag = requested_tag(args.request) if args.request else args.tag
+    if tag is not None and tag != f"v{v}":
+        parser.error(f"Expected v{v}, got {tag!r}")
     if args.native_dir:
         check_native(args.native_dir, v)
     if args.dist:

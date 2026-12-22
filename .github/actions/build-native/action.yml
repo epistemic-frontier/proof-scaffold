@@ -11,7 +11,8 @@ runs:
       run: |
         set -euo pipefail
         tools=(--with maturin==1.17.0)
-        flags=()
+        # Under Bash 3.2 on macOS, nounset rejects even a declared empty array.
+        flags=(--release --locked)
         case "$RUNNER_OS/$RUNNER_ARCH" in
           Linux/X64)
             # Maturin --zig uses cargo-zigbuild to target glibc 2.17.
@@ -23,6 +24,6 @@ runs:
           *) echo "Unsupported builder $RUNNER_OS/$RUNNER_ARCH" >&2; exit 1 ;;
         esac
         uv run --no-project --isolated --python 3.11 "${tools[@]}" \
-          maturin build --release --locked "${flags[@]}" \
+          maturin build "${flags[@]}" \
           --manifest-path benchmarks/project030/native/Cargo.toml --interpreter python --out dist
         uv run --no-project --python 3.11 python tests/distribution/release_check.py --native-dir dist

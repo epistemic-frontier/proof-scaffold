@@ -3,6 +3,8 @@
 pub mod frontend;
 mod lexer;
 mod rows;
+#[cfg(feature = "unit")]
+pub mod unit;
 use rows::Rows;
 mod output;
 mod parse;
@@ -266,6 +268,8 @@ mod binding {
         register_review(m)?;
         #[cfg(feature = "frontend")]
         crate::frontend::bridge::register(m)?;
+        #[cfg(feature = "unit")]
+        crate::unit::bridge::register(m)?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

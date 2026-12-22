@@ -83,46 +83,63 @@ impl State<'_> {
     }
 
     fn frame(&self, expr: &[Symbol]) -> Contract {
-        let mut hyps = self.essentials.clone();
-        let mut vars: Vec<_> = expr
-            .iter()
-            .chain(
-                self.essentials
-                    .iter()
-                    .flat_map(|&i| &self.facts.hypotheses[i].formula),
-            )
-            .filter(|id| self.floats.contains_key(*id))
-            .copied()
-            .collect();
-        vars.sort_unstable();
-        vars.dedup();
-        for var in &vars {
-            hyps.extend(&self.floats[var]);
-        }
-        // IDs follow source order, including interleaved $f and $e hypotheses.
-        hyps.sort_unstable();
-        let mut pairs = Vec::new();
-        for group in self.scopes.iter().flat_map(|s| &s.groups) {
-            let projected: Vec<_> = group
+        ordered_frame(
+            expr,
+            &self.essentials,
+            &self.floats,
+            |i| &self.facts.hypotheses[i].formula,
+            self.scopes
                 .iter()
-                .copied()
-                .filter(|x| vars.binary_search(x).is_ok())
-                .collect();
-            for (i, &a) in projected.iter().enumerate() {
-                for &b in &projected[i + 1..] {
-                    pairs.push((a, b));
-                }
+                .flat_map(|s| s.groups.iter().map(Vec::as_slice)),
+            |id| self.facts.names.text(id),
+        )
+    }
+}
+
+/// Both the resident review and ordered units supply declaration-order rows.
+/// Active groups must already be sorted by the same key used to order pairs.
+pub(crate) fn ordered_frame<'a, K: Ord>(
+    expr: &[Symbol],
+    essentials: &[Row],
+    floats: &HashMap<Symbol, Vec<Row>>,
+    formula: impl Fn(Row) -> &'a [Symbol],
+    groups: impl Iterator<Item = &'a [Symbol]>,
+    key: impl Fn(Symbol) -> K,
+) -> Contract {
+    let mut hyps = essentials.to_vec();
+    let mut vars: Vec<_> = expr
+        .iter()
+        .chain(essentials.iter().flat_map(|&i| formula(i)))
+        .filter(|id| floats.contains_key(*id))
+        .copied()
+        .collect();
+    vars.sort_unstable();
+    vars.dedup();
+    for var in &vars {
+        hyps.extend(&floats[var]);
+    }
+    // IDs follow source order, including interleaved $f and $e hypotheses.
+    hyps.sort_unstable();
+    let mut pairs = Vec::new();
+    for group in groups {
+        let projected: Vec<_> = group
+            .iter()
+            .copied()
+            .filter(|x| vars.binary_search(x).is_ok())
+            .collect();
+        for (i, &a) in projected.iter().enumerate() {
+            for &b in &projected[i + 1..] {
+                pairs.push((a, b));
             }
         }
-        let n = &self.facts.names;
-        pairs.sort_unstable_by_key(|&(x, y)| (n.text(x), n.text(y)));
-        pairs.dedup();
-        hyps.shrink_to_fit();
-        pairs.shrink_to_fit();
-        Contract {
-            hypotheses: hyps,
-            disjoint: pairs,
-        }
+    }
+    pairs.sort_unstable_by_key(|&(x, y)| (key(x), key(y)));
+    pairs.dedup();
+    hyps.shrink_to_fit();
+    pairs.shrink_to_fit();
+    Contract {
+        hypotheses: hyps,
+        disjoint: pairs,
     }
 }
 

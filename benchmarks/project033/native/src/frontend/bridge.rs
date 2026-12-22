@@ -220,7 +220,7 @@ fn visible_prefix(raw: &[u8]) -> PyResult<usize> {
     })
 }
 
-fn traverse(
+pub(crate) fn traverse(
     raw: Vec<u8>,
     policy: Py<PyAny>,
     sink: impl FnMut(usize, Event<'_>),

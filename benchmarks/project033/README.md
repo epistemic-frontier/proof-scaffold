@@ -2036,3 +2036,63 @@ workers' source mappings in `/proc/self/smaps`. The private control dirties
 one byte per page without changing its value. Compare the output plan
 digest with the first command and keep page accounting separate from
 process RSS, proof state, cold startup and the verification workflow.
+
+## R23 ordered units and shared sessions
+
+[Decision and measurements](../../projects/033-unit-ir.en.md) · [中文](../../projects/033-unit-ir.zh.md)
+
+Start in the repository root with the R22 tools and `corpus` above. Build the
+private wheel with `unit,python`. The `unit` feature includes `frontend`. Extract the new
+wheel ahead of any previous research wheel of the same version. Leave
+the released `proof_scaffold_native` installed.
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features unit
+cargo build --locked --release --manifest-path "$manifest" --features unit --bins
+maturin build --locked --release --manifest-path "$manifest" --features unit,python -i "$(command -v python)" --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline-*.whl "$out/module"
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_R22_STRICT=1 SKFD_R23_STRICT=1 PYTHONHASHSEED=7
+python -m pytest -q -o addopts= tests/feature/test_unit_ir.py tests/feature/test_mm_frontend.py
+python "$bench/unit_bench.py" "$corpus"
+python "$bench/unit_bench.py" "$corpus" --task project
+```
+
+The audit reads three fixed monoliths and an include closure. It compares
+every row and computes v1 anchors with the existing Python serializer.
+The projection runs through the R22 consumer that shares the Rust frame
+algorithm with R23. Keep these checks separate from measurements.
+
+On Linux with memfd seals, readable `smaps` and writable self `clear_refs`,
+run each command separately. The allocator setting records the glibc control
+used for the two image histories and worker runs. These results depend on
+the platform, allocator and workload.
+
+```sh
+bin="${CARGO_TARGET_DIR:-$bench/native/target}/release"
+export GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+for series in edit controls; do
+    python "$bench/unit_controls.py" "$bin/resident" "$corpus" "$series"
+done
+python "$bench/memory_bench.py" "$bin/resident" "$bin/resident" "$corpus" --task facts
+for n in 2 1; do
+    python "$bench/unit_bench.py" "$corpus" --task history --rounds 16 --capacity "$n"
+done
+python -m benchmarks.project033.mm_frontend.unit_workers "$corpus/set.mm"
+```
+
+The eleven controls compare the full binary, the resident and PyO3 in
+sequence. They compare status and report bytes and check the two binaries’
+fact digests. The facts-only mode uses the current resident binary for the R20 path.
+For each IR capacity compare all 33 image digests and the reuse bits, then
+summarize the 31 requests after the first two builds. The worker experiment
+compares independent and shared session factories **on the same mapping**.
+Each vector gives first session, 256 more on that target, 256 forks of one
+attempt and 255 further targets, in that order. The values are per operation.
+With `trace=false` use the median of three workers' private page deltas outside
+the mapping. With `trace=true` one worker reports retained Python allocations.
+Do not add those two measurements. `pss_kib` covers the mapped image alone.

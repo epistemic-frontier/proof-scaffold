@@ -11,10 +11,11 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from skfd.analysis.source import Library, Source, read_library
+from skfd.lint import Plan, Report, plan
 from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
-from .review import Provider, Report, Review
 from .store import Manifest, locate
 
 
@@ -36,7 +37,11 @@ class Analysis:
     review: bool = False
     review_targets: tuple[str, ...] = ()
     reports: list[Report] = field(default_factory=list)
-    providers: dict[str, Provider] = field(default_factory=dict)
+    providers: dict[str, Library] = field(default_factory=dict)
+    review_rules: tuple[str, ...] = ()
+
+    def review_plan(self) -> Plan:
+        return plan(select=self.review_rules, targets=self.review_targets)
 
     def imported(self, name: str, expected: str | None) -> set[str] | None:
         directory = locate(self.root, name)
@@ -45,29 +50,27 @@ class Analysis:
         m = Manifest.read(directory)
         if expected and expected != m.sha256:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
+        base = directory / "files"
+        if self.review and name not in self.providers:
+            lib = read_library(directory, m, self.review_plan().requires)
+            self.providers[name] = lib
+            if m.language == "mm":
+                self.exports[base] = set(lib.assertions).union(
+                    h.label for h in lib.ambient
+                )
         if m.language != "mm":
-            if self.review:
-                self.providers[name] = Provider(m)
             # Discovering Python exports requires executing the builder.
             return None
-        base = directory / "files"
         if base not in self.exports:
             labels: set[str] = set()
             depth = 0
-            provider = Provider(m) if self.review else None
-            for src, line, label, op, body in iter_statements(
-                base / m.entry,
-                IncludeGraph(base),
-                on_comment=provider.boxes.comment if provider else None,
+            for _, _, label, op, _ in iter_statements(
+                base / m.entry, IncludeGraph(base)
             ):
-                if provider:
-                    provider.observe(src, line, label, op, body)
                 if op in ("$p", "$a") or (m.foundation and not depth and op == "$f"):
                     labels.add(label)
                 depth += int(op == "${") - int(op == "$}")
             self.exports[base] = labels
-            if provider:
-                self.providers[name] = provider
         return self.exports[base]
 
     def metamath(
@@ -89,12 +92,16 @@ class Analysis:
                 else:
                     known.update(labels)
                     known.update(f"{name}::{label}" for label in labels)
-        review = None
         before = len(self.issues)
-        if lint and self.review:
-            review = Review(
-                path, {k: self.providers[k] for k in imports}, self.review_targets
-            )
+        selection = self.review_plan() if lint and self.review else None
+        collector = (
+            Source(path, {k: self.providers[k] for k in imports}, selection.requires)
+            if selection
+            else None
+        )
+        statements = (
+            collector.statements(graph) if collector else iter_statements(path, graph)
+        )
         declared: set[str] = set()
         active: set[str] = set()
         scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
@@ -104,14 +111,7 @@ class Analysis:
             self.issues.append(Issue(str(current), number, code, message))
 
         try:
-            for current, number, label, op, body in iter_statements(
-                path,
-                graph,
-                describe=review.describe if review else None,
-                on_comment=review.uses.boxes.comment if review else None,
-            ):
-                if review:
-                    review.observe(current, number, label, op, body)
+            for current, number, label, op, body in statements:
                 if op == "${":
                     scopes.append((current, number, set()))
                     continue
@@ -181,8 +181,8 @@ class Analysis:
             if graph.active:
                 current = graph.active[-1]
             error("MM001", str(exc))
-        if review and len(self.issues) == before:
-            self.reports.append(review.finish())
+        if selection and collector and len(self.issues) == before:
+            self.reports.append(selection.run(collector.snapshot()))
         self.files.update(graph.seen)
 
     def python(self, path: Path, imports: list[str] | None) -> None:

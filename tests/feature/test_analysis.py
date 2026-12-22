@@ -5,7 +5,6 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-
 from skfd.analysis import Fact, Queries, Unavailable, analyze
 from skfd.analysis.source import Source
 from skfd.core.lir import Theorem
@@ -128,3 +127,54 @@ def test_explicit_query_capabilities_and_no_partial_snapshot(tmp_path: Path) -> 
     list(stream)
     with pytest.raises(RuntimeError, match="only once"):
         list(source.statements(IncludeGraph(tmp_path)))
+
+
+def test_rules_plan_only_requested_relations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json
+
+    from skfd.cli import main
+    from skfd.lint import RULES, plan
+
+    src = tmp_path / "local.mm"
+    src.write_text("$c T $. ax $a T $. $( Unclosed ` $) g $p T $= ( ax ) B $.")
+    assert [r.code for r in RULES] == [f"RV{i:03d}" for i in range(1, 9)]
+    docs = plan(select=["RV001", "RV002"])
+    assert docs.requires == {Fact.DESCRIPTIONS}
+    assert Fact.MATCHES not in plan(select=["RV006"]).requires
+    assert Fact.REFERENCES not in plan().requires
+    with pytest.raises(ValueError, match="Unknown review rule"):
+        plan(select=["UNKNOWN"])
+    with pytest.raises(ValueError, match="review-target"):
+        plan(select=["RV008"])
+
+    def unexpected(*args: object) -> None:
+        raise AssertionError("A comment-only rule decoded a proof")
+
+    monkeypatch.setattr("skfd.analysis.source.named_steps", unexpected)
+    snapshot = analyze(src, requested=docs.requires)
+    findings = docs.run(snapshot).findings
+    assert [f.code for f in findings] == ["RV001", "RV002"]
+    unavailable = plan(select=["RV004", "RV006"]).run(snapshot)
+    assert not unavailable.findings and set(unavailable.skipped) == {"RV004", "RV006"}
+    assert main(["lint", "--review-rule", "RV002", "--json", str(src)]) == 0
+    review = json.loads(capsys.readouterr().out)["review"][0]
+    assert [f["code"] for f in review["findings"]] == ["RV002"]
+    assert not review["skipped"]
+
+
+def test_regular_caller_can_supply_a_trusted_check(tmp_path: Path) -> None:
+    from skfd.lint import Context, Plan, Rule
+
+    src = tmp_path / "test.mm"
+    src.write_text("$c T $. ax $a T $. a $p T $= ax $.")
+
+    def custom(ctx: Context) -> None:
+        for site in ctx.theorems():
+            if ctx.facts.direct_calls(site.site.label).get("ax"):
+                ctx.emit(site.site, "Uses ax")
+
+    selection = Plan((Rule("example", "example", (Fact.CALLS,), custom),))
+    report = selection.run(analyze(src, requested=selection.requires))
+    assert [(f.code, f.label) for f in report.findings] == [("example", "a")]

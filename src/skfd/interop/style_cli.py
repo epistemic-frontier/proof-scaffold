@@ -10,9 +10,10 @@ from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
+from skfd.lint import RULES, Report
+from skfd.lint.model import Finding
+
 from .project import read_project
-from .review import Report
-from .review_proofs import Finding
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -125,7 +126,7 @@ def _print_review(report: Report) -> None:
             print(
                 f"  Outside these proofs, {uncalled} assertions have no local caller."
             )
-    if report.imports and "RV004" not in report.skipped:
+    if report.compared_imports and "RV004" not in report.skipped:
         print(
             "  RV004 compares local proofs and these imports: "
             + (", ".join(report.compared_imports) or "(none)")
@@ -150,9 +151,11 @@ def _print_review(report: Report) -> None:
 
 def _run(args: argparse.Namespace) -> int:
     targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
+    rules = tuple(args.review_rule) if args.cmd == "lint" else ()
     a = Analysis(
         (args.root or Path.cwd()).resolve(),
-        review=args.cmd == "lint" and (args.review or bool(targets)),
+        review=args.cmd == "lint" and (args.review or bool(targets) or bool(rules)),
+        review_rules=rules,
         review_targets=targets,
     )
     for target in args.sources or ["."]:
@@ -254,6 +257,14 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         default=[],
         metavar="LABEL",
         help="Include local proof closure and caller evidence for a local $p (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--review-rule",
+        action="append",
+        default=[],
+        metavar="CODE",
+        choices=[r.code for r in RULES],
+        help="Select a built-in review rule (repeatable, implies --review)",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

@@ -53,7 +53,7 @@ class _Boxes:
     def declare(self, site: Site, op: str, body: list[str]) -> None:
         if not self.owner:
             return
-        if op in ("$a", "$p"):
+        if op in ("$a", "$p", "$e"):
             self.labels[site.label] = Origin(self.owner, site)
         elif op == "$c":
             for name in body:

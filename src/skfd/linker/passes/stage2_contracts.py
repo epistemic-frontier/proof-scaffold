@@ -12,9 +12,9 @@ from skfd.core.lir import (
     ScopeExit,
     Theorem,
 )
+from skfd.core.proof_steps import named_steps
 from skfd.core.symbols import SymbolDef, SymbolId
 from skfd.core.unit import ProofUnitIR
-from skfd.core.proof_steps import named_steps
 
 
 @dataclass(frozen=True)

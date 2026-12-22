@@ -1,9 +1,10 @@
-"""Discardable, per-proof analysis data. Never read by proof verification."""
+"""Discardable block and proof analysis data. Never read by proof verification."""
 
 from __future__ import annotations
 
 import sqlite3
 import struct
+import zlib
 from collections import Counter
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -11,6 +12,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
+from typing import Literal
 
 from skfd.core.proof_steps import named_steps
 
@@ -18,6 +20,10 @@ from skfd.core.proof_steps import named_steps
 _DATABASE = "skfd-slots-v1.sqlite3"
 _LIMIT = 65536
 _MAX_RECORD = 256 * 1024
+_MAX_BLOCK = 2 * 1024 * 1024
+_BLOCK_BUDGET = 128 * 1024 * 1024
+_FRAME_BUDGET = 64 * 1024 * 1024
+_GRAPH_BUDGET = 32 * 1024 * 1024
 
 
 @dataclass
@@ -29,6 +35,39 @@ class CacheStats:
     evictions: int = 0
     provider_hits: int = 0
     provider_misses: int = 0
+    block_hits: int = 0
+    block_misses: int = 0
+    block_writes: int = 0
+    block_evictions: int = 0
+    block_fallbacks: int = 0
+    scope_misses: int = 0
+    frames_reused: int = 0
+    frames_built: int = 0
+    frame_checks: int = 0
+    frames_rebound: int = 0
+    frame_writes: int = 0
+    frame_evictions: int = 0
+    calls_reused: int = 0
+    calls_built: int = 0
+    binding_misses: int = 0
+    graph_reused: int = 0
+    graph_built: int = 0
+    graph_writes: int = 0
+    graph_evictions: int = 0
+
+
+def _trim(
+    db: sqlite3.Connection,
+    table: Literal["blocks_v1", "frames_v1", "graph_v1"],
+    budget: int,
+) -> int:
+    return db.execute(
+        f"DELETE FROM {table} WHERE rowid IN ("
+        "SELECT id FROM (SELECT rowid AS id,"
+        " sum(length(value)) OVER (ORDER BY rowid DESC) AS used"
+        f" FROM {table}) WHERE used > ?)",
+        (budget,),
+    ).rowcount
 
 
 @dataclass
@@ -39,7 +78,7 @@ class AnalysisCache:
     stats: CacheStats = field(default_factory=CacheStats, init=False)
 
     @contextmanager
-    def session(self) -> Iterator[_Slots]:
+    def session(self) -> Iterator[_Session]:
         db: sqlite3.Connection | None = None
         try:
             self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -50,6 +89,18 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS slots "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS blocks_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS frames_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS graph_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -58,17 +109,37 @@ class AnalysisCache:
             db = None
 
         try:
-            before = self.stats.writes
-            yield _Slots(db, self.stats)
-            if db is not None and self.stats.writes > before:
+            before = (
+                self.stats.writes,
+                self.stats.block_writes,
+                self.stats.frame_writes,
+                self.stats.graph_writes,
+            )
+            yield _Session(db, self.stats)
+            if db is not None and before != (
+                self.stats.writes,
+                self.stats.block_writes,
+                self.stats.frame_writes,
+                self.stats.graph_writes,
+            ):
                 try:
                     removed = db.execute(
                         "DELETE FROM slots WHERE rowid <= "
                         "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
                         (_LIMIT,),
                     ).rowcount
+                    blocks = frames = pages = 0
+                    if before[1] != self.stats.block_writes:
+                        blocks = _trim(db, "blocks_v1", _BLOCK_BUDGET)
+                    if before[2] != self.stats.frame_writes:
+                        frames = _trim(db, "frames_v1", _FRAME_BUDGET)
+                    if before[3] != self.stats.graph_writes:
+                        pages = _trim(db, "graph_v1", _GRAPH_BUDGET)
                     db.commit()
                     self.stats.evictions += removed
+                    self.stats.block_evictions += blocks
+                    self.stats.frame_evictions += frames
+                    self.stats.graph_evictions += pages
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:
@@ -90,10 +161,93 @@ def _read(key: bytes, record: object, size: int) -> list[tuple[int, int]] | None
     return pairs
 
 
-class _Slots:
+class _Session:
     def __init__(self, db: sqlite3.Connection | None, stats: CacheStats) -> None:
         self.db = db
         self.stats = stats
+
+    def read_frame(self, key: bytes) -> bytes | None:
+        if self.db is None:
+            return None
+        try:
+            row = self.db.execute(
+                "SELECT value FROM frames_v1 WHERE key=? AND length(value)<=?",
+                (key, _MAX_RECORD),
+            ).fetchone()
+            if row is None:
+                return None
+            record = row[0]
+            if (
+                isinstance(record, bytes)
+                and sha256(key + record[32:]).digest() == record[:32]
+            ):
+                return record[32:]
+        except sqlite3.Error:
+            self.db = None
+        self.stats.errors += 1
+        return None
+
+    def write_frame(self, key: bytes, raw: bytes) -> None:
+        if self.db is None or len(raw) + 32 > _MAX_RECORD:
+            return
+        try:
+            self.db.execute(
+                "INSERT OR REPLACE INTO frames_v1(key, value) VALUES (?, ?)",
+                (key, sha256(key + raw).digest() + raw),
+            )
+            self.stats.frame_writes += 1
+        except sqlite3.Error:
+            self.stats.errors += 1
+            self.db = None
+
+    def read_block(self, key: bytes, *, graph: bool = False) -> bytes | None:
+        if self.db is None:
+            return None
+        try:
+            row = self.db.execute(
+                "SELECT value FROM graph_v1 WHERE key=? AND length(value)<=?"
+                if graph
+                else "SELECT value FROM blocks_v1 WHERE key=? AND length(value)<=?",
+                (key, _MAX_BLOCK + 32),
+            ).fetchone()
+            if row is None:
+                return None
+            record = row[0]
+            if (
+                isinstance(record, bytes)
+                and sha256(key + record[32:]).digest() == record[:32]
+            ):
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(record[32:], _MAX_BLOCK + 1)
+                if decoder.eof and not decoder.unused_data and len(raw) <= _MAX_BLOCK:
+                    return raw
+        except sqlite3.Error:
+            self.db = None
+        except zlib.error:
+            pass
+        self.stats.errors += 1
+        return None
+
+    def write_block(self, key: bytes, raw: bytes, *, graph: bool = False) -> None:
+        if self.db is None or len(raw) > _MAX_BLOCK:
+            return
+        payload = zlib.compress(raw, level=1)
+        if len(payload) > _MAX_BLOCK:
+            return
+        try:
+            self.db.execute(
+                "INSERT OR REPLACE INTO graph_v1(key, value) VALUES (?, ?)"
+                if graph
+                else "INSERT OR REPLACE INTO blocks_v1(key, value) VALUES (?, ?)",
+                (key, sha256(key + payload).digest() + payload),
+            )
+            if graph:
+                self.stats.graph_writes += 1
+            else:
+                self.stats.block_writes += 1
+        except sqlite3.Error:
+            self.stats.errors += 1
+            self.db = None
 
     def _histogram(self, size: int, parts: Sequence[str]) -> list[tuple[int, int]]:
         key = sha256(size.to_bytes(8, "big") + "".join(parts).encode()).digest()

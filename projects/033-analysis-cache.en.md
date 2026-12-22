@@ -34,3 +34,5 @@ Use `--review-cache DIR` on repeated reviews. It implies `--review`. Without it 
 SQLite retains up to 65,536 rows in insertion order at commit, each at most 256 KiB. Released pages may remain allocated. Provider summaries use one atomically replaced file per installation and projection, capped at 64 MiB of serialized data. Private caches can expose labels, paths and formulas. Checksums detect accidental damage. Treat untrusted directories as untrusted input and use a fresh private location. Storage failures allow fresh analysis. Change the corresponding format version when the decoder, representation or provider semantics change.
 
 The principal remaining cost for a local monolith is rebuilding source context and performing static checks and queries. The implementation reuses subcomputations during a scan. It still reads every local statement. No new proof acceptance path, third-party rule executable or stable interchange format is introduced.
+
+[R5](033-statement-blocks.en.md) extends the opt-in cache to statement text and scope-dependent projections. The slot and provider limits above remain separate.

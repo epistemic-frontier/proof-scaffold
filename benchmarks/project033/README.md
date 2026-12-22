@@ -198,3 +198,250 @@ source files retained 252 findings. These external sources are not required
 for the public database replay.
 
 R4 wheel SHA-256 `1eae96a95a3e2fd0f818cd8f04dc7e394591f9639e66f1bcab25fb1d9a291cb1`.
+
+## R5 statement block controls · 22 December 2026
+
+[Design](../../projects/033-statement-blocks.en.md) · [中文](../../projects/033-statement-blocks.zh.md) · [Counter definitions](../../docs/analysis.md)
+
+Use the same three complete inputs and a separate R4 installation. The current
+environment runs R5. Keep the supplied files outside the repository.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_blocks.py \
+  tests/feature/test_analysis_cache.py tests/golden/test_project033_review.py
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r4-python /env/r4/bin/python --warm-pairs 3
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r4-python /env/r4/bin/python
+uv run --frozen python benchmarks/project033/scope_probe.py /data/set.mm \
+  --r4-python /env/r4/bin/python
+```
+
+The paired mode of [replay.py](replay.py) measures one uncached R5 run,
+fills separate empty caches in R4 then R5 order, then alternates process
+order for the warm pairs. Each run checks the pinned R3 output digest.
+Compare stdout before path substitution at each state of the same entry.
+Use Linux, CPython 3.12.16, fresh processes, shared CPUs and the same
+`wait4` protocol as R4 above. All nine reports for the main input agreed.
+Each contained 975 findings. The SHA-256 of the experimental
+`0.2.1+review.5` wheel was
+`083ff38c593fdb4983f2117c1cc68cf4415bd5f3a2a199ca6a2ce1def3ff89c6`.
+
+| Mode | Wall time (s) | Median or only sample (s) | Peak RSS, median or only sample (MiB) | Cache (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| R5 uncached | 22.869 | 22.869 | 204.5 | 0 |
+| R4 cold | 30.300 | 30.300 | 213.4 | 21.4 |
+| R5 cold | 32.628 | 32.628 | 214.4 | 43.1 |
+| R4 warm | 19.096 / 19.545 / 19.907 | 19.545 | 213.1 | 21.4 |
+| R5 warm | 15.914 / 15.910 / 15.343 | 15.910 | 217.7 | 43.1 |
+
+R5 restored 943 blocks, 51,708 frame projections and 48,618 compressed
+proof counts on every warm run, with no writes or fallbacks. The median
+wall time fell 18.6% relative to warm R4. Initial population took longer
+and storage rose from 22,405,120 to 45,191,168 bytes. These are shared-host
+observations. The default remains uncached.
+
+### Propagation controls
+
+[scope_probe.py](scope_probe.py) modifies a temporary copy and compares
+every contract in declaration order against uncached R4. It includes line,
+label, kind, conclusion, interleaved named hypotheses and sorted disjoint
+pairs. It compares the restored state to the original baseline. It selects
+`FRAMES` alone. The CLI report is a separate control.
+
+On line 104002 the edit adds `A` to `$d c f g h k n t u v w x y z B $.`.
+One lexical miss and two scope misses led to 85 fresh projections and
+51,623 reused projections. Exactly 30 contracts gained mandatory disjoint
+pairs, including `cantnfs`. Both versions still gave the same 975 findings.
+On undo, all 943 lexical blocks hit but two scope misses forced 62 fresh
+projections. All contracts returned to their original values. A counter
+of lexical hits alone would miss this case.
+
+The last control inserts an unused variable and `$f` on the same line as
+`wph` near the root. It changes no contract. The one new lexical block and
+942 incoming scope misses still force all 51,708 projections. This measures
+the conservative limit of the current key. Any narrower key would need to
+account for a newly available floating hypothesis, stack positions that
+move and variables introduced by essential hypotheses.
+
+In the separate #5436 experiment the after version reused 904 of 913 blocks
+and 49,728 of 50,681 projections. Nine lexical misses forced 953 fresh
+projections with zero additional scope misses. Both versions decoded four
+new slot histograms and dropped the expected RV005 on `f1resrcmplf1dlem`.
+R4 took 16.480 s and R5 16.264 s. A single pair this close does not establish
+a speed advantage. Even with full lexical and frame reuse, static checks,
+binding, graph construction and rule evaluation still run.
+
+The complete two-target report for `amgmlemALT` and `amgmlem` also matched
+the R3 and R4 control, including all 1,539,708 caller and callee pairs.
+The four historical extension workloads matched the saved reports. The
+256-file case reused 1,600 of 2,302 projections on the second pass, with
+all 163 eligible blocks hitting. Short files and blocks with includes
+preserve the ordinary projection path. These observations concern review
+and provide no proof verdict.
+
+## R6 dependency and propagation controls · 22 December 2026
+
+[Design](../../projects/033-frame-dependencies.en.md) · [中文](../../projects/033-frame-dependencies.zh.md) · [Counter definitions](../../docs/analysis.md)
+
+Use the three pinned inputs above. For matched measurements install R5
+from `e251442` in a separate environment and run the drivers with R6.
+The cached mode of [replay.py](replay.py) compares complete stdout at the
+same path and checks the normalized R3 digest. With `--unused-root` the last
+pair uses a temporary copy with a fresh variable and float on the `wph`
+line. Retain the same expected report as for the unchanged input.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_dependencies.py \
+  tests/feature/test_analysis_blocks.py tests/feature/test_analysis_cache.py \
+  tests/golden/test_project033_review.py
+uv run --frozen python benchmarks/project033/scope_probe.py /data/set.mm \
+  --r5-python /env/r5/bin/python
+uv run --frozen python benchmarks/project033/scope_probe.py /data/before.mm \
+  --after /data/after.mm --r5-python /env/r5/bin/python
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r5-python /env/r5/bin/python --warm-pairs 3 --unused-root
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r5-python /env/r5/bin/python
+```
+
+[scope_probe.py](scope_probe.py) runs in fresh processes, recording each
+`Contract.from_active` call under the current assertion's label. This
+instrumentation runs outside the CLI timings. Compare every named row,
+including its position, to uncached R5. The scope log's `changed_count` is
+relative to the original. Undo therefore has zero remaining differences.
+The before and after #5436 control ignores line shifts only when finding
+which assertions changed across versions. It checks all lines when comparing
+two implementations at the same version.
+
+| Workload | R5 fresh projections | R6 fresh projections | R6 direct restores | R6 restores after individual checks |
+| --- | ---: | ---: | ---: | ---: |
+| Local disjoint group | 85 | 30 | 51,623 | 55 |
+| Undo that edit | 62 | 25 | 51,646 | 37 |
+| Unused root float | 51,708 | 0 | 51,662 | 46 |
+| Exchange the declarations of `wph` and `wps` | 51,708 | 5,144 | 29,828 | 16,736 |
+| Complete replacement across #5436 | 953 | 2 | 49,728 | 951 |
+
+The unused float requires just one lexical write and zero downstream scope
+misses. Swapping the declarations reverses the first two hypotheses exactly
+where both occur. This is an analysis perturbation. Its proofs are not
+re-encoded or submitted to a verifier. On #5436 the only reprojected labels
+are `f1resrcmplf1dlem` and `f1resfz0f1d`. The former has a changed conclusion.
+The latter has the same conclusion, requiring dependency validation.
+
+### CLI observations
+
+Linux, CPython 3.12.16, `PYTHONHASHSEED=7` and shared CPUs. Same process and
+RSS protocol as R5. The R6 experimental wheel `0.2.1+review.6` has SHA-256
+`b25d72e8231e480429de700525711501eadf291ba81331b0bf1806fb943e1982`.
+The R5 wheel is identified above. All eleven outputs on the main input
+and its unused-float variant agreed byte for byte, with 975 findings.
+
+| Mode | Wall time (s) | Median or only sample (s) | Peak RSS, median or only sample (MiB) |
+| --- | --- | ---: | ---: |
+| R6 uncached | 22.683 | 22.683 | 204.5 |
+| R5 cold | 29.844 | 29.844 | 214.7 |
+| R6 cold | 36.340 | 36.340 | 214.7 |
+| R5 warm | 16.878 / 15.434 / 18.808 | 16.878 | 217.5 |
+| R6 warm | 17.471 / 17.911 / 17.966 | 17.911 | 217.6 |
+| R5 unused root | 20.653 | 20.653 | 216.3 |
+| R6 unused root | 16.504 | 16.504 | 217.5 |
+
+Storage after population grew from 45,191,168 bytes to 62,484,480 bytes.
+The single #5436 post-edit pair measured 16.452 s for R5 and 17.045 s for
+R6. Both gave 934 findings before and 933 after. The two-target report
+including RV008 and all four external workloads matched as well. All 2,302
+projections in the 256-file case were restored, including 702 through
+individual checks. These observations support narrower invalidation. The
+unmodified warm median and the #5436 pair show no general latency gain.
+Keep caching optional.
+
+## R7 ordered call graph · 22 December 2026
+
+[Design](../../projects/033-call-graph.en.md) · [中文](../../projects/033-call-graph.zh.md) · [Counters](../../docs/analysis.md)
+
+Use the same three immutable inputs and R6 wheel above. Install the R7
+experimental wheel separately, or use its source checkout for the candidate.
+Run both processes on the same host. The pair driver uses new processes,
+independent directories, and alternating order after cold population.
+Its R3 comparison substitutes only the quoted absolute path. Time includes
+startup, static checks, rule execution and stdout. The extra probes are
+correctness and attribution controls. Keep their times separate.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_usage.py
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r6-python /env/r6/bin/python --warm-pairs 3 --unused-root
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r6-python /env/r6/bin/python
+uv run --frozen python benchmarks/project033/usage_probe.py /data/set.mm \
+  --r6-python /env/r6/bin/python
+uv run --frozen python benchmarks/project033/usage_probe.py /data/before.mm \
+  --after /data/after.mm --r6-python /env/r6/bin/python
+```
+
+For CPU sampling, use an existing warm private cache of the candidate for
+the same entry path. Repeat with the R6 interpreter and its own warm cache.
+The sampler uses a Linux CPU timer with a 3 ms interval and one attribution
+per delivered sample. Deferred delivery, interpreter overhead and shared CPU
+load limit precision. Compare stdout to the original invocation.
+
+```sh
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+python -m skfd.cli lint --json --review-cache /tmp/my-private-cache /data/set.mm > baseline.json
+python benchmarks/project033/phase_probe.py --review-cache /tmp/my-private-cache /data/set.mm > sampled.json
+cmp baseline.json sampled.json
+```
+
+### What the graph probe checks
+
+The [probe](usage_probe.py) runs an uncached reference and a cached candidate
+at the same temporary path. For every input compare first-use-ordered outgoing
+counts, the transpose in caller order, explicit references, literal predecessor
+sites, declaration line numbers, formulas, label owners, one selected closure
+and the default report. Compare all page postings to the dense reverse query.
+Track each call to `_Session.counts` and its current declaration independently
+of the cache counters. These inputs have compressed proofs throughout.
+
+Change only `( wl-dfclel.basic ) ACDF $.` to `( dfclel ) ACDF $.` at
+`wl-dfclel.just` in the temporary copy. The earlier literal frame is a
+controlled way to change one edge. The test makes no claim about a suitable
+replacement, axiom constraints, author intent or proof acceptance. The
+default report stays the same while the two orientations and the closure
+of `wl-dfclel` change. The assertions in that closure fall from 278 to
+276. Reverting restores the original relation digests.
+
+### Results on the experimental wheel
+
+R7 wheel `0.2.1+review.7` has SHA-256
+`112b96b06620db01e68f84d12b7d8a528a39020f4416804a3072b411308e9023`.
+The pinned R6 wheel is identified above. Linux, CPython 3.12.16, hash seed 7,
+shared CPUs, other checks running concurrently, filesystem cache retained.
+
+| Operation | R6 wall time (s) | R7 wall time (s) | R7 rows computed | R7 pages rebuilt |
+| --- | ---: | ---: | ---: | ---: |
+| Initial population | 35.104 | 36.897 | 48,618 | 446 |
+| Warm runs | 17.076 / 17.167 / 19.576 | 14.769 / 15.311 / 17.883 | 0 | 0 |
+| Unused root float | 18.251 | 15.079 | 0 | 0 |
+| Complete #5436 edit | 17.000 | 15.223 | 4 | 10 |
+
+The warm median fell by 10.8% on this run. Median warm peak RSS rose from
+217.8 to 240.2 MiB. Cold database size rose from 62,484,480 to 72,364,032
+bytes. Uncached R7 took 24.068 s. A single measurement after each kind of
+edit cannot establish a general latency gain. Retain opt-in caching.
+
+The two sampled runs gave 3,611 and 3,464 samples. Compressed slots, call
+graph work and the residual `_declare` bucket together took 25.3% and
+19.7% respectively. Static checks took 20.5% and 21.1%. Sparse reverse
+queries fell from 1.16% to 0.14%. These categories reflect the nearest
+recognized stack frame. They include data movement and bookkeeping.
+
+All 11 outputs on 4117c0ce and its unused-root variant matched R3 with
+975 findings. The seven outputs covering #5436 matched the two pinned R3
+digests with 934 then 933 findings. On that real edit, four outgoing rows
+changed. The four observed slot requests were for exactly those proofs,
+including the relocated `f1resfz0f1d`. Ten of 440 reverse pages changed,
+including changes of caller order. On the four external workspaces,
+uncached, cold and warm outputs still matched the stored R3 reports.
+The 256-file workload reused all 2,302 caller rows and 20 reverse pages.

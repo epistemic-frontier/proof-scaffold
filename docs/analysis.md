@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R4
+# Shared Metamath analysis · R7
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -106,7 +106,7 @@ An unavailable capability causes the affected rules to be recorded in
 relations needed during construction. For instance, RV006 reads calls and
 owners. It needs names and frames during construction. The CLI projects
 each contract while scanning and can discard it immediately for this plan.
-For RV005, `callers_for(q, labels)` performs one restricted reverse scan
+For RV005, `callers_for(q, labels)` queries a restricted reverse relation
 after selecting candidates. It also works on R3 backends with only `callers`.
 RV008 requests a full reverse graph.
 
@@ -139,18 +139,87 @@ skfd lint --review-cache "$HOME/.cache/skfd-review" --review-cache-stats --json 
 
 The cache flag implies review. Statistics go to stderr. The Python counters
 accumulate for the lifetime of the handle. `hits` and `misses` count compressed
-proof requests, including reuse within a run. `writes` counts successful row
+slot histogram requests, including reuse within a run. Restored call rows
+bypass these requests. `writes` counts successful slot row
 inserts, `evictions` counts rows removed at commit, and `errors` counts cache
 problems. `provider_hits` and `provider_misses` concern direct MM summaries.
 For an independent run omit the cache flag or Python argument.
 
-Use a private directory **outside** source and installed packages. Provider
-summaries contain labels, formulas and paths. Integrity checks detect accidental
+Use a private directory **outside** source and installed packages. Treat
+the cache as source material. Alongside provider summaries with paths and
+labels, it can store local formulas, descriptions and complete proof tokens.
+Integrity checks detect accidental
 damage. Anyone able to replace these files could fabricate evidence. Delete a
 damaged cache or use another directory. Unavailable storage falls back to fresh
 analysis. The static checker, package resolver and selected rules still run on
 every entry. The verifier never uses these caches. See the [invalidation
 table](../projects/033-analysis-cache.en.md) and [replay instructions](../benchmarks/project033/README.md).
+
+### Interpreting statement block statistics
+
+On the same opt-in path, plans requiring `Fact.FRAMES` can reuse local
+blocks and individual assertion projections. All local files are read.
+The regular reader handles files under 16 KiB. Even those files and blocks
+containing includes can reuse individual projections. The full expanded
+statement stream still determines names, links, matches and calls.
+
+R6 first checks the entry stack restricted to the block's possible inputs.
+A match allows direct restoration. Otherwise each assertion can use a
+separate record of the floating lookups it made, including absent bindings,
+the ordered named hypotheses and mandatory disjoint pairs. Recheck these
+dependencies in the current scope. Project afresh if the record is missing
+or any dependency changed. The key for lexical blocks changed to encode
+new positional semantics. Existing slot histograms and import summaries
+remain usable. The extra private table is disposable.
+
+| Counter | Unit |
+| --- | --- |
+| `block_hits`, `block_misses` | Exact lexical keys found and missing. Relative lines are relocated at the current path. |
+| `scope_misses` | Lexical hits whose restricted incoming stack differs. Check individual assertions in the block. Blocks without assertions and blocks containing includes have no entry check. |
+| `frames_reused`, `frames_built` | All restored projections, or calls to `Contract.from_active` for local assertions. |
+| `frame_checks` | Candidates found and checked separately after the block path did not supply a projection. |
+| `frames_rebound` | Successful individual checks, included in `frames_reused`. The difference `frames_reused - frames_rebound` counts direct block restorations. |
+| `frame_writes`, `frame_evictions` | Successful writes of individual records and rows removed on commit. |
+| `block_writes`, `block_evictions` | Successful inserts or replacements, and rows evicted at commit. A rolled-back insert still counts as a write. |
+| `block_fallbacks` | File tails handed to the streaming reader after an uncertain cut or unsuccessful trial parse. |
+
+The counters are operational observations. A lexical hit with a scope miss
+contributes to **both** counts. A newly projected contract may equal the old
+one. A rule finding may stay unchanged even if its input contracts changed.
+
+### Interpreting call graph statistics
+
+When a plan needs `Fact.CALLS` and a database is available, R7 enables
+graph reuse at the first local proof if the entry is at least 16 KiB or
+more than one file has already entered the include graph. Smaller entries
+that start with a local proof still use the slot cache. This is a cost
+heuristic. It never determines whether an existing fact is valid.
+
+The unit of reuse is a caller's ordered row of explicit assertion counts.
+Check proof tokens, the implicit prefix length in compressed proofs and
+the current resolution of every explicit reference. This includes unused
+header entries and proof-only hypotheses. A row contains spellings.
+Resolve providers, owners, source locations and traversal boundaries live.
+
+| Counter | Unit |
+| --- | --- |
+| `calls_reused`, `calls_built` | Validated rows and freshly computed rows, including ordinary proofs. Only successful rows count. |
+| `binding_misses` | Rows whose proof inputs matched but an explicit reference had changed class or disappeared. |
+| `graph_reused`, `graph_built` | Ordered reverse pages restored intact or transposed from current rows. |
+| `graph_writes`, `graph_evictions` | Successful SQLite writes and records evicted at commit, including entry directories. Oversize pages can be built without being written. |
+
+A directory for the previous entry path locates candidates even if callers
+have moved between pages. The ordered labels of a page determine its key.
+A different entry path, a lost directory or an evicted page can cost reuse.
+The directory never establishes that a candidate is still valid.
+
+For example, a warm run can have `calls_reused = 48618` and `hits = 0`.
+An edit to one header can require one new row, one reused histogram and
+one reverse page rebuild. Counters include work completed before a failure.
+An unavailable call relation never exposes a partial index. A released
+relation drops both orientations together. Queries for up to 128 labels
+use the indexed pages when present. Dense queries still scan the forward
+rows. Reachability is computed on demand for the current goals.
 
 ## Evolution
 

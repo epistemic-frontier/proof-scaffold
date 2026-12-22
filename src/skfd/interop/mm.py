@@ -8,6 +8,7 @@ import shutil
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TextIO
 
 from skfd.core.lir import (
     Axiom,
@@ -126,13 +127,80 @@ class IncludeGraph:
         raise ValueError(f"{parent}:{line}: missing inclusion {filename!r}")
 
 
+Statement = tuple[Path, int, str, str, list[str]]
+FileReader = Callable[[Path], Iterator[Statement]]
+
+
+def stream_statements(
+    path: Path,
+    stream: TextIO,
+    *,
+    describe: DescriptionHandler | None = None,
+    on_comment: CommentHandler | None = None,
+    line_offset: int = 0,
+) -> Iterator[Statement]:
+    """Lex one physical stream. Include directives are still unexpanded."""
+    tokens = _DescriptionTokens(stream) if describe or on_comment else _Tokens(stream)
+    tokens.line_num = line_offset
+    while True:
+        tokens.leading = None
+        if isinstance(tokens, _DescriptionTokens):
+            tokens.on_comment = on_comment
+        word = tokens.readc()
+        if isinstance(tokens, _DescriptionTokens):
+            tokens.on_comment = None  # Never change sections inside a statement.
+        if word is None:
+            break
+        leading = tokens.leading
+        line = tokens.line_num
+        if word == "$[":
+            filename = tokens.readc()
+            if not filename or "$" in filename or tokens.readc() != "$]":
+                raise ValueError(f"{path}:{line}: invalid inclusion")
+            yield path, line, "", "$[", [filename]
+            continue
+        if word in ("${", "$}"):
+            yield path, line, "", word, []
+            continue
+        label = ""
+        if word not in ("$c", "$v", "$d"):
+            label = word
+            word = tokens.readc() or ""
+            if not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or word not in (
+                "$a",
+                "$e",
+                "$f",
+                "$p",
+            ):
+                raise ValueError(f"{path}:{line}: invalid statement near {label!r}")
+        body, _ = tokens.readstat()
+        if not body:
+            raise ValueError(f"{path}:{line}: empty {word}")
+        if describe and word in ("$a", "$p"):
+            describe(path, line, label, word, leading or [])
+        yield path, line, label, word, body
+
+
+def read_statements(
+    path: Path,
+    *,
+    describe: DescriptionHandler | None = None,
+    on_comment: CommentHandler | None = None,
+) -> Iterator[Statement]:
+    with path.open(encoding="utf-8") as stream:
+        yield from stream_statements(
+            path, stream, describe=describe, on_comment=on_comment
+        )
+
+
 def iter_statements(
     path: Path,
     graph: IncludeGraph,
     *,
     describe: DescriptionHandler | None = None,
     on_comment: CommentHandler | None = None,
-) -> Iterator[tuple[Path, int, str, str, list[str]]]:
+    reader: FileReader | None = None,
+) -> Iterator[Statement]:
     if path in graph.active:
         chain = " -> ".join(graph.relative(p) for p in [*graph.active, path])
         raise ValueError(f"Cyclic include: {chain}")
@@ -140,52 +208,27 @@ def iter_statements(
         return
     graph.seen.add(path)
     graph.active.append(path)
-    with path.open(encoding="utf-8") as stream:
-        tokens = (
-            _DescriptionTokens(stream) if describe or on_comment else _Tokens(stream)
+    statements = (
+        reader(path)
+        if reader
+        else read_statements(
+            path,
+            describe=describe,
+            on_comment=on_comment,
         )
-        while True:
-            tokens.leading = None
-            if isinstance(tokens, _DescriptionTokens):
-                tokens.on_comment = on_comment
-            word = tokens.readc()
-            if isinstance(tokens, _DescriptionTokens):
-                tokens.on_comment = None  # Never change sections inside a statement.
-            if word is None:
-                break
-            leading = tokens.leading
-            line = tokens.line_num
-            if word == "$[":
-                filename = tokens.readc()
-                if not filename or "$" in filename or tokens.readc() != "$]":
-                    raise ValueError(f"{path}:{line}: invalid inclusion")
-                yield from iter_statements(
-                    graph.resolve(path, filename, line),
-                    graph,
-                    describe=describe,
-                    on_comment=on_comment,
-                )
-                continue
-            if word in ("${", "$}"):
-                yield path, line, "", word, []
-                continue
-            label = ""
-            if word not in ("$c", "$v", "$d"):
-                label = word
-                word = tokens.readc() or ""
-                if not re.fullmatch(r"[A-Za-z0-9_.-]+", label) or word not in (
-                    "$a",
-                    "$e",
-                    "$f",
-                    "$p",
-                ):
-                    raise ValueError(f"{path}:{line}: invalid statement near {label!r}")
-            body, _ = tokens.readstat()
-            if not body:
-                raise ValueError(f"{path}:{line}: empty {word}")
-            if describe and word in ("$a", "$p"):
-                describe(path, line, label, word, leading or [])
-            yield path, line, label, word, body
+    )
+    for statement in statements:
+        if statement[3] != "$[":
+            yield statement
+            continue
+        _, line, _, _, filenames = statement
+        yield from iter_statements(
+            graph.resolve(path, filenames[0], line),
+            graph,
+            describe=describe,
+            on_comment=on_comment,
+            reader=reader,
+        )
     graph.active.pop()
 
 

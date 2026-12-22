@@ -71,13 +71,13 @@ def replay(corpus: Path, root: Path, old: Path | None) -> None:
         return stats
 
     if old is not None:
-        check("r13-cold", "before", old)
-        x = check("r14-from-r13", "after")
+        check("r14-cold", "before", old)
+        x = check("r15-from-r14", "after")
         assert not x["static_budget_scans"]
         assert x["static_predicted_rows"] == 900 and x["static_rows_reused"] == 921
         assert x["static_proofs_checked"] == x["static_proofs_indexed"] == 4
-        check("r13-undo", "before", old)
-        check("r13-return", "after", old)
+        check("r14-undo", "before", old)
+        check("r14-return", "after", old)
         return
     check("cold", "before")
     check("edit", "after")
@@ -101,11 +101,11 @@ def replay(corpus: Path, root: Path, old: Path | None) -> None:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
-    parser.add_argument("--r13-python", type=Path)
+    parser.add_argument("--r14-python", type=Path)
     args = parser.parse_args()
     with TemporaryDirectory() as folder:
         replay(
             args.corpus,
             Path(folder),
-            args.r13_python.absolute() if args.r13_python else None,
+            args.r14_python.absolute() if args.r14_python else None,
         )

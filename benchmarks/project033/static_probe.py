@@ -44,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r14":
+        if version != "r15":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -89,16 +89,21 @@ def observe(entry: Path, version: str) -> int:
                 return result
 
             stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
-        if version == "r14":
+        if version == "r15":
             from skfd.interop.static_index import ReaderIndex
 
             get = ReaderIndex._column
 
             def column(
-                owner: ReaderIndex, segment: str, name: str, *, packed: bool = True
+                owner: ReaderIndex,
+                segment: str,
+                name: str,
+                *,
+                packed: bool = True,
+                first: int = 0,
             ) -> tuple[int, ...] | None:
                 columns.add(name)
-                return get(owner, segment, name, packed=packed)
+                return get(owner, segment, name, packed=packed, first=first)
 
             stack.enter_context(patch.object(ReaderIndex, "_column", column))
         status = main([*args, str(entry)])
@@ -115,6 +120,9 @@ def main() -> int:
     peers = parser.add_mutually_exclusive_group()
     peers.add_argument(
         "--r11-python", type=Path, help="Independently cached R11 control"
+    )
+    peers.add_argument(
+        "--r14-python", type=Path, help="Independently cached R14 control"
     )
     peers.add_argument(
         "--r13-python", type=Path, help="Independently cached R13 control"
@@ -135,14 +143,16 @@ def main() -> int:
         help="Also remove three widely used names separately",
     )
     parser.add_argument(
-        "--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13", "r14"]
+        "--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
     )
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    peer = next((f"r{i}" for i in range(8, 14) if getattr(args, f"r{i}_python")), None)
+    peer = next((f"r{i}" for i in range(8, 15) if getattr(args, f"r{i}_python")), None)
     if peer is None:
-        parser.error("Specify an R8, R9, R10, R11, R12 or R13 reference interpreter")
+        parser.error(
+            "Specify an R8, R9, R10, R11, R12, R13 or R14 reference interpreter"
+        )
     reference = Path(getattr(args, f"{peer}_python")).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
@@ -187,7 +197,7 @@ def main() -> int:
                 reference, peer, status
             )
             report, observed, bindings, _, _, columns, stats = invoke(
-                Path(sys.executable), "r14", status
+                Path(sys.executable), "r15", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -199,7 +209,7 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer in ("r10", "r11", "r12", "r13"):
+            if peer in ("r10", "r11", "r12", "r13", "r14"):
                 assert old_bindings == bindings
             if peer != "r8":
                 assert old == observed
@@ -347,7 +357,7 @@ def main() -> int:
                         reference_read_bytes=baseline.get("static_read_bytes"),
                         reference_column_bytes=baseline.get("static_column_bytes"),
                         requested_columns=columns,
-                        r14_checks=len(observed),
+                        r15_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(

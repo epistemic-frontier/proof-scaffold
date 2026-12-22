@@ -1360,3 +1360,131 @@ agreed on ordered static errors and used interchangeable cold databases.
 Processes alternated order on a shared host. These timings show no
 consistent end-to-end speedup. The measurements support reduced value
 loads and selective recovery. Keep caching opt-in.
+
+## R15 reader choice
+
+[Design](../../projects/033-reader-choice.en.md) · [中文](../../projects/033-reader-choice.zh.md) · [Counters](../../docs/analysis.md#interpreting-static-checks)
+
+Use separate R14 (`8ea21ef`) and R15 installed interpreters, absolute
+paths, assertions enabled and the pinned R11 inputs. Run the R15 scripts
+from this directory. Historical commands use the corresponding revision.
+The measurements use Linux and CPython 3.12.16. Keep the same Python and
+compression library for exact byte counts.
+
+```bash
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH PYTHONOPTIMIZE
+work=$(mktemp -d)
+for input in set before; do
+  cp "/data/$input.mm" "$work/set.mm"
+  "$R14" -m skfd.cli lint --review --json --review-cache "$work/$input" "$work/set.mm" > "$work/$input.json"
+  "$R14" choice_probe.py "/data/$input.mm" "$work/$input" --limit 0 --runs 4 --states intact
+done
+"$R14" signal_probe.py /data/set.mm
+"$R15" signal_probe.py /data/before.mm
+"$R15" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 0 --runs 2
+"$R14" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 384 --runs 6
+for python in "$R14" "$R15"; do
+  "$python" sparse_probe.py /data/set.mm "$work/set"
+done
+# Serial controls. Substitute a CPU in the allowed set if needed.
+taskset -c 3 "$R15" dispatch_probe.py /data/set.mm "$work/set" --pair-paths --runs 16
+taskset -c 3 "$R15" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 384 --runs 12
+taskset -c 3 "$R15" dispatch_probe.py /data/before.mm "$work/before" --limit 384 --runs 8
+taskset -c 3 "$R14" choice_probe.py /data/set.mm "$work/set" --limit 384 --runs 8 --states intact half absent
+taskset -c 3 "$R14" choice_probe.py /data/set.mm "$work/set" --limit 0 --runs 4 --states intact
+"$R15" priority_probe.py /data "$work/before" matched
+"$R15" reserve_probe.py /data/before.mm "$work/before"
+"$R15" repair_probe.py /data "$work/before" matched --r14-python "$R14"
+"$R15" static_probe.py /data/set.mm --r14-python "$R14" --fanout
+"$R15" static_probe.py /data/before.mm --after /data/after.mm --r14-python "$R14"
+"$R15" aging_probe.py /data --r14-python "$R14"
+"$R15" replay.py /data/set.mm --r14-python "$R14" --unused-root
+"$R15" repeat_edit.py "$R14" 3 /data
+"$R15" repeat_edit.py "$R14" 3 /data --deletions --warm-pairs 3
+```
+
+### Loading time and prediction costs
+
+`choice_cases.py` independently reads the compressed headers. Each name
+gets a fresh reader over the same cold single segment. Its requests arrive
+in source order. Only reporting and the independent reference use the
+complete sequence of future sites. Exclude the three high-frequency
+controls from low-frequency totals. A limit of zero includes every label
+with 1–16 distinct proof readers. Positive limits sample each of four
+strata (one, two, 3–5, 6–16 blocks) with seed 3315.
+
+`choice_probe.py` isolates first versus second use against always using
+current tokens. A failed shared search falls back to tokens for the
+remaining references. These controls omit persistent repairs. The
+forecast uses one exact-label advisory page per query. The threshold
+of 128 comes from the first R13 cost band. `signal_probe.py` checks the
+input against the actual cold writer. Construction covers grouping, key
+generation, compression and SQLite writes. Report the median of seven
+builds, excluding commit. No hint is published by the production path.
+
+Rotate method order. Time selection including the lookup decision,
+matching and checking positions. Input preparation, the common view and
+token construction and commit are outside this scope. Sum each rotation
+across the four strata before taking the median. The counterfactual
+subtracts the measured decision **within each rotation**. It does not
+represent a usable free predictor.
+
+| Initial sweep, CPU seconds | Queries | Immediate | Second use | Tokens | Forecast without decision | Decision | Forecast including decision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 37,002 | 6.262 | 7.285 | 8.258 | 5.925 | 1.014 | 6.963 |
+| #5436 parent | 36,323 | 6.336 | 7.673 | 8.156 | 6.088 | 1.104 | 7.167 |
+
+The initial publication medians were 58.12 and 36.67 ms for 111,712 and
+113,142 value bytes. On main the forecast read 16,224,753 hint bytes
+across independent queries. No hit rate over a real editor session is
+implied. The initial sweeps shared the host with other jobs.
+
+In the serial CPU-pinned full main rerun, the four-rotation medians were
+4.911 s immediate, 5.863 s second use, 6.736 s tokens and 5.830 s with
+forecasting, including 0.854 s of decision time. Building the summary
+took another 40.98 ms. Even after subtracting the decision within each
+rotation the median was 4.951 s. The apparent benefit of a free predictor
+did not replicate. Immediate lookup won in all four complete rotations.
+
+On the same 1,536 serial sample queries, remove bands 0 and 1 or all
+four from disposable copies. Charge lookup costs even if the packs
+are gone. Each column below is a median over eight rotations in ms.
+
+| Packs | Immediate | Second use | Tokens | Forecast including decision | Decision alone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Intact | 274.83 | 363.59 | 482.11 | 318.35 | 37.78 |
+| Half | 525.02 | 507.92 | 513.40 | 496.73 | 48.75 |
+| Absent | 578.14 | 571.28 | 523.31 | 611.60 | 52.48 |
+
+Even in the half case, paying the 35.63 ms sample publication cost once
+would erase the observed forecast advantage over the second-use policy.
+
+### Actual dispatch
+
+`dispatch_probe.py` times production selection, including projection
+writes, in disposable savepoints. The natural-order control starts at
+band zero and disables pair streaming. Its counts also match an installed
+R14 wheel on the same sample. The two-name controls time preparation and
+per-row checks with both names missing. They include view lookups. Keep
+these timings separate from the loading-time experiment.
+
+| Dual-name case, median of 16 rotations in ms | Immediate | Natural order | Tokens | R15 |
+| --- | ---: | ---: | ---: | ---: |
+| 118 mixed blocks | 55.17 | 40.61 | 22.29 | 32.17 |
+| 51 short blocks alone | 22.02 | 14.57 | 6.20 | 8.25 |
+| 105 repeated hot blocks | 17.50 | 18.44 | 21.01 | 18.33 |
+
+Across 15,023 cross-block names, deferring 7,779 lower bands reduced
+pack reads by exactly that amount on the original snapshot. No search
+wrapped there. Separate tests force overlapping estimates, collisions,
+wraparound and exhausted packs. An isolated loop recomputing the start
+from each pair of lengths took 2.54 ms for those 15,023 decisions on
+the initial sweep. This timer includes loop and output construction.
+The normal production timings already include the decision.
+
+The #5436 edit still indexed four proof rows after matched pressure.
+R3 output and ordered diagnostics agree. In three alternating CLI pairs,
+R14 and R15 median wall seconds were 12.789 / 13.879 for warm main,
+13.155 / 13.157 for #5436, 8.339 / 8.636 for removing `df-topgen` and
+8.642 / 8.306 for removing `wcel`. No whole-command speedup is claimed.

@@ -81,7 +81,7 @@ def _select(
             if saved is not None:
                 result[name] = saved
                 continue
-        shared = index.shared(view, name)
+        shared = index.shared(view, name, len(proofs))
         if shared is not None:
             result.update(shared)
             continue
@@ -231,6 +231,41 @@ class _Readers:
         return [sorted(group - local) for group in groups]
 
 
+class _TokenPair(_Readers):
+    """Two cold suspects on a short, certified sequence need no column reads."""
+
+    def __init__(
+        self, index: ReaderIndex, names: set[str], prior: list[list[str]] | None
+    ) -> None:
+        super().__init__(index, None, {}, prior)
+        self.targets: dict[str, list[int]] = {name: [] for name in names}
+        self.positions = self.targets
+        self.db.stats.static_pair_streams += 1
+
+    def schedule(self, names: set[str]) -> None:
+        self.visible.difference_update(names)
+
+    def advance(
+        self, active: set[str], known: set[str], body: list[str]
+    ) -> tuple[bool, bool]:
+        # The caller already split this exact body. Record every position
+        # even after a successful check, for possible guard republication.
+        refs = _names(body)
+        missing = False
+        for name, sites in self.targets.items():
+            if name in refs:
+                sites.append(self.next)
+                if name not in self.visible:
+                    self.db.stats.static_name_checks += 1
+                    if name in active or name in known:
+                        self.visible.add(name)
+                    else:
+                        missing = True
+        self.next += 1
+        self.db.stats.static_pair_rows += 1
+        return True, missing
+
+
 class StaticBlocks:
     """Only for closed native imports. Live scope operations remain in style."""
 
@@ -289,6 +324,12 @@ class StaticBlocks:
                 db.stats.static_dense_scans += 1
             elif suspect is not None:
                 assert key is not None
+                if (
+                    len(suspect) == 2
+                    and len(proofs) < _MIN_PROJECTION
+                    and self._index.first_pair(suspect, len(proofs))
+                ):
+                    return _TokenPair(self._index, suspect, groups)
                 positions = _select(self._index, view, key, proofs, suspect)
                 if positions is not None:
                     return _Readers(self._index, None, positions, groups)

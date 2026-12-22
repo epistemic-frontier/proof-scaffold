@@ -1,6 +1,6 @@
 # 项目 033 · R14 低频名称的局部恢复
 
-[English](033-index-projection.en.md) · [R13](033-index-retention.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r14-local-projections)
+[English](033-index-projection.en.md) · [R15](033-reader-choice.zh.md) · [R13](033-index-retention.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r14-local-projections)
 
 2026 年 12 月 22 日。研究原型，仍须显式启用 `--review-cache`。沿用八条规则、公共查询接口、诊断顺序和独立验证边界。
 

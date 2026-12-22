@@ -10,10 +10,11 @@ from dataclasses import dataclass
 from hashlib import sha256
 from itertools import accumulate, pairwise
 
-from skfd.analysis.cache import _PROJECTION_PREFIX, _Session
+from skfd.analysis.cache import _PACK_BANDS, _PROJECTION_PREFIX, _Session
 
 from .static_storage import (
     _LARGE,
+    _band,
     Ref as Ref,
     Routes,
     _column_key as _column_key,
@@ -99,7 +100,7 @@ class ReaderIndex:
         self._legacy: dict[int, set[bytes]] = {}
         self._updated: set[int] = set()
         self._columns: OrderedDict[bytes, tuple[int, ...]] = OrderedDict()
-        self._deferred: OrderedDict[str, bool] = OrderedDict()
+        self._deferred: OrderedDict[str, int] = OrderedDict()
         self._repairs = 0
         self._pages: OrderedDict[bytes, bytes] = OrderedDict()
         self._pending: dict[bytes, View] = {}
@@ -182,7 +183,7 @@ class ReaderIndex:
         return digest in self._legacy[prefix]
 
     def _column(
-        self, segment: str, name: str, *, packed: bool = True
+        self, segment: str, name: str, *, packed: bool = True, first: int = 0
     ) -> tuple[int, ...] | None:
         source = bytes.fromhex(segment)
         key = _column_key(source, name)
@@ -196,7 +197,7 @@ class ReaderIndex:
         if raw is None:
             if not packed:
                 return None
-            raw = packed_column(self.db, source, name)
+            raw = packed_column(self.db, source, name, first)
             if raw is None:
                 return None
         values = tuple(accumulate(struct.unpack(f"<{len(raw) // 2}H", raw)))
@@ -209,7 +210,7 @@ class ReaderIndex:
         return values
 
     def select(
-        self, view: View, suspect: set[str], *, packed: bool = True
+        self, view: View, suspect: set[str], *, packed: bool = True, first: int = 0
     ) -> dict[str, list[int]] | None:
         """Project only suspect columns. Never expose deleted rows or old order."""
         found: dict[str, list[int]] = {}
@@ -219,7 +220,7 @@ class ReaderIndex:
         offset = 0
         for s, start, size in view.spans:
             for name in relevant.get(s, suspect):
-                values = self._column(s, name, packed=packed)
+                values = self._column(s, name, packed=packed, first=first)
                 if values is None:
                     return None
                 left = bisect_left(values, start)
@@ -232,17 +233,32 @@ class ReaderIndex:
             offset += size
         return found if found.keys() == suspect else None
 
-    def shared(self, view: View, name: str) -> dict[str, list[int]] | None:
-        """Probe packed data on the second unresolved request in this walk."""
-        if name not in self._deferred:
-            self._deferred[name] = True
-            if len(self._deferred) > _RECENT_NAMES:
-                self._deferred.popitem(last=False)
-        elif self._deferred[name]:
-            # Failure is only a cost hint. Successful columns enter the
-            # existing in-memory cache and serve later direct requests.
-            self._deferred[name] = False
-            return self.select(view, {name})
+    def first_pair(self, names: set[str], size: int) -> bool:
+        """Let the first short pair share one token pass. Promote repeats."""
+        if not names.isdisjoint(self._deferred):
+            return False
+        for name in names:
+            self.defer(name, size)
+        return True
+
+    def defer(self, name: str, size: int) -> None:
+        """Remember the cost of one unresolved block, bounded per walk."""
+        self._deferred[name] = size
+        if len(self._deferred) > _RECENT_NAMES:
+            self._deferred.popitem(last=False)
+
+    def shared(self, view: View, name: str, size: int) -> dict[str, list[int]] | None:
+        """Estimate the pack band on the second unresolved request."""
+        previous = self._deferred.get(name)
+        if previous is None:
+            self.defer(name, size)
+        elif previous:
+            # Zero suppresses repeated attempts after an unsuccessful search.
+            # Successful columns serve subsequent requests from memory.
+            self._deferred[name] = 0
+            band = _band(0, previous + size)
+            first = _PACK_BANDS - 1 if band is None else band
+            return self.select(view, {name}, first=first)
         return None
 
     def projection(self, key: bytes, name: str, size: int) -> list[int] | None:

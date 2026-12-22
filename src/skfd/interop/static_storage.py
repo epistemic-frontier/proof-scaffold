@@ -73,11 +73,20 @@ def write_columns(
     db.stats.static_columns_written += len(postings)
 
 
-def packed_column(db: _Session, segment: bytes, name: str) -> bytes | None:
+def packed_column(
+    db: _Session, segment: bytes, name: str, first: int = 0
+) -> bytes | None:
     """Only unpack the selected positions. Hash collisions share a page."""
     label = name.encode()
     suffix = _pack_suffix(segment, label)
-    for band in range(_PACK_BANDS):
+    # The observed blocks can come from new views of an old segment.
+    # Treat their combined length only as an ordering hint. Wrap around
+    # on a miss, including after a hash collision or partial eviction.
+    db.stats.static_band_skips += first
+    for i in range(_PACK_BANDS):
+        band = (first + i) % _PACK_BANDS
+        if first and not band:
+            db.stats.static_band_wraps += 1
         before = db.stats.static_read_bytes
         page = db.read_block(_pack_key(suffix, band), table="static_v1")
         if page is None:

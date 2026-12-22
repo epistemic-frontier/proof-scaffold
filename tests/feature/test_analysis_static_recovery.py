@@ -223,3 +223,57 @@ def test_large_projection_is_not_truncated(tmp_path: Path) -> None:
         assert index.projection(key, "too-many", 65) is None
         assert index.projection(key, "too-far", (1 << 16) + 1) is None
     assert handle.stats.static_projection_writes == 1 and not handle.stats.errors
+
+
+def test_streamed_pair_scope_exit_and_first_error(tmp_path: Path) -> None:
+    good = block("A $a T $. B $a T $. a $a T $. ${ $v v $.")
+    scoped = block("a $a T $. ${ A $e T $. B $e T $.")
+    tail = block("u $p T $= A B $. $} x $p T $= ( a B A ) A $. y $p T $= A B $.")
+    assert not run(tmp_path, good + tail)[1]
+    stats, issues = run(tmp_path, scoped + tail)
+    assert stats.static_pair_streams == 1 and stats.static_pair_rows == 3
+    assert stats.static_name_checks == 6 and stats.static_proofs_rebound == 2
+    assert issues == [
+        "x uses unknown or inactive label 'B'",
+        "y uses unknown or inactive label 'A'",
+    ]
+
+
+def test_streamed_pair_republishes_former_locals_and_promotes_repeats(
+    tmp_path: Path,
+) -> None:
+    left = "A $a T $. B $a T $. "
+    proofs = "p $p T $= A B $. q $p T $= A $. "
+    first = block("a $a T $.") + block(left + proofs)
+    assert not run(tmp_path, first)[1]
+    moved = block("a $a T $. " + left) + block(proofs)
+    stats, issues = run(tmp_path, moved)
+    assert not issues and stats.static_pair_streams == 1
+    assert not stats.static_column_reads
+    assert not run(tmp_path, moved + block("r $p T $= B A $."))[1]
+    removed = block("a $a T $.") + block(proofs) + block("r $p T $= B A $.")
+    stats, issues = run(tmp_path, removed)
+    assert stats.static_pair_streams == 1 and stats.static_pair_rows == 2
+    assert stats.static_column_reads == 2 and not stats.static_replayed_rows
+    assert issues == [
+        "p uses unknown or inactive label 'A'",
+        "q uses unknown or inactive label 'A'",
+        "r uses unknown or inactive label 'B'",
+    ]
+
+
+@pytest.mark.parametrize("size", [31, 32])
+def test_streaming_stops_at_projection_threshold(tmp_path: Path, size: int) -> None:
+    both = block("a $a T $. b $a T $. c $a T $.")
+    few = block("c $a T $.")
+    text = "p $p a $= ( b a c a ) C $. " + " ".join(
+        f"p{i} $p T $= c $." for i in range(size - 1)
+    )
+    tail = block(text)
+    assert not run(tmp_path, both + tail)[1]
+    for repeat in (False, True):
+        stats, issues = run(tmp_path, few + tail)
+        assert issues == ["p uses unknown or inactive label 'b'"]
+        assert stats.static_pair_rows == (size if size < 32 else 0)
+        assert stats.static_projection_writes == (2 if size >= 32 and not repeat else 0)
+        assert stats.static_projection_hits == (2 if size >= 32 and repeat else 0)

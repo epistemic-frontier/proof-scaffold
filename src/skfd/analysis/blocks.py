@@ -6,10 +6,11 @@ import io
 import json
 import re
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
+from contextlib import AbstractContextManager, nullcontext
 from hashlib import sha256
 from pathlib import Path
-from typing import TYPE_CHECKING, BinaryIO
+from typing import TYPE_CHECKING, BinaryIO, Protocol
 
 from skfd.interop.mm import Comment, Statement, read_statements, stream_statements
 from skfd.proof.slice import Hypothesis, Pair
@@ -27,7 +28,18 @@ if TYPE_CHECKING:
 _MIN = 16 * 1024
 _WINDOW = 512 * 1024
 _END = re.compile(rb"\$[.}][ \t]*\r?\n")
-_Event = tuple[int, str, str, str, int, str]
+Event = tuple[int, str, str, str, int, str]
+
+
+class BlockObserver(Protocol):
+    """A consumer sharing the same statement stream and transaction."""
+
+    def observe(
+        self, db: _Session, events: Sequence[Event]
+    ) -> AbstractContextManager[None]: ...
+    def finish(self, db: _Session) -> None: ...
+
+
 Projection = tuple[list[int], list[tuple[str, str]]]
 
 
@@ -105,14 +117,20 @@ class BlockReader:
         self.source = source
         self.session = session
         self.describe = Fact.DESCRIPTIONS not in source.missing
+        # Only a complete traversal can certify unchanged local names.
+        self.revision = sha256()
+        self.complete = True
+        self.project_frames = Fact.FRAMES not in source.missing
         self.owners = Fact.OWNERS not in source.missing
         # Populate independent per-assertion evidence even on an R5 upgrade.
         self.salt = b"skfd.mm.block.3" + bytes((self.describe, self.owners))
+        if not self.project_frames:
+            self.salt += b".lex"
         self.projections: Projections | None = None
 
-    def _parse(self, path: Path, raw: bytes) -> tuple[list[_Event], list[str]]:
+    def _parse(self, path: Path, raw: bytes) -> tuple[list[Event], list[str]]:
         # Stage all callbacks. On a speculative EOF nothing has been published.
-        events: list[_Event] = []
+        events: list[Event] = []
         reads: set[str] = set()
         note: Note = (0, "")
 
@@ -135,9 +153,9 @@ class BlockReader:
             ):
                 # Keep negative lookups too. A currently unbound symbol
                 # might acquire a floating hypothesis on a later run.
-                if op in ("$a", "$p"):
+                if self.project_frames and op in ("$a", "$p"):
                     reads.update(body[: body.index("$=")] if "$=" in body else body)
-                elif op == "$e":
+                elif self.project_frames and op == "$e":
                     reads.update(body)
                 events.append((line, label, op, " ".join(body), *note))
                 note = (0, "")
@@ -145,9 +163,10 @@ class BlockReader:
 
     def _block(self, path: Path, raw: bytes, offset: int) -> Iterator[Statement]:
         key = sha256(self.salt + raw).digest()
+        self.revision.update(key)
         stats = self.session.stats
         packed = self.session.read_block(key)
-        events: list[_Event]
+        events: list[Event]
         scope: str | None = None
         saved: list[Projection] | None = None
         if packed is None:
@@ -162,10 +181,14 @@ class BlockReader:
 
         # An include can change the environment in the middle of a block.
         # Expand it live and resume projection reuse at the next boundary.
+        observer = self.source.block_observer
+        has_include = any(e[2] == "$[" for e in events)
         current = None
         projections = None
-        if any(e[2] in ("$a", "$p") for e in events) and not any(
-            e[2] == "$[" for e in events
+        if (
+            self.project_frames
+            and any(e[2] in ("$a", "$p") for e in events)
+            and not has_include
         ):
             current, incoming = self.source.frames.entry(reads)
             if packed is not None and current != scope:
@@ -173,13 +196,19 @@ class BlockReader:
             projections = Projections(incoming, saved if current == scope else None)
         self.projections = projections
         try:
-            for line, label, op, text, start, note in events:
-                if op == "$(":
-                    self.source.boxes.comment([(0, word) for word in text.split()])
-                    continue
-                if self.describe and op in ("$a", "$p"):
-                    self.source.notes[label] = (start + offset if start else 0, note)
-                yield path, line + offset, label, op, text.split()
+            with observer.observe(
+                self.session, events
+            ) if observer and not has_include else nullcontext():
+                for line, label, op, text, start, note in events:
+                    if op == "$(":
+                        self.source.boxes.comment([(0, word) for word in text.split()])
+                        continue
+                    if self.describe and op in ("$a", "$p"):
+                        self.source.notes[label] = (
+                            start + offset if start else 0,
+                            note,
+                        )
+                    yield path, line + offset, label, op, text.split()
         finally:
             self.projections = None
         if packed is None or current != scope:
@@ -196,6 +225,7 @@ class BlockReader:
         describe = self.source._note if self.describe else None
         comment = self.source.boxes.comment if self.owners else None
         if path.stat().st_size < _MIN or self.session.db is None:
+            self.complete = False
             yield from read_statements(path, describe=describe, on_comment=comment)
             return
         with path.open("rb") as stream:
@@ -212,6 +242,7 @@ class BlockReader:
                             raw.count(b"\n") + raw.count(b"\r") - raw.count(b"\r\n")
                         )
                         continue
+                self.complete = False
                 self.session.stats.block_fallbacks += 1
                 stream.seek(position)
                 with io.TextIOWrapper(stream, encoding="utf-8") as rest:

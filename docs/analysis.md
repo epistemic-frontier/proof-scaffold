@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R7
+# Shared Metamath analysis · R14
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -44,6 +44,24 @@ builder execution, knowledge database build, or proof verification is required
 for the source path. The existing linker, verifier and knowledge index provide
 independent comparisons for the shared semantics.
 
+### Reading description syntax
+
+`skfd.analysis.descriptions.markup(q)` needs `Fact.DESCRIPTIONS` and returns
+an immutable index by local assertion label. Each value pairs a base line
+with the first word, the last unmatched opening backtick offset (or `None`)
+and every raw tilde occurrence outside math. Add the base to each offset to
+recover the source line. Offset zero is valid. The target may be empty or
+unsuitable for lookup. Rules still decide whether the description and
+spelling qualify. `q.description(label)` keeps returning absolute token lines.
+
+`skfd.analysis.descriptions.absent_names(q, targets)` needs `Fact.NAMES`.
+Supply a frozenset of spellings after include expansion. The result is the
+subset for which `q.has_assertion` is false. Preserve the original occurrences
+for reporting. Imported ownership, proof-time visibility and ambiguity are
+separate queries. Backends with only the original R3 protocol work through
+both helpers. Native snapshots construct the syntax index on first use and
+share it across RV001, RV002 and RV003. The CLI can release it after the last
+reader. Skipped rules never turn unavailable data into negative evidence.
 
 ## Use a snapshot and develop a rule
 
@@ -72,8 +90,9 @@ This example assumes a self-contained entry with a theorem named `result`.
 Supply `root`, `imports` and `pins` explicitly for installed direct providers.
 `analyze` accepts source input. Use the project-aware CLI for static diagnostics.
 A client planning several runs can request the union of their fact sets.
-`Plan.run` never reads a path or repeats a parse. Monolithic or included source
-is scanned once for static checks and collection. Each direct provider summary
+`Plan.run` never reopens the source or repeats the Metamath parse. With an
+explicit cache it may read and write derived facts in the cache directory.
+Static checks and collection share a statement stream. Each direct provider summary
 is built at most once per CLI invocation. The reverse graph is lazy. Proof bodies
 and verifier stacks are discarded. Persistent storage is opt-in.
 
@@ -220,6 +239,161 @@ An unavailable call relation never exposes a partial index. A released
 relation drops both orientations together. Queries for up to 128 labels
 use the indexed pages when present. Dense queries still scan the forward
 rows. Reachability is computed on demand for the current goals.
+
+### Interpreting description statistics
+
+```sh
+skfd lint --review-rule RV001 --review-rule RV002 --review-rule RV003 \
+  --review-cache "$HOME/.cache/skfd-review" --review-cache-stats --json main.mm
+```
+
+With explicit caching, a description plan without frames can reuse lexical
+blocks for entries of at least 16 KiB. Its block keys differ from those with
+projection data. No frame or call graph is required for the three rules.
+
+| Counter | Unit |
+| --- | --- |
+| `texts_scanned`, `texts_reused` | Distinct normalized texts parsed or restored per index. |
+| `descriptions_shared` | Additional assertions sharing one of those texts, including empty comments. |
+| `targets_checked`, `targets_reused` | Distinct spellings checked or retained per batch, whether found or absent. |
+| `doc_writes`, `doc_evictions` | Database records for syntax buckets and entry membership, counted together. |
+
+Identical texts can move across labels, entries or lines. The index stores
+relative lines. Name reuse is scoped to the last batch at an entry and
+validated against the current visible assertion domain. A complete ordered
+sequence of single-file block keys can certify the local part. Direct exports
+are always compared independently. A multi-file entry, a reader fallback or
+a changed sequence triggers local domain reconstruction. New queries and
+membership changes are resolved even if their readers did not move.
+Full reuse still reads source, visits occurrences and emits current findings.
+The value budget of `docs_v1` is 16 MiB, with a 2 MiB limit per record.
+
+### Interpreting static checks
+
+`skfd lint --review-cache DIR --review-cache-stats --json main.mm`
+shares the native statement stream with the static checker even if the
+selected rules need no frames. The static gate runs before admitting an
+entry to review. An error in one entry does not suppress other entries.
+`analyze` alone has no such gate. No rule or verifier consumes a cached
+static verdict.
+
+Only uninterrupted blocks in physical files of at least 16 KiB can reuse
+clean body checks. The imports must have known native exports. Keep the
+ordinary checks for smaller files, uncertain reader tails, blocks with
+include directives and entries with dynamic providers. Included files can
+qualify separately. Scope changes, label registration, duplicates, local
+constants, include resolution and final scope balance always run live.
+
+A clean body guard checks external proof names at every relevant scope
+depth. A pass bypasses all reader data. For the same ordered proofs,
+compare the relative order of proof sites, scope instructions and
+referenced local declarations. Check the old external groups at the
+current entry and include any changed local names. A collision, unmatched
+scope exit or unknown layout requires considering all names.
+
+For one or two suspect names in a known view, try in-memory and direct
+segment columns first. Each contains positions in an immutable segment.
+Map only the selected spans to the current order. A partial result is
+insufficient. On a miss, look for saved positions for the exact ordered
+proof sequence and label. A second unresolved request for the same name
+in a walk may try the shared packed column once, comparing complete
+labels on up to four pages. Remember up to 64 recent names.
+
+Otherwise screen each current canonical proof text for a space followed
+by the name. Every written proof reference has that prefix. Split just
+the candidates and test exact membership in the compressed header
+(including unused labels) or ordinary proof. Return all matching proof
+sites in order. An empty result for a suspect is inconsistent. Fall back
+to live tokens in this case, for more than two suspects, or without a
+usable view. Never infer absence from a missing column.
+
+Only a previously certified sequence can supply local positions. A view
+of at least 32 proofs can save up to 64 matching ordinals per name,
+encoded as unsigned 16-bit gaps. Allow 16 such writes per walk. Never
+promote a fragment to a segment column. Run visibility tests at first use,
+on expiry and after a failed use even when the positions are cached.
+
+On split, merge, reorder or replacement, locate unchanged rows by the
+full digest of the proof label and body. A point hit suggests the next
+ordinal. A digest page can confirm it without another bucket lookup.
+A mismatch or missing page falls back to point lookup. Two failed
+predictions suspend speculation until two point hits are adjacent.
+Small batches and old segments keep exact point entries. For large
+batches a short tag suggests one or more positions. Every candidate
+needs a full digest match on its page before use. A missing page
+disables the corresponding route.
+A stored sequence view supplies its own ordinals and syntax evidence.
+Recover the distinct written names from current tokens only on the paths
+that need them, including unused compressed header slots. Recheck at the
+current proof sites.
+Remember success only until a live scope exit drops that name. Rebuild
+missing rows from known syntax or take the ordinary path if syntax evidence
+is unavailable. A missing name invokes the original loop in source order
+before activating the theorem. Only clean blocks can contribute new rows.
+The compression alphabet and shape can stay valid even when an implicit
+slot disappears. Graph construction and proof verification keep their
+own checks.
+
+| Counter | Unit |
+| --- | --- |
+| `static_blocks_reused` | Clean body records whose entry conditions still hold. |
+| `static_guard_misses` | Body records found but no longer applicable. New body keys do not count. |
+| `static_bodies_checked`, `static_bodies_reused` | Non-scope statement bodies reaching the checker, including proofs. Scope and registration work still runs on a hit. |
+| `static_proofs_checked`, `static_proofs_reused` | The `$p` subset. A fresh proof need not reach the compressed encoding check. |
+| `static_proofs_rebound` | Reused syntax followed by the original ordered name loop, stopping on the first error. |
+| `static_proofs_guarded` | Reused syntax whose names passed via the reader index without the ordered loop. Subtract both this counter and `static_proofs_rebound` from `static_proofs_reused` for whole-block reuse. |
+| `static_reader_hits` | Hits on sequence views. Whole-body passes bypass this lookup. |
+| `static_layout_hits` | Views whose proof and scope order permits testing an earlier body guard. Changed local sites still add candidates. |
+| `static_name_checks` | Distinct name tests scheduled at proof sites, including row checks after sharing successes. Excludes guard sets, index construction and the original ordered loop. |
+| `static_proofs_indexed`, `static_pairs_indexed` | New proof rows and distinct written names per new row staged from clean blocks. Repeated names count once within a proof. |
+| `static_segments_written`, `static_columns_written` | Segments and segment/name columns submitted to the cache. Check errors and evictions separately for persistence. |
+| `static_column_reads`, `static_column_pairs` | Column loads and positions decoded before filtering through current spans. In-memory hits add neither. |
+| `static_column_bytes` | Value bytes read during successful column loads, including checksums and other pages considered in a successful packed search. |
+| `static_columns_packed`, `static_packs_written` | Logical names assigned to packs and physical pages submitted to the cache. The first is included in `static_columns_written`. |
+| `static_pack_reads`, `static_pack_bytes`, `static_pack_hits` | Loaded pages, their stored value bytes and exact label hits. Includes pages searched unsuccessfully. Byte counts overlap `static_column_bytes`. |
+| `static_projection_rows`, `static_projection_candidates`, `static_projection_pairs` | Proof texts screened per name, candidates split and exact distinct (name, proof position) matches on local recovery. |
+| `static_projection_hits`, `static_projection_bytes` | Usable saved lists and value bytes read while looking them up. These bytes also count toward `static_read_bytes`. |
+| `static_projection_writes`, `static_projection_write_bytes`, `static_projection_evictions` | Saved lists submitted, stored value bytes written and local lists removed on commit. Included in static totals. |
+| `static_routes_written` | Compact route buckets submitted for publication. |
+| `static_route_reads`, `static_route_entries`, `static_route_hits` | Nonempty compact route buckets loaded, entries in those buckets and positions confirmed via full digest comparison. Includes bucket reads for publication. |
+| `static_locator_buckets`, `static_locator_entries` | Distinct point buckets requested per index, including misses and publication, and complete entries unpacked from them. |
+| `static_digest_pages`, `static_predicted_rows` | Successful digest page loads and exact successor matches. The latter are a subset of reused positions. |
+| `static_rows_reused`, `static_row_pairs` | Positions reused on the row path and distinct written names in them. |
+| `static_replayed_rows` | Proofs whose names are recovered from live tokens using existing syntax evidence. Includes reused positions and syntax-only hits. |
+| `static_row_pages` | Retained for comparing older versions. R12 through R14 load no forward name pages. |
+| `static_dense_scans` | Blocks switching to tokens because more than two names failed. Structural misses also use tokens without incrementing this counter. |
+| `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
+| `static_writes`, `static_evictions` | Records written or evicted across the static table. |
+| `static_pack_evictions`, `static_eviction_batches` | Physical pack rows removed and nonempty static DELETE statements on commit. One statement may remove many rows. |
+| `static_budget_scans` | Exact passes over static value sizes, including bootstrap and reconciliation after replacements. |
+| `static_reclaimed_bytes` | Stored value bytes evicted on commit. Excludes overwritten values, keys and SQLite overhead. |
+
+The private `static_v1` table keeps its 24 MiB value budget and 2 MiB
+per-record limits. On first static publication, reconcile sizes and install
+transactional insert and update charges. Each charge counts the entire new
+value. Replacements and deletes can overstate the total. Reconcile before
+evicting. Keep at most 128 local lists after commit. On crossing this
+limit, remove a batch to leave the newest 96. On actual byte overflow,
+discard local lists first. If still over budget, remove packed pages in increasing recovery
+bands, oldest first within each band. Aim for one eighth free within the
+last necessary band. Stop before entering another band just for headroom.
+If all packs are exhausted, take the required oldest core records. When
+no packs were removed in the transaction, retain the one-eighth target
+only until 128 FIFO rows have been removed. Enforce the hard byte limit
+even if that requires more rows. SQLite may reuse freed pages without
+shrinking the file.
+Existing clean body guards and R9/R10 syntax evidence
+remain usable. R11 views, columns and point lookups also work. Old name
+pages age out with the rest of the table. R11 segments lack digest pages.
+A whole-body pass does not backfill them. Damaged, missing or oversize
+records can increase work. Use a fresh private directory to measure a cold
+build, or omit caching to check a result independently. See
+[entry conditions](../projects/033-static-checks.en.md),
+[reader invalidation](../projects/033-static-visibility.en.md),
+[storage and projection](../projects/033-static-index.en.md),
+[recovery and eviction](../projects/033-index-recovery.en.md),
+[retention costs](../projects/033-index-retention.en.md) and
+[local recovery](../projects/033-index-projection.en.md).
 
 ## Evolution
 

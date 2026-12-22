@@ -29,11 +29,47 @@ at least one `--review-target`. Any target also requests RV008.
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
 review and stores local statement blocks, frame projections, compressed slot
-counts and summaries of direct MM providers. Treat the directory as sensitive
-source material. It can contain proof tokens, descriptions, paths, formulas
+counts, calls, static checks, written proof references, description syntax,
+name lookups and summaries of direct MM providers. Treat the directory as
+sensitive source material. It can contain proof tokens, descriptions, paths, formulas
 and labels. Use only a directory you control. Add
 `--review-cache-stats` to send counters to stderr without changing JSON stdout.
-Omit the cache option for an independent run. Cache files are disposable.
+For RV001 through RV003, inspect `texts_scanned` and `texts_reused` for distinct
+descriptions. RV003 also reports `targets_checked` and `targets_reused` for
+distinct references, including missing names. A moved or repeated reference
+can change the report even when these counters show full reuse.
+For static checks, compare `static_proofs_checked` with `static_proofs_reused`.
+Among the reused proofs, `static_proofs_rebound` entered the ordered name
+check, stopping at the first error. `static_proofs_guarded` shared checks
+through an index of written names, including unused compressed slots.
+`static_proofs_indexed` counts newly stored proof rows. A changed proof
+sequence can reuse existing positions (`static_rows_reused`) in a new order.
+`static_predicted_rows` counts adjacent positions confirmed by full digests.
+`static_replayed_rows` counts proofs whose written names were extracted from
+current tokens. This includes proofs that reused a stored position.
+`static_route_hits` counts large-batch addresses verified against a full
+digest. A short route tag alone cannot certify a proof.
+`static_column_reads` and `static_column_pairs` count retrieved name lists
+and their decoded positions, including old positions filtered out by the
+current input. A packed lookup can load several pages (`static_pack_reads`)
+while decoding just one name. `static_pack_hits` counts the names found.
+For a narrow request the first direct miss can be resolved from the
+current proof sequence. `static_projection_rows` counts proof texts
+screened per name, `static_projection_candidates` counts those split
+for exact matching and `static_projection_pairs` counts positions found.
+`static_projection_hits` counts previously saved sequence-local results.
+These are positions only. Visibility is always checked at the current site.
+`static_projection_bytes` and `static_projection_write_bytes` count stored
+value bytes read and written for these results. Broader failures may
+scan tokens (`static_dense_scans`).
+`static_budget_scans` counts full static value-size reconciliations and
+`static_reclaimed_bytes` counts evicted values, excluding SQLite overhead.
+`static_pack_evictions` counts discarded pages. `static_eviction_batches`
+counts nonempty static DELETE statements. One statement can remove many
+physical records, and one packed record can hold many logical names.
+Whole-block checks and live scope handling still run. Review skips an entry
+on a static error. Omit the cache option for an independent run. Cache
+files are disposable.
 
 Full review automatically inherits version 1 `skfd-lint.toml` declarations from
 installed native dependencies. Inspect `inherited` and `skipped` before treating

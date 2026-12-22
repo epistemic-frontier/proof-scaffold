@@ -1,6 +1,6 @@
 # Project 033 · R7 incremental call graph
 
-[中文](033-call-graph.zh.md) · [R6 frames](033-frame-dependencies.en.md) · [Evidence and authority](../references/018-deterministic-review.en.md)
+[中文](033-call-graph.zh.md) · [R6 frames](033-frame-dependencies.en.md) · [R8 descriptions](033-description-dependencies.en.md) · [Evidence and authority](../references/018-deterministic-review.en.md)
 
 22 December 2026 · Native engineering experiment. Keep the public queries, review rules, verification boundary and opt-in flag. Defer cross-language rule exchange.
 

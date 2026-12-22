@@ -16,8 +16,8 @@ from .static_index import ReaderIndex, Ref, View
 
 Scope = tuple[Path, int, set[str]]
 
-# Keep the sparse threshold fixed while comparing recovery policies.
-_COLUMN_LIMIT = 2
+# Limit one joint lookup to half the 16-write allowance for the walk.
+_LOCAL_LIMIT = 8
 # Keep short sequences out of the persistent projection budget.
 _MIN_PROJECTION = 32
 
@@ -62,6 +62,21 @@ def _names(parts: list[str]) -> list[str]:
     return parts[start:]
 
 
+def _lookup(
+    index: ReaderIndex, view: View, key: bytes, size: int, name: str
+) -> list[int] | None:
+    """Prefer a resident or direct column, then an exact fragment, then a pack."""
+    positions = index.select(view, {name}, packed=False)
+    if positions is not None:
+        return positions[name]
+    if size >= _MIN_PROJECTION:
+        saved = index.projection(key, name, size)
+        if saved is not None:
+            return saved
+    shared = index.shared(view, name, size)
+    return shared[name] if shared is not None else None
+
+
 def _select(
     index: ReaderIndex,
     view: View,
@@ -72,18 +87,9 @@ def _select(
     """Resolve each suspect for this exact, previously clean proof sequence."""
     result: dict[str, list[int]] = {}
     for name in sorted(suspect):
-        positions = index.select(view, {name}, packed=False)
+        positions = _lookup(index, view, key, len(proofs), name)
         if positions is not None:
-            result.update(positions)
-            continue
-        if len(proofs) >= _MIN_PROJECTION:
-            saved = index.projection(key, name, len(proofs))
-            if saved is not None:
-                result[name] = saved
-                continue
-        shared = index.shared(view, name)
-        if shared is not None:
-            result.update(shared)
+            result[name] = positions
             continue
         # A partial answer from any old segment has been discarded.
         # Every reference follows a space in the canonical statement.
@@ -192,16 +198,19 @@ class _Readers:
             missing = required.difference(active, known)
             self.visible.update(required - missing)
             return True, bool(missing)
+        return True, bool(self.due) and self._scheduled(i, active, known)
+
+    def _scheduled(self, i: int, active: set[str], known: set[str]) -> bool:
         due = self.due.pop(i, None)
         if not due:
-            return True, False
+            return False
         self.db.stats.static_name_checks += len(due)
         missing = due.difference(active, known)
         if missing:
             # A later declaration can repair a failed read. Never remember
             # failure as a verdict. The original loop reports the first issue.
             self.schedule(missing)
-        return True, bool(missing)
+        return bool(missing)
 
     def publish(self, events: Sequence[Event], body_key: bytes) -> None:
         if self.key is None:
@@ -229,6 +238,99 @@ class _Readers:
             for i, names in self.rows.items():
                 groups[bisect_right(self.cuts, i)].update(names)
         return [sorted(group - local) for group in groups]
+
+
+class _JointReaders(_Readers):
+    """Combine scheduled hits with one pass over the unresolved names."""
+
+    def __init__(
+        self,
+        index: ReaderIndex,
+        names: set[str],
+        saved: dict[str, list[int]],
+        prior: list[list[str]] | None,
+        key: bytes | None,
+        size: int,
+    ) -> None:
+        # Schedule completed columns before adding the empty fragments.
+        # The latter stay strictly behind self.next during the walk.
+        super().__init__(index, None, saved, prior)
+        self.unresolved = names.difference(saved)
+        self.targets: dict[str, list[int]] = {name: [] for name in self.unresolved}
+        self.fragment = key
+        self.size = size
+        self.pair = len(names) == 2
+        stats = self.db.stats
+        stats.static_joint_streams += 1
+        stats.static_joint_names += len(self.targets)
+        stats.static_joint_mixed += bool(saved)
+        stats.static_pair_streams += self.pair
+        stats.static_dense_scans += not self.pair
+        saved.update(self.targets)
+
+    def schedule(self, names: set[str]) -> None:
+        self.visible.difference_update(names)
+        super().schedule(names)
+
+    def advance(
+        self, active: set[str], known: set[str], body: list[str]
+    ) -> tuple[bool, bool]:
+        i = self.next
+        self.next += 1
+        # Even a failed scheduled check must not hide a contribution to
+        # another column. The caller still diagnoses in original token order.
+        missing = bool(self.due) and self._scheduled(i, active, known)
+        stats = self.db.stats
+        stats.static_joint_rows += 1
+        stats.static_pair_rows += self.pair
+        hits = self.unresolved.intersection(_names(body))
+        stats.static_joint_pairs += len(hits)
+        for name in hits:
+            self.targets[name].append(i)
+            if name not in self.visible:
+                stats.static_name_checks += 1
+                if name in active or name in known:
+                    self.visible.add(name)
+                else:
+                    missing = True
+        if self.fragment is not None and self.next == self.size:
+            # Only the exact, fully consumed view certifies these positions.
+            # A binding failure does not change written names.
+            for name in sorted(self.targets):
+                self.index.remember(self.fragment, name, self.targets[name])
+        return True, missing
+
+
+def _keep_joint(size: int, width: int) -> bool:
+    """Amortize each local lookup over at least half the pair threshold."""
+    return width <= _LOCAL_LIMIT and 2 * size >= _MIN_PROJECTION * width
+
+
+def _joint(
+    index: ReaderIndex,
+    view: View,
+    key: bytes,
+    size: int,
+    names: set[str],
+    prior: list[list[str]] | None,
+) -> _Readers:
+    saved: dict[str, list[int]] = {}
+    persist = _keep_joint(size, len(names))
+    # First pairs need no shared lookup. Remember both lengths so a later
+    # request in the walk can still promote a hot column.
+    if len(names) == 2 and not index.first_pair(names, size):
+        for name in sorted(names):
+            values = _lookup(index, view, key, size, name)
+            if values is not None:
+                saved[name] = values
+    elif persist:
+        for name in sorted(names):
+            values = index.projection(key, name, size)
+            if values is not None:
+                saved[name] = values
+    if len(saved) == len(names):
+        return _Readers(index, None, saved, prior)
+    return _JointReaders(index, names, saved, prior, key if persist else None, size)
 
 
 class StaticBlocks:
@@ -285,10 +387,10 @@ class StaticBlocks:
                                 for n, place in view.declarations.items()
                                 if sites.get(n) != place
                             )
-            if suspect is not None and len(suspect) > _COLUMN_LIMIT:
-                db.stats.static_dense_scans += 1
-            elif suspect is not None:
+            if suspect is not None:
                 assert key is not None
+                if len(suspect) >= 2:
+                    return _joint(self._index, view, key, len(proofs), suspect, groups)
                 positions = _select(self._index, view, key, proofs, suspect)
                 if positions is not None:
                     return _Readers(self._index, None, positions, groups)
@@ -360,6 +462,11 @@ class StaticBlocks:
             self._readers = self._prepare(db, events, local, raw is not None, suspect)
         try:
             yield
+            if isinstance(self._readers, _JointReaders) and (
+                self._readers.next != self._readers.size
+            ):
+                # A prefix cannot replace a guard for the complete block.
+                return
             if self._readers and len(self.issues) == before:
                 self._readers.publish(events, key)
                 if raw is None:

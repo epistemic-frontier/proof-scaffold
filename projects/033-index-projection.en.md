@@ -1,6 +1,6 @@
 # Project 033 · R14 recovering sparse proof readers on demand
 
-[中文](033-index-projection.zh.md) · [R13](033-index-retention.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r14-local-projections)
+[中文](033-index-projection.zh.md) · [R15](033-reader-choice.en.md) · [R13](033-index-retention.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r14-local-projections)
 
 22 December 2026. Research prototype behind `--review-cache`. The eight rules, public queries, diagnostic order and independent verification boundary stay unchanged.
 

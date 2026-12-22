@@ -1360,3 +1360,572 @@ agreed on ordered static errors and used interchangeable cold databases.
 Processes alternated order on a shared host. These timings show no
 consistent end-to-end speedup. The measurements support reduced value
 loads and selective recovery. Keep caching opt-in.
+
+## R15 reader choice
+
+[Design](../../projects/033-reader-choice.en.md) · [中文](../../projects/033-reader-choice.zh.md) · [Counters](../../docs/analysis.md#interpreting-static-checks)
+
+Use separate R14 (`8ea21ef`) and R15 installed interpreters, absolute
+paths, assertions enabled and the pinned R11 inputs. Run the R15 scripts
+from this directory. Historical commands use the corresponding revision.
+The measurements use Linux and CPython 3.12.16. Keep the same Python and
+compression library for exact byte counts.
+
+```bash
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH PYTHONOPTIMIZE
+work=$(mktemp -d)
+for input in set before; do
+  cp "/data/$input.mm" "$work/set.mm"
+  "$R14" -m skfd.cli lint --review --json --review-cache "$work/$input" "$work/set.mm" > "$work/$input.json"
+  "$R14" choice_probe.py "/data/$input.mm" "$work/$input" --limit 0 --runs 4 --states intact
+done
+"$R14" signal_probe.py /data/set.mm
+"$R15" signal_probe.py /data/before.mm
+"$R15" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 0 --runs 2
+"$R14" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 384 --runs 6
+for python in "$R14" "$R15"; do
+  "$python" sparse_probe.py /data/set.mm "$work/set"
+done
+# Serial controls. Substitute a CPU in the allowed set if needed.
+taskset -c 3 "$R15" dispatch_probe.py /data/set.mm "$work/set" --pair-paths --runs 16
+taskset -c 3 "$R15" dispatch_probe.py /data/set.mm "$work/set" --mixed --limit 384 --runs 12
+taskset -c 3 "$R15" dispatch_probe.py /data/before.mm "$work/before" --limit 384 --runs 8
+taskset -c 3 "$R14" choice_probe.py /data/set.mm "$work/set" --limit 384 --runs 8 --states intact half absent
+taskset -c 3 "$R14" choice_probe.py /data/set.mm "$work/set" --limit 0 --runs 4 --states intact
+"$R15" priority_probe.py /data "$work/before" matched
+"$R15" reserve_probe.py /data/before.mm "$work/before"
+"$R15" repair_probe.py /data "$work/before" matched --r14-python "$R14"
+"$R15" static_probe.py /data/set.mm --r14-python "$R14" --fanout
+"$R15" static_probe.py /data/before.mm --after /data/after.mm --r14-python "$R14"
+"$R15" aging_probe.py /data --r14-python "$R14"
+"$R15" replay.py /data/set.mm --r14-python "$R14" --unused-root
+"$R15" repeat_edit.py "$R14" 3 /data
+"$R15" repeat_edit.py "$R14" 3 /data --deletions --warm-pairs 3
+```
+
+### Loading time and prediction costs
+
+`choice_cases.py` independently reads the compressed headers. Each name
+gets a fresh reader over the same cold single segment. Its requests arrive
+in source order. Only reporting and the independent reference use the
+complete sequence of future sites. Exclude the three high-frequency
+controls from low-frequency totals. A limit of zero includes every label
+with 1–16 distinct proof readers. Positive limits sample each of four
+strata (one, two, 3–5, 6–16 blocks) with seed 3315.
+
+`choice_probe.py` isolates first versus second use against always using
+current tokens. A failed shared search falls back to tokens for the
+remaining references. These controls omit persistent repairs. The
+forecast uses one exact-label advisory page per query. The threshold
+of 128 comes from the first R13 cost band. `signal_probe.py` checks the
+input against the actual cold writer. Construction covers grouping, key
+generation, compression and SQLite writes. Report the median of seven
+builds, excluding commit. No hint is published by the production path.
+
+Rotate method order. Time selection including the lookup decision,
+matching and checking positions. Input preparation, the common view and
+token construction and commit are outside this scope. Sum each rotation
+across the four strata before taking the median. The counterfactual
+subtracts the measured decision **within each rotation**. It does not
+represent a usable free predictor.
+
+| Initial sweep, CPU seconds | Queries | Immediate | Second use | Tokens | Forecast without decision | Decision | Forecast including decision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Main | 37,002 | 6.262 | 7.285 | 8.258 | 5.925 | 1.014 | 6.963 |
+| #5436 parent | 36,323 | 6.336 | 7.673 | 8.156 | 6.088 | 1.104 | 7.167 |
+
+The initial publication medians were 58.12 and 36.67 ms for 111,712 and
+113,142 value bytes. On main the forecast read 16,224,753 hint bytes
+across independent queries. No hit rate over a real editor session is
+implied. The initial sweeps shared the host with other jobs.
+
+In the serial CPU-pinned full main rerun, the four-rotation medians were
+4.911 s immediate, 5.863 s second use, 6.736 s tokens and 5.830 s with
+forecasting, including 0.854 s of decision time. Building the summary
+took another 40.98 ms. Even after subtracting the decision within each
+rotation the median was 4.951 s. The apparent benefit of a free predictor
+did not replicate. Immediate lookup won in all four complete rotations.
+
+On the same 1,536 serial sample queries, remove bands 0 and 1 or all
+four from disposable copies. Charge lookup costs even if the packs
+are gone. Each column below is a median over eight rotations in ms.
+
+| Packs | Immediate | Second use | Tokens | Forecast including decision | Decision alone |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Intact | 274.83 | 363.59 | 482.11 | 318.35 | 37.78 |
+| Half | 525.02 | 507.92 | 513.40 | 496.73 | 48.75 |
+| Absent | 578.14 | 571.28 | 523.31 | 611.60 | 52.48 |
+
+Even in the half case, paying the 35.63 ms sample publication cost once
+would erase the observed forecast advantage over the second-use policy.
+
+### Actual dispatch
+
+`dispatch_probe.py` times production selection, including projection
+writes, in disposable savepoints. The natural-order control starts at
+band zero and disables pair streaming. Its counts also match an installed
+R14 wheel on the same sample. The two-name controls time preparation and
+per-row checks with both names missing. They include view lookups. Keep
+these timings separate from the loading-time experiment.
+
+| Dual-name case, median of 16 rotations in ms | Immediate | Natural order | Tokens | R15 |
+| --- | ---: | ---: | ---: | ---: |
+| 118 mixed blocks | 55.17 | 40.61 | 22.29 | 32.17 |
+| 51 short blocks alone | 22.02 | 14.57 | 6.20 | 8.25 |
+| 105 repeated hot blocks | 17.50 | 18.44 | 21.01 | 18.33 |
+
+Across 15,023 cross-block names, deferring 7,779 lower bands reduced
+pack reads by exactly that amount on the original snapshot. No search
+wrapped there. Separate tests force overlapping estimates, collisions,
+wraparound and exhausted packs. An isolated loop recomputing the start
+from each pair of lengths took 2.54 ms for those 15,023 decisions on
+the initial sweep. This timer includes loop and output construction.
+The normal production timings already include the decision.
+
+The #5436 edit still indexed four proof rows after matched pressure.
+R3 output and ordered diagnostics agree. In three alternating CLI pairs,
+R14 and R15 median wall seconds were 12.789 / 13.879 for warm main,
+13.155 / 13.157 for #5436, 8.339 / 8.636 for removing `df-topgen` and
+8.642 / 8.306 for removing `wcel`. No whole-command speedup is claimed.
+
+## R16 joint queries
+
+Use the R15 wheel from `2077bb9` and an independently installed candidate.
+`R15` and `R16` below are absolute paths to their Python interpreters.
+`corpus` has the three pinned databases named `set.mm`, `before.mm` and
+`after.mm`. Run in this directory with assertions enabled. Set `cpu` to a
+permitted logical CPU. Use a fresh directory for each cold seed.
+
+```sh
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+work=$(mktemp -d)
+for file in set before; do
+  cp "$corpus/$file.mm" "$work/set.mm"
+  "$R15" -m skfd.cli lint --review --json --review-cache "$work/$file" "$work/set.mm" > "$work/$file.json"
+  for python in "$R15" "$R16"; do
+    taskset -c "$cpu" "$python" joint_probe.py "$corpus/$file.mm" "$work/$file" --runs 9
+  done
+done
+for python in "$R15" "$R16"; do
+  taskset -c "$cpu" "$python" dispatch_probe.py "$corpus/set.mm" "$work/set" --pair-paths --runs 16
+  "$python" sparse_probe.py "$corpus/set.mm" "$work/set"
+done
+"$R16" joint_edit.py "$corpus/set.mm" "$work/set" --r15-python "$R15"
+"$R16" joint_edit.py "$corpus/set.mm" "$work/set" --r15-python "$R15" --reverse
+"$R16" reserve_probe.py "$corpus/before.mm" "$work/before"
+"$R16" priority_probe.py "$corpus" "$work/before" matched
+"$R16" repair_probe.py "$corpus" "$work/before" matched --r15-python "$R15"
+"$R16" aging_probe.py "$corpus" --r15-python "$R15"
+"$R16" replay.py "$corpus/set.mm" --r15-python "$R15" --unused-root
+"$R16" static_probe.py "$corpus/before.mm" --after "$corpus/after.mm" --r15-python "$R15"
+"$R16" static_probe.py "$corpus/set.mm" --fanout --r15-python "$R15"
+```
+
+### Selection costs and position checks
+
+`joint_probe.py` takes every eighth native block starting at zero.
+Independent parsing of compressed headers supplies all ordinals and
+checks the external name set against the stored guard. Shuffle sorted
+external names with seed 3316. Require at least one more name than the
+query width. For each independent history remove the first `k` names,
+retry, replace one name, reverse the replacement, restore all names and
+redo the initial removal. The simulated entry supplies just the current
+external visibility. All other names stay valid. A new observer and
+reader index serve each step. Keep SQLite writes until the history ends
+and roll back before the next one. Compare the exact ordered positions
+and the list of rows needing the ordinary reference loop at every step.
+
+`selection_ns` starts upon entering reader preparation and includes
+view reads, the policy decision, proof visits, scheduling and fragment
+writes. Undo passes the block guard and contributes zero selection time.
+`cpu_ns` also charges observer setup, the body digest, guard lookup,
+visibility filter and finish. Both exclude token construction, reference
+output, transaction commit and the independent oracle. Each table entry
+is the median of nine complete sums, in CPU milliseconds. The two wheels
+ran separately. Within R16, rotate normal selection, disabling joint
+fragments (`tokens`) and attempting to save every width starting at 32
+proofs (`memo`). The last control still enforces the 16-write walk limit.
+All three use the same joint reader. Use `--split` to separate lengths
+32–63 and 64 or more. The first snapshot informed the threshold, the
+second is a related earlier snapshot of the same database.
+
+| Long views on 4117c0ce | R15 | Joint, tokens only | Joint, attempt all | R16 | R15 with guards | R16 with guards |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 120.56 | 91.46 | 80.52 | 75.20 | 253.29 | 195.14 |
+| 3 | 152.91 | 91.11 | 82.96 | 84.71 | 287.66 | 213.33 |
+| 4 | 152.84 | 95.30 | 89.62 | 86.05 | 295.52 | 214.02 |
+| 8 | 149.21 | 109.04 | 138.86 | 107.97 | 292.75 | 253.38 |
+| 16 | 150.87 | 105.04 | 174.10 | 107.55 | 288.49 | 252.37 |
+| 32 | 148.98 | 125.28 | 301.44 | 128.63 | 286.75 | 297.68 |
+
+Widths 2–16 have 66 histories and 4,495 proofs per pass. Width 32 has
+65 and 4,443. Local writes in the pair histories went from 3,820 to
+8,870 bytes. Total static values read fell from 1,541,783 to 806,832
+bytes. Four-name queries instead read 799,523 versus 786,041 bytes and
+wrote 4,524 versus zero. The gain for these comes largely from skipping
+construction of complete rows.
+
+| Long views on 9eb2c7bd | R15 | Joint, tokens only | Joint, attempt all | R16 | R15 with guards | R16 with guards |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 157.75 | 117.19 | 109.27 | 119.26 | 327.65 | 309.86 |
+| 3 | 195.10 | 106.59 | 103.49 | 107.48 | 380.99 | 285.24 |
+| 4 | 177.32 | 114.67 | 115.74 | 109.40 | 334.83 | 269.14 |
+| 8 | 155.31 | 114.94 | 136.97 | 116.80 | 296.40 | 277.95 |
+| 16 | 163.93 | 118.87 | 174.96 | 112.16 | 305.20 | 268.76 |
+| 32 | 165.44 | 144.80 | 326.35 | 143.68 | 320.39 | 330.06 |
+
+Widths 2–16 have 65 histories and 4,599 proofs per pass. Width 32 has
+64 and 4,547. At width two, R16 and `memo` perform the same work. At
+widths 16 and 32, R16 and `tokens` perform the same work. The observed
+differences between identical paths illustrate timing noise. Guarded
+width-32 totals increased on both snapshots. Short pair selection also
+rose from 34.05 to 38.81 ms and 29.20 to 30.68 ms, respectively.
+
+The separate R15 pair probe shares an index across blocks, with no retry.
+On the 118 mixed pairs the two installed defaults took 40.70 and 27.46 ms
+and read 151,063 and 40,162 bytes. Repeated `wcel` and `wi` on 105 blocks
+took 21.53 and 20.45 ms. On R16, `now` forces immediate columns and
+`tokens` bypasses shared and local reads. `normal` disables the first-pair
+shortcut and band estimate while retaining the installed fallback. Use
+the R15 wheel for the historical R15 behavior.
+
+### Independent processes on the full input
+
+`joint_edit.py` renames just the five `$a` declaration labels
+`df-funpart`, `df-fullfun`, `df-image`, `df-succf` and `df-apply`,
+replacing `df-` with `zz-` without moving any source bytes. Their references
+occur in the same 109-proof block. Every changed input is checked against
+an uncached command, every undo against R3 and both cached versions
+against one another at the same path. Alternate which version runs first.
+Pass `--reverse` to invert the order with fresh copies of the same cold
+seed. The two extra cross-reads are outside the seven-step totals.
+
+| Step | Renamed indices, starting at zero | Diagnostics | R15 screened / replayed rows | R16 local hits | R16 streamed names / rows | R16 local bytes read / written |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Pair | 0, 1 | 5 | 218 / 0 | 0 | 2 / 109 | 0 / 88 |
+| Retry | 0, 1 | 5 | 0 / 0 | 2 | 0 / 0 | 88 / 0 |
+| Extend | 0, 1, 2, 3 | 9 | 0 / 109 | 2 | 2 / 109 | 88 / 88 |
+| Replace | 0, 1, 3, 4 | 8 | 0 / 109 | 3 | 1 / 109 | 132 / 42 |
+| Narrow | 3, 4 | 3 | 218 / 0 | 2 | 0 / 0 | 86 / 0 |
+| Undo | none | 0 | 0 / 0 | 0 | 0 / 0 | 0 / 0 |
+| Redo | 0, 1 | 5 | 0 / 0 | 2 | 0 / 0 | 88 / 0 |
+
+R15 screening is a per-name substring test. Replay constructs complete
+rows. R16 streaming intersects the unresolved set with existing proof
+tokens. These units have different costs. The full trace read 11,233,236
+and 11,233,542 static value bytes respectively, with 5,930 and 5,974
+bytes written. The small increase buys 11 local hits instead of four.
+R16 consumed all four applicable R15 fragments in the cross-read.
+R15 correctly replayed 109 rows in the opposite direction. The measurements
+do not establish a whole-command speedup.
+
+Across the seven commands, the first order took 89.100 s on R15 and
+93.763 s on R16. Inverting the alternating order on fresh caches gave
+86.927 and 90.219 s. Combined user and system CPU seconds were
+88.740 / 92.722 and 85.593 / 89.036. Other regression work shared
+the host. The candidate was slower in both trials.
+
+Replay the same seven external name sets in the one affected reader
+block to measure the scale of the change. This is a separate experiment
+on a prepared view. Verify its positions, rebound counts and fragment
+traffic against the whole-file traces.
+
+```sh
+for python in "$R15" "$R16"; do
+  taskset -c "$cpu" "$python" joint_probe.py "$corpus/set.mm" "$work/set" --edited --runs 201
+done
+```
+
+Median reader CPU time for all seven steps was 2.8230 ms on R15,
+2.6899 ms for R16 with joint fragments disabled and 2.4245 ms on R16.
+Including block guards gave 6.1325 and 5.7662 ms for the two defaults.
+The initial pair grew from 0.379 to 0.517 ms. Savings on overlapping
+and narrower queries more than recovered that cost in the local trace.
+The roughly 0.40 ms difference cannot account for the seconds of
+variation in complete commands. Profile the common work separately
+before attributing a command-level regression to a specific stage.
+
+## R17 whole-command costs
+
+[Results](../../projects/033-lint-cost.en.md) · [中文](../../projects/033-lint-cost.zh.md)
+
+Use Linux, CPython 3.11+ and an installed R16 interpreter. R17 changes
+only research code, tests and documentation. Run in this directory with
+the three R11 files (`set.mm`, `before.mm`, `after.mm`) under `/data`.
+Select one permitted CPU on the host. Use a private temporary directory
+with at least 1 GiB free. The reported runs used CPU 3, CPython 3.12.16,
+a local tmpfs, warm file pages and the default collector unless specified.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=7
+unset PYTHONPATH SKFD_PATH PYTHONOPTIMIZE
+taskset -c 3 "$R16" lint_cost.py /data --rounds 1 > matrix.jsonl
+taskset -c 3 "$R16" lint_cost.py /data --cases warm edit --rounds 3 --modes control clock defer > paired.jsonl
+taskset -c 3 "$R16" lint_limits.py /data set > resident-set.jsonl
+taskset -c 3 "$R16" lint_limits.py /data before > resident-before.jsonl
+taskset -c 3 "$R16" lint_limits.py /data set --walk --rounds 3 > walk.jsonl
+"$R16" lint_summary.py matrix.jsonl paired.jsonl resident-set.jsonl resident-before.jsonl walk.jsonl > summary.json
+```
+
+Each `control` starts `python -m skfd.cli lint --json` with an absolute
+entry. `static` ends there. `plain` adds `--review`. The remaining cases
+also add `--review-cache DIR --review-cache-stats`. The default plan runs
+RV001–RV007. RV008 needs a target and has separate regression tests.
+A new process and an empty review cache are independent conditions.
+For `cold` the directory is absent. For `warm` and `invalid` copy a seed
+made on `set.mm`. For `edit` copy the seed made on `before.mm` and write
+`after.mm` to the same path. Delete only `df-topgen` for `invalid`.
+Corpus and cache preparation, comparisons and statistics aggregation
+stay outside the clock. A seed has run number zero. Successive rounds
+rotate the mode order by one. Never time different modes concurrently.
+
+The parent uses temporary files for both output streams and waits through
+process exit. It records elapsed wall time, user plus system CPU and
+Linux maximum RSS. Compare the exit code and SHA-256 of all stdout with
+only the JSON string for the absolute entry replaced, using R3 for
+successful reviews, R9 for the deletion and a separate native static
+control. The counters on stderr remain separate from this comparison.
+
+The `clock` child calls the same CLI entry point and times a single
+`Analysis.metamath` call. CPU from process start to that call includes
+probe imports. The walk ends at `Plan.consume` or at the return from
+`metamath` on static-only runs and failures. Review includes plan
+execution, lazy queries, rule checks, sorting and retirement. Cleanup
+ends at return from `metamath`. Output ends after CLI return and flushing.
+Exit is the remaining process CPU, including writing the sidecar.
+`wall_marks` are monotonic timestamps within a child. Never add the nested
+rule clocks or the overlapping GC wall pauses to the exclusive CPU phases.
+
+`sample` adds a 2 ms requested ITIMER_PROF interval only during the walk.
+The nearest recognized Python frame gets one sample. A suspended generator
+does not own its caller's time. CPython can defer signal handling during C
+calls and collections. Use the sample distribution to locate work, not
+as a precise split of native calls or pause duration. `defer` uses the
+same clocks as `clock`, disables automatic cyclic GC for the CLI body and
+charges one explicit full collection after return. It runs in a disposable
+child. No collector settings escape into the parent.
+
+`lint_limits.py` invokes `main` with an explicit root, the same cache
+flags and captured JSON in one interpreter. A successful initial walk
+can retain one immutable single-file revision. Later calls include
+rechecking bytes, CLI setup, all selected rules and JSON generation.
+The `--walk` control always uses the native traversal. Each note edit
+replaces `Two applications of ~ a1i .` with `Two applications of ~ zzz .`
+at fixed file size and mtime. Compare its complete bytes to a new
+uncached CLI process. The last two resident requests exercise fallback
+and undo. Peak RSS is process-wide, including setup and fixture copies.
+The original observations started from copies of already verified cold
+seeds at the same path. These commands recreate them and log one extra
+run-zero control per history, excluded by the summary.
+
+The summary takes medians of within-run ratios. For a region occupying
+CPU fraction `p` accelerated by `k`, it uses `1/(1-p+p/k)`. The infinite
+speed case is `1/(1-p)`. All other CPU costs stay fixed. Phase medians
+taken separately need not sum to the median total. Treat repetitions
+on the same machine as descriptive measurements.
+
+## R18 Rust baseline
+
+[Engineering record](../../projects/033-native-baseline.en.md) · [中文](../../projects/033-native-baseline.zh.md)
+
+This is an isolated single-file experiment. Keep the installed Python control
+and the native wheel in the same disposable environment. R17 used the R16
+wheel. A wheel built from R17 has identical Python sources. Use the three
+complete frozen inputs from R17 named `set.mm`, `before.mm` and `after.mm`.
+The Linux driver checks the pinned input hashes. Run from the repository root
+with Rust, Maturin, uv and a compiler toolchain. Set `corpus` to the absolute
+input directory and `cpu` to an available logical CPU. These commands write
+results and build products outside the tree.
+
+```sh
+out=$(mktemp -d)
+export CARGO_TARGET_DIR="$out/target" PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset SKFD_PATH PYTHONPATH
+bench="$PWD/benchmarks/project033"
+rs="$bench/native"
+uv venv --python 3.12 "$out/py"
+py="$out/py/bin/python"
+uv build --wheel --out-dir "$out/control"
+(
+  cd "$rs"
+  cargo test --locked --release
+  cargo build --release --locked
+  maturin build --release --locked -i "$py" --out "$out/ext"
+)
+uv pip install --python "$py" --no-deps "$out/control/"*.whl "$out/ext/"*.whl
+exe="$out/target/release/skfd-analysis-baseline"
+"$py" "$rs/compare.py" "$exe" > "$out/small.jsonl"
+"$py" "$rs/compare.py" "$exe" "$corpus" > "$out/facts.jsonl"
+"$py" "$rs/delta.py" "$exe" "$corpus" > "$out/delta.json"
+measure_r18() {
+  taskset -c "$cpu" "$py" "$bench/native_baseline.py" "$exe" "$corpus" "$@"
+}
+measure_r18 --modes python cached rust pyo3 adapter bulk > "$out/final.jsonl"
+measure_r18 --cases targets --rounds 1 --modes python rust pyo3 adapter bulk > "$out/targets.jsonl"
+measure_r18 --cases invalid --rounds 1 --modes python rust pyo3 adapter > "$out/invalid.jsonl"
+(
+  cd "$rs"
+  CARGO_TARGET_DIR="$out/probe" cargo build --release --locked --features sections
+)
+exe="$out/probe/release/skfd-analysis-baseline"
+measure_r18 --modes sections > "$out/sections.jsonl"
+```
+
+The standalone command takes `FILE [--review-target LABEL]... [--timing]`.
+Use `--facts` separately for a complete successful audit. `compare.py`
+compares the Python and Rust streams line by line, checks the PyO3 digest
+and reports identities. `delta.py` measures content and line changes in
+two independently analyzed revisions. It also compares proof tokens using
+the original Python reader. Neither operation participates in normal review.
+
+`warm` denotes the base input. Only `cached` reads an existing cache. Each
+`edit` starts with a fresh copy of the pre-edit cache in that mode. Discard
+run-zero setup, group by case and mode and take medians of the three fresh
+processes. RSS uses Linux KiB. The first two modes rotate to the end each
+round. The driver compares stdout bytes within each round and checks fixed
+normalized digests except for `targets`, which requires the Python control
+and checks target order. The single-observation cases exercise RV008 and the
+static failure on deletion of `df-topgen`.
+
+`stages_s` contains read and normalization, analysis, rules, encoding and
+destruction. The process wall clock also includes invocation, writing to
+stdout and exit. `bridge_s` subtracts internal stages from Python call time
+and includes conversion and timer noise. `bulk` exports the audit stream
+and times Python restoration, original rules and emission separately.
+`adapter` rebuilds the typed report inside an otherwise ordinary Python CLI.
+Keep `sections` separate. Its six clocks measure non-brace statement
+reading, formula interning, frame creation, reference resolution and slots,
+call decoding and counting, and literal matching. The residual includes
+scope operations, static checks, allocations and probe overhead.
+
+## R19 resident histories
+
+[Engineering record](../../projects/033-resident-blocks.en.md) · [中文](../../projects/033-resident-blocks.zh.md)
+
+Use the R18 input directory and toolchain. Rebuild the private wheel at
+0.1.1 for the `Resident` interface. The installed Python control can stay
+at R17. Run from the repository root on Linux with an available CPU number
+in `cpu`, an absolute `corpus` path and an installed Python interpreter in
+`py`. The optional allocator experiment assumes glibc. The primary
+measurements use the system defaults.
+
+```sh
+out=$(mktemp -d)
+export CARGO_TARGET_DIR="$out/build" PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset GLIBC_TUNABLES MALLOC_MMAP_THRESHOLD_ PYTHONPATH SKFD_PATH
+bench="$PWD/benchmarks/project033"
+(
+  cd "$bench/native"
+  cargo test --locked --release
+  cargo build --locked --release
+  maturin build --locked --release -i "$py" --out "$out/dist"
+)
+uv pip install --python "$py" --no-deps "$out/dist/"*.whl
+exe="$out/build/release/resident"
+measure_r19() {
+  taskset -c "$cpu" "$py" "$bench/resident_bench.py" "$exe" "$corpus" "$@"
+}
+measure_r19 --task matrix --rounds 6 > "$out/matrix.jsonl"
+measure_r19 --task cycles --rounds 16 > "$out/cycles.jsonl"
+measure_r19 --task audit --python > "$out/audit.jsonl"
+"$py" "$bench/resident_summary.py" "$out/matrix.jsonl" --cycles "$out/cycles.jsonl" > "$out/summary.json"
+GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072 measure_r19 --task cycles --rounds 16 > "$out/fixed.jsonl"
+```
+
+Each process handles one history. `full` calls the R18 full pass and drops
+its facts after every request. `replace` builds a complete new session while the
+old one is live. `reuse` keeps only the previous generation, consumes eligible
+blocks once and moves their vectors. Every step reads a newly staged file
+at the same path with fixed mtime and reruns review. A blank line on stdin
+requests the default plan. Nonempty lines list explicit proof targets.
+A JSON report is flushed to stdout before one timing receipt on stderr.
+
+The five internal clocks include load, analysis and rebinding, review, JSON
+encoding and release or retention. Wall time includes the report write.
+No interpreter startup, fixture staging, memory probes or external checks
+are charged to this Rust request. Check Linux `VmHWM` after resetting the
+worker's own peak via `/proc/self/clear_refs` before the request. Track the
+maximum of all request peaks for the history. The summary rejects missing
+resets, mixed audits, mismatched output, incorrect order, incomplete pairs
+and unexpected fallback. It reports medians of paired full/reuse ratios
+and separately takes the median of each time, including sums within each
+history. Never add medians to obtain the end-to-end result.
+
+The audit exports the actual resident facts and compares every byte with
+a separate fresh Rust program. It checks frozen R18 fact digests and R3/R9
+report digests where applicable. `--python` also instantiates one PyO3
+`Resident` per history. Audit timings and memory include this extra work
+and are excluded. To check a private wheel in an isolated installation,
+run `bash benchmarks/project033/native/check-wheel.sh host "$out/host"`.
+Use `zig` in place of `host` with a Zig-enabled Maturin and Zig available
+for the prospective x86-64 manylinux 2.17 build. The script checks the
+requested tag and installed module, never uploads and never falls back to
+a different platform. Production releases remain with Project 030.
+
+## R20 resident memory
+
+[Engineering record](../../projects/033-memory-layout.en.md) · [中文](../../projects/033-memory-layout.zh.md)
+
+Use the Linux setup, installed R17 Python control, `cpu`, `py` and pinned
+`corpus` from R19. Use a disposable Python environment. The two resident
+executables must come from distinct builds. The same-process `full` control
+uses the new shared parser. Keep profiling separate from all timings.
+
+```sh
+set -euo pipefail
+bench="$PWD/benchmarks/project033"
+out=$(mktemp -d)
+export PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset GLIBC_TUNABLES MALLOC_MMAP_THRESHOLD_ SKFD_PATH PYTHONPATH
+git archive e27d831cbfd31bf5b8c6b1d42d8f482ed20762e5 benchmarks/project033/native | tar -xf - -C "$out"
+prior="$out/benchmarks/project033/native"
+(cd "$prior" && CARGO_TARGET_DIR="$out/old" cargo build --bin resident --locked --release)
+(
+  cd "$bench/native"
+  export CARGO_TARGET_DIR="$out/new"
+  cargo test --release --locked
+  cargo build --release --locked
+  maturin build --locked --release -i "$py" --out "$out/dist"
+)
+uv pip install --python "$py" --no-deps "$out/dist/"*.whl
+old="$out/old/release/resident"
+new="$out/new/release/resident"
+for task in matrix cycles facts; do
+  taskset -c "$cpu" "$py" "$bench/memory_bench.py" "$old" "$new" "$corpus" --task "$task" > "$out/$task.jsonl"
+done
+"$py" "$bench/memory_summary.py" "$out/matrix.jsonl" "$out/cycles.jsonl" > "$out/summary.json"
+"$py" "$bench/resident_bench.py" "$new" "$corpus" --task audit --python > "$out/audit.jsonl"
+"$py" "$bench/heap_probe.py" "$prior" "$out/heap19"
+"$py" "$bench/heap_probe.py" "$bench/native" "$out/heap20"
+"$py" "$bench/memory_bench.py" "$out/heap19" "$out/heap20" "$corpus" --task heap > "$out/heap.jsonl"
+```
+
+The matrix uses all six permutations of `full`, `r19` and `r20`, each
+starting from an empty worker. The first request stages `before.mm` and
+the next two stage `after.mm` and `before.mm` at the same path. The long
+series uses four pairs of independent workers in AB, BA, BA, AB order.
+Each worker sees the seed once and 16 edit/undo pairs. Take the median of
+the 16 sums within each process, then the median of the four medians.
+Compare the maximum request peak of each process. Report the largest of
+those maxima alongside the median. A report, status or work mismatch stops
+the runner. The summary rejects mixed measurement types, broken clocks,
+incorrect order, invalid high-water accounting, reset and fallback.
+
+`facts` compares all 33 complete resident fact exports against the frozen
+R18 digests. `audit` adds the R19 controls, a bytewise fresh comparison and
+the installed PyO3 session. Neither task contributes times or memory.
+
+`heap_probe.py` copies only the manifests and Rust source into a temporary
+directory, inserts checked markers, and builds offline using the Cargo
+cache or vendored dependencies. The separate single-threaded driver
+forwards allocations to `System`. Its `heap` array records requested live
+bytes at entry, after load, before retiring the prior state, before and
+after literal matching, after the report, then the maximum live bytes.
+The last three entries measure source, outer row and remap capacities
+immediately before retirement. They overlap the live count. An extra
+command after the last request drops the session and measures live bytes
+and process RSS. The probe excludes allocator bookkeeping, non-Rust
+allocations and short-lived internal copies during `realloc`. It is never
+linked into a normal worker, Python extension or published package.

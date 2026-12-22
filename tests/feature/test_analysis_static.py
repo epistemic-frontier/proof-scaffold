@@ -1,4 +1,4 @@
-"""R9 through R14. Keep the original static checks as the fresh reference for every edit."""
+"""R9 through R16. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -791,8 +791,12 @@ def test_sparse_and_broad_deletions_agree_with_ordered_loop(
     stats = changed.cache.stats
     assert stats.static_proofs_rebound == 2 and stats.static_proofs_guarded == 1
     assert stats.static_name_checks == width + 1
-    assert stats.static_column_reads == (width if width <= 2 else 0)
-    assert stats.static_replayed_rows == 3 * int(width > 2)
+    assert stats.static_column_reads == int(width == 1)
+    assert stats.static_pair_streams == int(width == 2)
+    assert stats.static_pair_rows == 3 * int(width == 2)
+    assert not stats.static_replayed_rows
+    assert stats.static_joint_rows == 3 * int(width >= 2)
+    assert stats.static_joint_names == (width if width >= 2 else 0)
     assert not stats.static_row_pages
     assert stats.static_dense_scans == int(width > 2)
     assert not stats.static_proofs_indexed
@@ -875,11 +879,15 @@ def test_random_order_suspends_prediction_until_an_adjacent_pair(
 
 
 @pytest.mark.parametrize("drop", [False, True])
+@pytest.mark.parametrize("persist", [False, True])
 def test_packed_recovery_preserves_the_first_bad_name(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drop: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drop: bool, persist: bool
 ) -> None:
     from skfd.analysis import cache
-    from skfd.interop import static_index, static_storage
+    from skfd.interop import static_blocks, static_index, static_storage
+
+    if persist:
+        monkeypatch.setattr(static_blocks, "_MIN_PROJECTION", 2)
 
     monkeypatch.setattr(static_index, "_LARGE", 2)
     monkeypatch.setattr(static_storage, "_LARGE", 2)
@@ -898,8 +906,10 @@ def test_packed_recovery_preserves_the_first_bad_name(
     ]
     assert broken.cache and not broken.cache.stats.static_replayed_rows
     assert not broken.cache.stats.static_pack_reads
-    assert broken.cache.stats.static_projection_rows == 4
-    assert broken.cache.stats.static_projection_pairs == 2
+    assert broken.cache.stats.static_pair_rows == 2
+    assert broken.cache.stats.static_joint_pairs == 2
+    assert broken.cache.stats.static_projection_writes == (2 if persist else 0)
+    assert not broken.cache.stats.static_projection_rows
     assert broken.cache.stats.static_proofs_rebound == 1
     assert not check(entry, prefix + proof).issues
     moved = check(entry, prefix + block("y $p T $= ( b a c ) C $. x $p T $= c $."))

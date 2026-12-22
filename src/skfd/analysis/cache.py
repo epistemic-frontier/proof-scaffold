@@ -102,6 +102,15 @@ class CacheStats:
     static_projection_writes: int = 0
     static_projection_write_bytes: int = 0
     static_projection_evictions: int = 0
+    static_pair_streams: int = 0
+    static_pair_rows: int = 0
+    static_joint_streams: int = 0
+    static_joint_mixed: int = 0
+    static_joint_names: int = 0
+    static_joint_rows: int = 0
+    static_joint_pairs: int = 0
+    static_band_skips: int = 0
+    static_band_wraps: int = 0
     static_pack_reads: int = 0
     static_pack_bytes: int = 0
     static_pack_hits: int = 0

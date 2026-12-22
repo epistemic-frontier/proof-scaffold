@@ -41,11 +41,11 @@ def compare(corpus: Path, seed: Path, case: str, old: Path, root: Path) -> None:
     digest = sha256(
         check.stdout.replace(json.dumps(str(entry)).encode(), b'"set.mm"')
     ).hexdigest()
-    for version, python in (("r13", old), ("r14", current)):
+    for version, python in (("r15", old), ("r16", current)):
         trial = copytree(base, root / "cache")
         entry.write_bytes(changed)
         for step in ("first", "repeat", "undo", "again", "legacy"):
-            if step == "legacy" and version == "r13":
+            if step == "legacy" and version == "r15":
                 continue
             if step == "undo":
                 copyfile(original, entry)
@@ -67,18 +67,14 @@ def compare(corpus: Path, seed: Path, case: str, old: Path, root: Path) -> None:
             if step == "undo":
                 continue
             assert result == check.stdout
-            if version == "r13" or step == "legacy":
-                assert stats["static_pack_bytes"] == (4937 if aged else 4372)
-                assert stats["static_replayed_rows"] == (243 if aged else 0)
-            else:
-                first = step == "first"
-                assert stats["static_pack_bytes"] == stats["static_replayed_rows"] == 0
-                assert stats["static_projection_rows"] == (243 if first else 0)
-                for k in ("candidates", "pairs", "writes"):
-                    assert stats["static_projection_" + k] == int(first)
-                assert stats["static_projection_write_bytes"] == 42 * int(first)
-                assert stats["static_projection_hits"] == int(not first)
-                assert stats["static_projection_bytes"] == 42 * int(not first)
+            first = step == "first"
+            assert stats["static_pack_bytes"] == stats["static_replayed_rows"] == 0
+            assert stats["static_projection_rows"] == (243 if first else 0)
+            for k in ("candidates", "pairs", "writes"):
+                assert stats["static_projection_" + k] == int(first)
+            assert stats["static_projection_write_bytes"] == 42 * int(first)
+            assert stats["static_projection_hits"] == int(not first)
+            assert stats["static_projection_bytes"] == 42 * int(not first)
         rmtree(trial)
 
 
@@ -87,9 +83,9 @@ if __name__ == "__main__":
     parser.add_argument("corpus", type=Path)
     parser.add_argument("seed", type=Path)
     parser.add_argument("case", choices=("main", "matched"))
-    parser.add_argument("--r13-python", type=Path, required=True)
+    parser.add_argument("--r15-python", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         compare(
-            args.corpus, args.seed, args.case, args.r13_python.absolute(), Path(tmp)
+            args.corpus, args.seed, args.case, args.r15_python.absolute(), Path(tmp)
         )

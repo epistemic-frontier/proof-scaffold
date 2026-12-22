@@ -1929,3 +1929,47 @@ command after the last request drops the session and measures live bytes
 and process RSS. The probe excludes allocator bookkeeping, non-Rust
 allocations and short-lived internal copies during `realloc`. It is never
 linked into a normal worker, Python extension or published package.
+
+## R21 semantic contract
+
+[Contract](../../references/019-semantic-kernel.en.md) · [中文契约](../../references/019-semantic-kernel.zh.md) · [Evidence and roadmap](../../projects/033-semantic-kernel.en.md) · [中文记录](../../projects/033-semantic-kernel.zh.md)
+
+Use a checkout with the development dependencies. The first command needs
+only Python and the repository. The Rust tests use the existing 033 crate.
+The ordering control in `semantic_contract.py` runs the same resolved units
+through two paths. The installed linker may still reject two documented
+permutations on 0.3.0. The control must accept all twelve valid orders,
+match source maps and bytes, and reject both invalid orders.
+
+```sh
+python -m pytest -q -s --no-cov tests/feature/test_semantic_contract.py
+bench="$PWD/benchmarks/project033"
+export CARGO_TARGET_DIR="$(mktemp -d)"
+cargo test --locked --release --manifest-path "$bench/native/Cargo.toml"
+cargo build --locked --release --manifest-path "$bench/native/Cargo.toml" --bin skfd-analysis-baseline
+```
+
+For the strict comparison install the matching core and native packages
+(0.3.0 in this record) with pytest in an isolated environment. Use the
+executable from the preceding build and metamath-knife 0.3.9 on PATH.
+These examples use Linux and the R17 `corpus` directory containing the
+three pinned databases. No input database is needed for the pytest command.
+
+```sh
+export SKFD_R21_NATIVE="$CARGO_TARGET_DIR/release/skfd-analysis-baseline"
+export SKFD_R21_KNIFE="$(command -v metamath-knife)"
+export SKFD_R21_STRICT=1
+unset SKFD_PATH
+python -m pytest -q -s -o addopts= tests/feature/test_semantic_contract.py
+python "$bench/semantic_census.py" "$corpus" "$SKFD_R21_NATIVE" --bindings
+```
+
+The default census verifies input bytes and R18 full-fact digests, then
+prints three JSON lines. Counts of repeated calls and unused assertion
+slots are per proof. The distinct-entry column sums the number of distinct
+unused assertions per proof. An unused optional hypothesis is excluded.
+`--bindings` adds 103 small comparisons against the Python CLI and 33
+plus 8 resident requests against fresh native reports and the existing
+R19 checks. The description edit uses the finding count and fresh report
+as controls. Run outside timing loops. These tests check projections and
+local decisions. They cannot issue a release acceptance record.

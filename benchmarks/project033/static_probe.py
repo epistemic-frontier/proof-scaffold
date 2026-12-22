@@ -1,4 +1,4 @@
-"""Exercise the native static gate with a comment edit and a distant deletion."""
+"""Observe encoding and ordered reference checks on pinned whole-database edits."""
 
 from __future__ import annotations
 
@@ -17,6 +17,13 @@ from unittest.mock import patch
 _BASE = "32a75a33dc781e89c03878a0965294b71a408a632d3dfc958e435f27deaa1767"
 _BEFORE = "9f58d416e0b8b30423cf9d82b505a8d5bd0bab8844975612bc64ae26a3a27668"
 _AFTER = "3852ac99616ec9c8222211eabd339f51eb87a4fc1e8cc6b73f3aff0d2676d002"
+_DECLARATIONS = {
+    "df-topgen": b"    df-topgen $a |- topGen = ( x e. _V |-> { y | y C_ U. ( x i^i ~P y ) } ) $.\n",
+    "ax-1": b"  ax-1 $a |- ( ph -> ( ps -> ph ) ) $.\n",
+    "wi": b"  wi $a wff ( ph -> ps ) $.\n",
+    "wcel": b"    wcel $a wff A e. B $.\n",
+}
+_COUNTS = {"df-topgen": 1, "ax-1": 165, "wi": 11651, "wcel": 36588}
 
 
 def observe(entry: Path, version: str) -> int:
@@ -26,17 +33,25 @@ def observe(entry: Path, version: str) -> int:
     validate = style._valid_encoding
     calls: list[str] = []
     bindings: list[str] = []
+    readers: dict[str, list[str]] = {name: [] for name in _DECLARATIONS}
 
     def record(code: str) -> bool:
-        calls.append(sys._getframe(1).f_locals["label"])
+        frame = sys._getframe(1).f_locals
+        label = frame["label"]
+        calls.append(label)
+        # Collect the independent reference relation from the original
+        # checker's cold pass, before either edition can skip any headers.
+        if version != "r10":
+            header = frame["refs"][1 : frame["end"]]
+            for name in readers:
+                if name in header:
+                    readers[name].append(label)
         return validate(code)
 
-    options = (
-        ["--review-cache", "cache", "--review-cache-stats"] if version == "r9" else []
-    )
+    args = ["lint", "--review", "--json"]
     with ExitStack() as stack:
         stack.enter_context(patch.object(style, "_valid_encoding", record))
-        if version == "r9":
+        if version != "r8":
             from skfd.interop.static_blocks import StaticBlocks
 
             original = StaticBlocks.references
@@ -46,22 +61,33 @@ def observe(entry: Path, version: str) -> int:
                 original(owner, names)
 
             stack.enter_context(patch.object(StaticBlocks, "references", record_names))
-        status = main(["lint", "--review", "--json", *options, str(entry)])
-    print(json.dumps([calls, bindings]), file=sys.stderr)
+            args.extend(["--review-cache", "cache-" + version, "--review-cache-stats"])
+        status = main([*args, str(entry)])
+    print(json.dumps([calls, bindings, readers]), file=sys.stderr)
     return status
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
-    parser.add_argument("--r8-python", type=Path)
-    parser.add_argument("--after", type=Path)
-    parser.add_argument("--observe", choices=["r8", "r9"])
+    peers = parser.add_mutually_exclusive_group()
+    peers.add_argument("--r8-python", type=Path, help="Uncached R8 control")
+    peers.add_argument("--r9-python", type=Path, help="Independently cached R9 control")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--after", type=Path)
+    modes.add_argument(
+        "--fanout",
+        action="store_true",
+        help="Also remove three widely used names separately",
+    )
+    parser.add_argument("--observe", choices=["r8", "r9", "r10"])
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    if not args.r8_python:
-        parser.error("Specify the R8 reference interpreter")
+    if not args.r8_python and not args.r9_python:
+        parser.error("Specify an R8 or R9 reference interpreter")
+    peer = "r9" if args.r9_python else "r8"
+    reference = (args.r9_python or args.r8_python).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
     env = dict(os.environ, PYTHONHASHSEED="7")
@@ -69,11 +95,12 @@ def main() -> int:
         env.pop(key, None)
     with tempfile.TemporaryDirectory() as folder:
         entry = Path(folder).resolve() / "set.mm"
-        originals: dict[str, tuple[bytes, list[str]]] = {}
+        all_labels: list[str] = []
+        readers: dict[str, list[str]] = {}
 
         def invoke(
             python: Path, version: str, status: int
-        ) -> tuple[bytes, list[str], list[str], dict[str, int]]:
+        ) -> tuple[bytes, list[str], list[str], dict[str, list[str]], dict[str, int]]:
             proc = subprocess.run(
                 [python, Path(__file__).resolve(), entry, "--observe", version],
                 cwd=folder,
@@ -82,60 +109,76 @@ def main() -> int:
             )
             assert proc.returncode == status, proc.stderr[:500]
             lines = proc.stderr.splitlines()
-            assert len(lines) == 1 + int(version == "r9"), proc.stderr[:500]
+            assert len(lines) == 1 + int(version != "r8"), proc.stderr[:500]
             return (
                 proc.stdout,
                 *json.loads(lines[-1]),
                 json.loads(lines[0]) if len(lines) == 2 else {},
             )
 
-        def check(phase: str, *, error_line: int | None = None) -> None:
-            status = int(error_line is not None)
+        def check(phase: str, *, removed: str = "", line: int = 0) -> None:
+            status = int(bool(removed))
             digest = sha256(entry.read_bytes()).hexdigest()
-            if digest not in originals:
-                ref, labels, _, _ = invoke(args.r8_python.absolute(), "r8", status)
-                originals[digest] = (ref, labels)
-            expected, all_labels = originals[digest]
-            report, observed, bindings, stats = invoke(
-                Path(sys.executable), "r9", status
+            expected, old, old_bindings, targets, baseline = invoke(
+                reference, peer, status
+            )
+            report, observed, bindings, _, stats = invoke(
+                Path(sys.executable), "r10", status
             )
             assert report == expected, phase
-            assert not stats["errors"]
-            # All proofs in these files use compressed notation.
-            assert len(all_labels) == (47673 if args.after else 48618)
+            assert not stats["errors"] and not baseline.get("errors")
+            if phase == "initial":
+                all_labels.extend(old)
+                assert len(old) == (47673 if args.after else 48618)
+                assert observed == old == bindings
+                if not args.after:
+                    readers.update(targets)
+                    assert {k: len(v) for k, v in readers.items()} == _COUNTS
+                    assert readers["df-topgen"] == ["tgval"]
+            if peer == "r9":
+                assert old == observed
+                assert (
+                    len(old_bindings)
+                    == baseline["static_proofs_checked"]
+                    + baseline["static_proofs_rebound"]
+                )
             assert len(observed) == stats["static_proofs_checked"]
             assert len(all_labels) == len(observed) + stats["static_proofs_reused"]
-            observed_set = set(observed)
-            assert observed == [k for k in all_labels if k in observed_set]
-            bound_set = set(bindings)
-            assert bindings == [k for k in all_labels if k in bound_set]
-            assert observed_set <= bound_set
             assert len(bindings) == len(observed) + stats["static_proofs_rebound"]
-            if phase == "edit":
-                assert sorted(observed) == [
-                    "f1resfz0f1d",
-                    "f1resrcmplf1d",
-                    "f1resrcmplf1dlem",
-                    "pthhashvtx",
-                ], observed
+            assert set(observed) <= set(bindings)
             result = json.loads(report)
             assert result["ok"] == (not status)
             findings = None
-            if error_line is not None:
+            diagnostics = result["diagnostics"]
+            if removed:
                 assert not result["review"]
-                assert result["diagnostics"] == [
-                    dict(
-                        code="MM005",
-                        path=str(entry),
-                        line=error_line,
-                        message="tgval uses unknown or inactive label 'df-topgen'",
+                assert not observed
+                assert bindings == readers[removed], (
+                    phase,
+                    len(bindings),
+                    bindings[:5],
+                )
+                assert len(diagnostics) == len(bindings)
+                for label, d in zip(bindings, diagnostics, strict=True):
+                    assert d["code"] == "MM005" and d["path"] == str(entry)
+                    assert (
+                        d["message"]
+                        == f"{label} uses unknown or inactive label {removed!r}"
                     )
-                ]
-                assert "tgval" in bindings and stats["static_guard_misses"] == 1
-                assert not observed and len(bindings) < len(all_labels)
+                if line:
+                    assert diagnostics[0]["line"] == line
+                    assert stats["static_guard_misses"] == 1
             else:
-                assert not result["diagnostics"]
+                assert not diagnostics
                 findings = len(result["review"][0]["findings"])
+                if phase == "edit":
+                    assert bindings == observed
+                    assert sorted(observed) == [
+                        "f1resfz0f1d",
+                        "f1resrcmplf1d",
+                        "f1resrcmplf1dlem",
+                        "pthhashvtx",
+                    ]
                 if phase in ("warm", "comment", "restore"):
                     assert not observed and not bindings, stats
                 if phase == "comment":
@@ -157,14 +200,23 @@ def main() -> int:
                         same_path_match=True,
                         review_count=len(result["review"]),
                         findings=findings,
+                        diagnostic_count=len(diagnostics),
                         diagnostics=[
                             (d["code"], d["line"], d["message"])
-                            for d in result["diagnostics"]
+                            for d in diagnostics[:3]
                         ],
-                        r8_checks=len(all_labels),
-                        r9_checks=len(observed),
+                        reference=peer,
+                        reference_checks=len(old),
+                        reference_name_checks=len(old_bindings)
+                        if peer == "r9"
+                        else len(old),
+                        r10_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
+                        ordered_labels_sha256=sha256(
+                            "\n".join(bindings).encode()
+                        ).hexdigest(),
+                        expected_readers=len(readers[removed]) if removed else None,
                         checked=observed if len(observed) < 1000 else None,
                         stats=stats,
                     )
@@ -185,14 +237,19 @@ def main() -> int:
         note = data.replace(marker, b"discouraged.) See ~ r9missing . $)\n    idi $p")
         entry.write_bytes(note)
         check("comment")
-        definition = b"    df-topgen $a |- topGen = ( x e. _V |-> { y | y C_ U. ( x i^i ~P y ) } ) $.\n"
+        definition = _DECLARATIONS["df-topgen"]
         assert note.count(definition) == 1
         deleted = note.replace(definition, b"")
         entry.write_bytes(deleted)
-        check("delete", error_line=315605)
-        # The same label at EOF is visible to a comment, but too late for this proof.
+        check("delete", removed="df-topgen", line=315605)
         entry.write_bytes(b"\n\n" + deleted + b"\n" + definition)
-        check("late", error_line=315607)
+        check("late", removed="df-topgen", line=315607)
+        if args.fanout:
+            for name, declaration in _DECLARATIONS.items():
+                if name != "df-topgen":
+                    assert data.count(declaration) == 1
+                    entry.write_bytes(data.replace(declaration, b""))
+                    check("drop-" + name, removed=name)
         entry.write_bytes(data)
         check("restore")
     return 0

@@ -29,9 +29,9 @@ at least one `--review-target`. Any target also requests RV008.
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
 review and stores local statement blocks, frame projections, compressed slot
-counts, calls, static checks, description syntax, name lookups and summaries of direct MM
-providers. Treat the directory as sensitive
-source material. It can contain proof tokens, descriptions, paths, formulas
+counts, calls, static checks, written proof references, description syntax,
+name lookups and summaries of direct MM providers. Treat the directory as
+sensitive source material. It can contain proof tokens, descriptions, paths, formulas
 and labels. Use only a directory you control. Add
 `--review-cache-stats` to send counters to stderr without changing JSON stdout.
 For RV001 through RV003, inspect `texts_scanned` and `texts_reused` for distinct
@@ -39,8 +39,11 @@ descriptions. RV003 also reports `targets_checked` and `targets_reused` for
 distinct references, including missing names. A moved or repeated reference
 can change the report even when these counters show full reuse.
 For static checks, compare `static_proofs_checked` with `static_proofs_reused`.
-The subset `static_proofs_rebound` reused syntax and checked every written
-reference against the new environment. Review still skips an entry on a static
+Among the reused proofs, `static_proofs_rebound` entered the ordered name
+check, stopping at the first error. `static_proofs_guarded` shared checks
+through an index of written names, including unused compressed slots.
+`static_proofs_indexed` counts rows built for the index independently of
+whether they needed a new check. Review still skips an entry on a static
 error. Omit the cache option for an independent run. Cache files are disposable.
 
 Full review automatically inherits version 1 `skfd-lint.toml` declarations from

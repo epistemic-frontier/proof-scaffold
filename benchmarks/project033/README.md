@@ -623,3 +623,117 @@ Restoring the pre-edit cache for each #5436 trial produced 14.281 / 12.696 /
 checks. The 12.696 and 12.657 second medians differ by only 0.3%.
 This control supports a reduction in repeated work. It does not establish
 a consistent end-to-end improvement on edited input. Keep reuse opt-in.
+
+## R10 static name visibility
+
+Read the [design and acceptance criteria](../../projects/033-static-visibility.en.md).
+Use the pinned complete set.mm and the two #5436 files above. Install the
+R9 baseline in a separate environment with its Python executable at `$R9`.
+Use the current interpreter for the R10 candidate. The probes require normal
+CPython assertions. The timing harness uses Linux `wait4`.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_static.py
+uv run --frozen python benchmarks/project033/visibility_sweep.py
+uv run --frozen python benchmarks/project033/static_probe.py /data/set.mm \
+  --r9-python "$R9" --fanout
+uv run --frozen python benchmarks/project033/static_probe.py /data/before.mm \
+  --after /data/after.mm --r9-python "$R9"
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r9-python "$R9" --unused-root --warm-pairs 5
+uv run --frozen python benchmarks/project033/repeat_edit.py "$R9" 5 /data
+uv run --frozen python benchmarks/project033/repeat_edit.py "$R9" 3 /data --deletions
+PYTHONHASHSEED=7 uv run --frozen python benchmarks/project033/reader_cost.py /data/set.mm
+```
+
+- `visibility_sweep.py` uses a fixed proof sequence with three names.
+  Give each name four possible assertion positions, four possible essential
+  hypothesis positions or no declaration. Compare the two checkers and the
+  exact ordered loop labels against independently specified visibility
+  intervals, including unused slots and multiple errors within one proof.
+- `static_probe.py` with `--r9-python` keeps two independent caches at the
+  same source path. It derives the expected readers from the original R9
+  encoding checker's cold headers. Both versions must return the same bytes
+  and status. For each deletion, require the R10 ordered loop labels and
+  diagnostic labels to equal the entire expected reader list in order.
+  `--r8-python` retains an uncached reference option. `--fanout` runs three
+  additional independent removals. These probes inspect CPython frames.
+  The R9 section above records the previous script at commit `654c2ae`.
+- `repeat_edit.py` copies the pre-edit cache for every timed process.
+  `--deletions` removes one line from the original main file per trial.
+  Require the R9 error digest and status 1. The separate instrumented
+  `df-topgen` case follows the edit to `idi` and has a different input hash.
+- `reader_cost.py` measures process CPU inside publication of cold reader
+  records and sums their SQLite value lengths. This subset includes row
+  transposition, layout hashing, compression and writes. It excludes proof
+  key construction, syntax checking, later transaction commit and file
+  allocation overhead. The complete CLI timings include those costs.
+
+### Experimental results on 22 December 2026
+
+All three local candidates have version `0.2.1+review.10`. Use SHA-256 to
+distinguish them. The repository release version is unchanged.
+
+| Candidate | Wheel SHA-256 |
+| --- | --- |
+| Schedule every distinct name on a miss | `bd5214322588602396a978e3ef14cf0ba7a5316c8ccfd5b048bfa7235c038239` |
+| Restrict failed guards to missing names | `e44ddea54c89b2d77b8bd60a5e6f7bd7b530f62202e7369338940947ed549804` |
+| Also reuse the relative order of relevant declarations | `d46b976c2ee9ec2505832eb297a985e295da675419e7eb90a5ceaf6a6b30e2c0` |
+
+The 729-case sweep observed 728 index hits after the first five fresh proofs,
+2,486 ordered checks and 1,154 proofs covered without an ordered loop.
+There were 2 / 21 / 58 / 243 / 405 cases with 0 / 1 / 2 / 3 / 4 failing
+proofs respectively. All labels and first-error messages matched the model.
+
+The following counts exclude the complete initial walk. Scheduled checks
+count names at individual proof sites, separate from whole-block checks
+and the original ordered loop. Indexing is another independent cost.
+
+| Change | Ordered R9 loops | Ordered R10 loops | First scheduled | Filtered scheduled | Final scheduled | Final rows indexed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Warm or description only | 0 | 0 | 0 | 0 | 0 | 0 |
+| Unused root float | 40 | 0 | 21 | 21 | 0 | 0 |
+| Remove `df-topgen` | 270 | 1 | 1,643 | 375 | 1 | 0 |
+| Late repair and two extra lines | 258 | 1 | 1,765 | 497 | 1 | 0 |
+| Remove `ax-1` | 9,131 | 165 | 55,810 | 185 | 185 | 0 |
+| Remove `wi` | 46,690 | 11,651 | 458,231 | 11,671 | 11,671 | 0 |
+| Remove `wcel` | 45,682 | 36,588 | 492,474 | 36,812 | 36,812 | 0 |
+| #5436 | 925 | 4 | 6,728 | 6,728 | 6,728 | 925 |
+
+All four deletion lists matched the baseline cold headers exactly.
+Only `tgval` produced MM005 after removing `df-topgen`. The misplaced
+declaration at EOF did not repair it. The two lines were 315605 and
+315607. Both returned 1 and no review. Undo recovered all 975 findings.
+The four ordered loops on #5436 were exactly the four new syntax checks
+identified in R9. Another 921 proofs in the nine changed blocks were
+covered by the reader index. The 934 and 933 findings match R3.
+
+Linux, CPython 3.12.16, hash seed 7, shared CPUs under varying concurrent
+load, alternating warm and edited order. Times include full command
+startup and output. CPU is user plus system time. The cold trial is a
+single pair from the default replay. Temporary database copies for the
+repeated edits were outside the timing interval.
+
+| Input | Pairs | R9 median wall / CPU seconds | R10 median wall / CPU seconds |
+| --- | ---: | ---: | ---: |
+| Cold | 1 | 58.179 / 48.446 | 68.552 / 45.428 |
+| Warm | 5 | 16.329 / 14.302 | 17.073 / 15.080 |
+| #5436 | 5 | 17.608 / 14.582 | 20.849 / 16.806 |
+| Remove `df-topgen` | 3 | 10.984 / 9.739 | 10.272 / 9.102 |
+| Remove `wcel` | 3 | 12.309 / 10.866 | 18.606 / 13.164 |
+
+The five warm wall observations in seconds were 16.329 / 15.466 / 28.402 /
+17.399 / 14.434 for R9 and 15.528 / 17.073 / 16.422 / 21.155 / 20.329
+for R10. On #5436 the corresponding samples were 30.356 / 33.034 / 17.608 /
+16.428 / 14.692 and 33.723 / 19.255 / 21.789 / 20.849 / 20.696.
+The broad ranges make latency ratios particularly sensitive to host load.
+
+The cache grew from 79,007,744 to 83,537,920 bytes. Warm median peak RSS
+rose from 254.9 to 256.5 MiB. In a separate cold run the 943 index records
+contained 461,578 block and name pairs and 1,577,272 proof and name pairs.
+Stored value lengths totaled 3,649,705 bytes, within 6,817,774 bytes across
+the static table. Publication took 2.6854 of 49.9685 CPU seconds. Unchanged
+blocks do not read these records. Removing `wcel` needed 907 of them. On
+this control lower ordered loop counts coincided with higher CPU time.
+Keep caching opt-in and measure the cost of loading individual columns
+before changing the storage layout.

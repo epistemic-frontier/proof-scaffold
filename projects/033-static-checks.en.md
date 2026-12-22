@@ -1,6 +1,6 @@
 # Project 033 · R9 incremental static checking
 
-[中文](033-static-checks.zh.md) · [R8](033-description-dependencies.en.md) · [Review principles](../references/018-deterministic-review.en.md)
+[中文](033-static-checks.zh.md) · [R8](033-description-dependencies.en.md) · [Review principles](../references/018-deterministic-review.en.md) · [R10 name visibility](033-static-visibility.en.md)
 
 22 December 2026 · Native experiment, opt-in with `--review-cache`. Preserve the static gate, all eight rule predicates, public queries and independent verification.
 

@@ -71,6 +71,11 @@ class CacheStats:
     static_proofs_checked: int = 0
     static_proofs_reused: int = 0
     static_proofs_rebound: int = 0
+    static_proofs_guarded: int = 0
+    static_reader_hits: int = 0
+    static_layout_hits: int = 0
+    static_proofs_indexed: int = 0
+    static_name_checks: int = 0
     static_writes: int = 0
     static_evictions: int = 0
 

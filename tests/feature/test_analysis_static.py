@@ -1,4 +1,4 @@
-"""R9. Keep the original static checks as the fresh reference for every edit."""
+"""R9 and R10. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -8,7 +8,6 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-
 from skfd.analysis import AnalysisCache, blocks
 from skfd.cli import main
 from skfd.interop import style
@@ -52,7 +51,7 @@ def test_only_comment_or_line_change_never_rescans_codes(
     src = block("$c T $. a $a T $.") + block("$( See ~ a . $) p $p T $= ( a ) A $.")
     first = check(path, src)
     assert first.cache and first.cache.stats.static_proofs_checked == 1
-    assert first.cache.stats.static_writes == 3
+    assert first.cache.stats.static_writes == 4
 
     def fail(code: str) -> bool:
         raise AssertionError(f"unexpected validation of {code}")
@@ -315,7 +314,8 @@ def test_edited_block_rechecks_only_changed_proof_syntax(
     result = style.Analysis(tmp_path, review=True, cache=cache)
     result.metamath(src, tmp_path, [], {}, True)
     assert not result.issues and seen == ["AB"]
-    assert cache.stats.static_proofs_rebound == 1
+    assert cache.stats.static_proofs_rebound == 0
+    assert cache.stats.static_proofs_guarded == 1
     assert cache.stats.static_proofs_checked == 1
     broken = check(src, changed.replace("a $a", "x $a"))
     assert [x.code for x in broken.issues] == ["MM005", "MM005"]
@@ -347,5 +347,236 @@ def test_all_125_placements_at_two_incoming_scope_exits(tmp_path: Path) -> None:
         assert current.cache
         if kinds != (0, 0, 0):
             assert current.cache.stats.static_proofs_checked == 0
-            assert current.cache.stats.static_proofs_rebound == (3 if failed else 0)
+            assert current.cache.stats.static_proofs_rebound == len(failed)
             assert current.cache.stats.static_guard_misses == int(bool(failed))
+
+
+def test_single_reader_same_and_distant_blocks(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $. nearby $p T $= b $.")
+    rest = block("before $p T $= b $. p $p T $= ( b a ) A $. after $p T $= b $.")
+    check(src, lead + rest)
+    for prefix, line in [("", 2), ("\n\n", 4)]:
+        result = check(src, prefix + lead.replace("a $a T $.", "") + rest)
+        assert [(i.line, i.message) for i in result.issues] == [
+            (line, "p uses unknown or inactive label 'a'")
+        ]
+        assert result.cache
+        stats = result.cache.stats
+        assert stats.static_proofs_checked == 0
+        assert stats.static_proofs_rebound == 1
+        # A clean declaration block was published on the first deletion.
+        assert stats.static_proofs_guarded == (2 if prefix else 3)
+        assert stats.static_reader_hits == (1 if prefix else 2)
+        assert stats.static_proofs_indexed == 0
+        assert stats.static_name_checks == 1
+        assert stats.static_layout_hits == int(not prefix)
+    assert not check(src, lead + rest).issues
+
+
+def test_same_name_live_then_expired_even_across_repeated_pops(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    rest = block("p $p T $= h $. $} q $p T $= h h $. $} r $p T $= h $. s $p T $= a $.")
+    check(src, block("a $a T $. h $a T $. ${ ${ $v x $.") + rest)
+    for lead, missed in [
+        ("${ h $e T $. ${", "r"),
+        ("${ ${ h $e T $.", "qr"),
+        ("${ ${", "pqr"),
+    ]:
+        result = check(src, block("a $a T $. " + lead + " $v x $.") + rest)
+        assert [i.message for i in result.issues] == [
+            f"{name} uses unknown or inactive label 'h'" for name in missed
+        ]
+        assert result.cache
+        assert result.cache.stats.static_proofs_rebound == len(missed)
+        assert result.cache.stats.static_reader_hits == 1
+
+
+def test_declaration_between_readers_and_early_exits(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    start = "a $a T $. h $a T $. "
+    p = "p $p T $= h $. "
+    q = "q $p T $= ( a h ) A $. "
+    r = "r $p T $= p $. "
+    check(src, block(start + p + q + r))
+    # Forward reference is invalid. The next use succeeds after declaration.
+    moved = check(src, block(p + start + q + r))
+    assert [i.message for i in moved.issues] == ["p uses unknown or inactive label 'h'"]
+    assert moved.cache and moved.cache.stats.static_proofs_rebound == 1
+    assert moved.cache.stats.static_reader_hits == 1
+    for bad in ("p $p T $= ? $. ", "p $p T $. ", "p $p T $= ( h $. "):
+        broken = check(src, block(start + bad + q + r))
+        assert broken.issues[-1].message == "r uses unknown or inactive label 'p'"
+        assert broken.cache and broken.cache.stats.static_proofs_checked == 1
+        assert broken.cache.stats.static_proofs_rebound == 1
+        assert broken.cache.stats.static_proofs_guarded == 1
+
+
+def test_order_and_multiple_missing_refs_per_proof(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    head = block("a $a T $. b $a T $. c $a T $.")
+    tail = block(
+        "p $p T $= b a b $. q $p T $= ( c a b ) A $. r $p T $= c $. s $p T $= b $."
+    )
+    check(src, head + tail)
+    result = check(src, block("c $a T $.") + tail)
+    assert [i.message for i in result.issues] == [
+        f"{label} uses unknown or inactive label '{name}'"
+        for label, name in [("p", "b"), ("q", "a"), ("s", "b")]
+    ]
+    assert result.cache and result.cache.stats.static_proofs_rebound == 3
+    assert result.cache.stats.static_proofs_guarded == 1
+    assert not check(src, head + tail).issues
+
+
+def test_split_block_mixed_syntax_and_postings(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    p = "p $p T $= a $. "
+    q = "q $p T $= b $. "
+    r = "r $p T $= p $. "
+    check(src, lead + block(p + q + r))
+    mixed = block(p + "x $p T $= a $. " + q) + block(r)
+    result = check(src, lead + mixed)
+    assert result.cache
+    s = result.cache.stats
+    assert (
+        s.static_proofs_checked,
+        s.static_proofs_rebound,
+        s.static_proofs_guarded,
+    ) == (1, 0, 3)
+    assert s.static_proofs_indexed == 4
+    again = check(src, block("b $a T $.") + mixed)
+    assert [i.message.split()[0] for i in again.issues] == ["p", "x"]
+    assert again.cache and again.cache.stats.static_proofs_rebound == 2
+    assert again.cache.stats.static_reader_hits == 1
+
+
+def test_rebuild_evicted_reader_data_under_failed_guard(tmp_path: Path) -> None:
+    from skfd.interop.static_blocks import _reader_key
+
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    tail = block("p $p T $= a $. q $p T $= ( b a ) A $. r $p T $= b $.")
+    check(src, lead + tail)
+    key = _reader_key([("p", "T $= a"), ("q", "T $= ( b a ) A"), ("r", "T $= b")])
+    db = next((tmp_path / "cache").glob("*.sqlite3"))
+    with closing(sqlite3.connect(db)) as conn:
+        assert (
+            conn.execute(
+                "UPDATE static_v1 SET value=x'00' WHERE key=?", (key,)
+            ).rowcount
+            == 1
+        )
+        conn.commit()
+    result = check(src, block("b $a T $.") + tail)
+    assert [x.message.split()[0] for x in result.issues] == ["p", "q"]
+    assert result.cache
+    stats = result.cache.stats
+    assert stats.errors and not stats.static_reader_hits
+    assert stats.static_proofs_indexed == 3
+    assert stats.static_proofs_checked == 0
+    assert stats.static_proofs_rebound == 2
+    assert stats.static_proofs_guarded == 1
+    # A partial walk must not replace a bad record with plausible evidence.
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute(
+            "SELECT value FROM static_v1 WHERE key=?", (key,)
+        ).fetchone() == (b"\x00",)
+
+
+def test_guard_does_not_recheck_unrelated_names(tmp_path: Path) -> None:
+    path = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $. c $a T $. d $a T $. e $a T $.")
+    tail = block("p $p T $= b c d e $. q $p T $= ( e c a ) A $. r $p T $= b c $.")
+    check(path, lead + tail)
+    result = check(path, lead.replace("a $a", "x $a") + tail)
+    assert result.cache and len(result.issues) == 1
+    stats = result.cache.stats
+    assert stats.static_guard_misses == 1 and stats.static_name_checks == 1
+    assert stats.static_proofs_rebound == 1 and stats.static_reader_hits == 1
+
+
+def test_nonconsecutive_mixed_positions_survive_cache_publication(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "entry.mm"
+    # The first read after the next change is in a newly inserted proof.
+    lead = block("a $a T $. b $a T $.")
+    old = "p $p T $= a $. q $p T $= b $. r $p T $= a $."
+    check(path, lead + block(old))
+    updated = block("x $p T $= a $. " + old)
+    check(path, lead + updated)
+    moved = block("x $p T $= a $. a $a T $. " + old)
+    result = check(path, block("b $a T $.") + moved)
+    assert [i.message for i in result.issues] == [
+        "x uses unknown or inactive label 'a'"
+    ]
+    assert result.cache and result.cache.stats.static_proofs_rebound == 1
+
+
+def test_local_hypothesis_expires_in_changed_block(tmp_path: Path) -> None:
+    path = tmp_path / "entry.mm"
+    p, q, r = ("p $p T $= h $.", "q $p T $= h $.", "r $p T $= a $.")
+    root = "a $a T $. "
+    check(path, block(root + "h $a T $. " + p + " " + q + " " + r))
+    result = check(path, block(root + "${ h $e T $. " + p + " $} " + q + " " + r))
+    assert [i.message for i in result.issues] == [
+        "q uses unknown or inactive label 'h'"
+    ]
+    assert result.cache and result.cache.stats.static_proofs_rebound == 1
+    assert result.cache.stats.static_reader_hits == 1
+
+
+def test_layout_match_still_checks_external_names_and_local_errors(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    proofs = "p $p T $= b $. q $p T $= ( b a ) A $."
+    check(src, lead + block("x $a T $. " + proofs))
+    result = check(src, block("b $a T $.") + block("x $f T $. " + proofs))
+    assert [i.code for i in result.issues] == ["MM001", "MM005"]
+    assert result.cache
+    assert result.cache.stats.static_layout_hits == 1
+    assert result.cache.stats.static_proofs_rebound == 1
+    assert result.cache.stats.static_name_checks == 1
+    assert result.cache.stats.static_proofs_indexed == 0
+
+
+def test_layout_moves_incoming_pop_across_identical_proofs(tmp_path: Path) -> None:
+    path = tmp_path / "entry.mm"
+    lead = block("a $a T $. ${ h $e T $.")
+    first = "p $p T $= a $. "
+    second = "q $p T $= h $. "
+    check(path, lead + block(first + second + "$}"))
+    result = check(path, lead + block(first + "$} " + second))
+    assert [i.message for i in result.issues] == [
+        "q uses unknown or inactive label 'h'"
+    ]
+    assert result.cache
+    assert result.cache.stats.static_reader_hits == 1
+    assert not result.cache.stats.static_layout_hits
+    assert result.cache.stats.static_proofs_rebound == 1
+
+
+def test_layout_lost_guard_falls_back_to_scheduled_checks(tmp_path: Path) -> None:
+    from skfd.interop.static_blocks import _reader_key
+
+    path = tmp_path / "entry.mm"
+    lead = block("a $a T $.")
+    tail = "p $p T $= a $. q $p T $= p $."
+    check(path, lead + block("x $a T $. " + tail))
+    key = _reader_key([("p", "T $= a"), ("q", "T $= p")])
+    db = next((tmp_path / "cache").glob("*.sqlite3"))
+    with closing(sqlite3.connect(db)) as conn:
+        conn.execute("DELETE FROM static_v1 WHERE key != ?", (key,))
+        conn.commit()
+    result = check(path, block("y $a T $. " + tail))
+    assert [i.message for i in result.issues] == [
+        "p uses unknown or inactive label 'a'"
+    ]
+    assert result.cache
+    assert not result.cache.stats.static_layout_hits
+    assert result.cache.stats.static_reader_hits == 1
+    assert result.cache.stats.static_proofs_rebound == 1

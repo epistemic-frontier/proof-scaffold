@@ -1,6 +1,6 @@
 # 项目 033 · R9 静态检查的增量维护
 
-[English](033-static-checks.en.md) · [R8](033-description-dependencies.zh.md) · [审查原则](../references/018-deterministic-review.zh.md)
+[English](033-static-checks.en.md) · [R8](033-description-dependencies.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [R10 名称可见性](033-static-visibility.zh.md)
 
 2026 年 12 月 22 日 · 通过 `--review-cache` 显式启用。保持静态检查的准入条件、八条规则、公共查询及独立验证边界。
 

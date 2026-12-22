@@ -157,28 +157,32 @@ class Analysis:
                     if len(scopes) == 1:
                         error("MM003", "Unexpected scope end")
                     else:
-                        active.difference_update(scopes.pop()[2])
+                        expired = scopes.pop()[2]
+                        active.difference_update(expired)
                         if blocks:
-                            blocks.popped()
+                            blocks.popped(expired)
                     continue
                 if not lint:
                     continue
                 block_reused = blocks is not None and blocks.reuse
-                syntax_reused = block_reused or (
-                    blocks is not None and op == "$p" and blocks.proof(label, body)
-                )
+                syntax_reused = block_reused
+                check_names = not block_reused
+                if check_names and op == "$p" and blocks is not None:
+                    syntax_reused, check_names = blocks.proof()
                 if stats:
                     if syntax_reused:
                         stats.static_bodies_reused += 1
                         if op == "$p":
                             stats.static_proofs_reused += 1
-                            if not block_reused:
+                            if check_names:
                                 stats.static_proofs_rebound += 1
+                            elif not block_reused:
+                                stats.static_proofs_guarded += 1
                     else:
                         stats.static_bodies_checked += 1
                         if op == "$p":
                             stats.static_proofs_checked += 1
-                if not block_reused and op == "$p":
+                if check_names and op == "$p":
                     if not syntax_reused and (
                         body.count("$=") != 1 or body[0] == "$=" or body[-1] == "$="
                     ):

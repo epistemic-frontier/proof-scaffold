@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R9
+# Shared Metamath analysis · R10
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -285,9 +285,20 @@ qualify separately. Scope changes, label registration, duplicates, local
 constants, include resolution and final scope balance always run live.
 
 For an unchanged block, validate all external proof names at each relevant
-scope depth, including unused names in compressed headers. A changed block
-or failed guard can still reuse the syntax of individual `$p` statements.
-Then check names in source order before activating the theorem's own label.
+scope depth, including unused names in compressed headers. On an edit or
+guard failure, use the ordered sequence of `$p` labels and bodies to find
+the proofs reading each spelling. When only unrelated declarations change,
+reuse the previous external groups after validating the relative order of
+proof sites, scopes and referenced declarations. Always check those groups
+against the current environment. If a label collides or a scope exit cannot
+be matched, consider every indexed name.
+
+Check a candidate at its first read and again after its scope expires.
+A missing name also schedules the next read, since a declaration can
+intervene. For the affected proofs, check references in the original
+order before activating the theorem's own label. A new proof without
+syntax evidence takes the full path. An edited proof sequence may require
+reindexing other headers even when none of those proofs are affected.
 The compression alphabet and shape can stay valid even when an implicit
 slot disappears. Graph construction and proof verification keep their
 own checks.
@@ -298,14 +309,22 @@ own checks.
 | `static_guard_misses` | Body records found but no longer applicable. New body keys do not count. |
 | `static_bodies_checked`, `static_bodies_reused` | Non-scope statement bodies reaching the checker, including proofs. Scope and registration work still runs on a hit. |
 | `static_proofs_checked`, `static_proofs_reused` | The `$p` subset. A fresh proof need not reach the compressed encoding check. |
-| `static_proofs_rebound` | Subset of reused proofs whose explicit references went through the ordinary name loop, stopping on the first error. Subtract from `static_proofs_reused` for whole-block reuse. |
-| `static_writes`, `static_evictions` | Database records written or evicted, counting both body records and proof digest buckets. |
+| `static_proofs_rebound` | Reused syntax followed by the original ordered name loop, stopping on the first error. |
+| `static_proofs_guarded` | Reused syntax whose names passed via the reader index without the ordered loop. Subtract both this counter and `static_proofs_rebound` from `static_proofs_reused` for whole-block reuse. |
+| `static_reader_hits` | Previously checked proof sequences with a stored mapping from name to reader ordinals. Ordinary whole-block hits bypass this lookup. |
+| `static_layout_hits` | Reader hits that can apply a previous body guard to the current proof sites. Some external names may still fail. |
+| `static_name_checks` | Scheduled spelling checks at individual proof sites. Excludes block set tests, indexing work and the ordered name loop. |
+| `static_proofs_indexed` | Proof rows added to the name index, including fresh rows published from clean blocks. Independent of the number of names or syntax checks. |
+| `static_writes`, `static_evictions` | Database records written or evicted, counting body records, proof digest buckets and reader indexes. |
 
 The private `static_v1` table has a 24 MiB value budget and a 2 MiB
 per-record limit before and after compression. Only blocks adding no
 diagnostics contribute fresh evidence. A failed entry may contain clean
 blocks. Use an independent directory or omit caching to check a result.
-See the [entry conditions and counterexamples](../projects/033-static-checks.en.md).
+Earlier clean body records and individual digests remain usable. A missing
+reader row can be reconstructed from the current body and syntax evidence.
+See [entry conditions](../projects/033-static-checks.en.md) and
+[reader invalidation](../projects/033-static-visibility.en.md).
 
 ## Evolution
 

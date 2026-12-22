@@ -12,7 +12,13 @@ from pathlib import Path
 from skfd.analysis.blocks import Event
 from skfd.analysis.cache import _Session
 
+from .static_index import ReaderIndex, Ref, View
+
 Scope = tuple[Path, int, set[str]]
+
+# On the full database sample, four requested names per block were near
+# parity and eight favored rows. This affects cost only (column_probe.py).
+_COLUMN_LIMIT = 4
 
 
 def _key(events: Sequence[Event]) -> bytes:
@@ -28,28 +34,23 @@ def _key(events: Sequence[Event]) -> bytes:
     return sha256(b"skfd.static.body.1\0" + text.encode()).digest()
 
 
-def _bucket_key(prefix: int) -> bytes:
-    return sha256(b"skfd.static.syntax.1\0" + bytes([prefix])).digest()
-
-
 def _reader_key(proofs: list[tuple[str, str]]) -> bytes:
     # A clean proof sequence certifies syntax and written names only.
     # Declaration order, scope, path and imports are deliberately absent.
     text = "\n".join(field for proof in proofs for field in proof)
-    return sha256(b"skfd.static.readers.2\0" + text.encode()).digest()
+    return sha256(b"skfd.static.readers.3\0" + text.encode()).digest()
 
 
-def _layout(events: Sequence[Event], positions: dict[str, list[int]]) -> bytes:
-    """Project the statement order onto changes visible to this proof sequence."""
-    # Preserve every proof site, including proofs whose labels are never read.
-    # The reader key already covers their complete syntax. An unreferenced
-    # declaration cannot affect visibility, but still undergoes ordinary lint.
-    text = "\n".join(
-        op + label
-        for _, label, op, _, _, _ in events
-        if op in ("${", "$}", "$p") or label in positions
-    )
-    return sha256(text.encode()).digest()
+def _layout(events: Sequence[Event]) -> tuple[str, dict[str, str]]:
+    """Count only proof sites and scope instructions when placing declarations."""
+    order: list[str] = []
+    sites: dict[str, str] = {}
+    for _, label, op, _, _, _ in events:
+        if op in ("${", "$}", "$p"):
+            order.append(op[1])
+        elif label:
+            sites[label] = f"{len(order)}{op}"
+    return "".join(order), sites
 
 
 def _names(text: str) -> list[str]:
@@ -62,48 +63,55 @@ def _names(text: str) -> list[str]:
 
 
 class _Readers:
-    """Schedule the first use of each name after entry or loss of visibility."""
+    """Use selected columns for failed guards and forward rows for structural edits."""
 
     def __init__(
         self,
-        db: _Session,
-        proofs: list[tuple[str, str]],
-        fresh: dict[int, bytes],
+        index: ReaderIndex,
         key: bytes | None,
         positions: dict[str, list[int]] | None,
-        suspect: set[str] | None,
+        prior: list[list[str]] | None,
     ) -> None:
-        self.db = db
-        self.next = 0
+        self.index = index
+        self.db = index.db
         self.key = key
-        self.suspect = suspect
-        self.fresh = fresh
+        self.next = 0
+        self.candidates: set[str] | None = None
+        self.visible: set[str] = set()
+        self.prior = prior
+        self.positions = positions
+        self.digests: list[bytes] = []
+        self.refs: dict[int, Ref] = {}
+        self.rows: dict[int, list[str]] = {}
         self.cuts: list[int] = []
-        self.new_rows: dict[int, list[str]] = {}
-        self.positions: dict[str, list[int]] = {}
-        if positions is not None:
-            self.positions = positions
-            db.stats.static_reader_hits += 1
-        else:
-            for i, (_, body) in enumerate(proofs):
-                if i not in fresh:
-                    self._add(i, _names(body))
         self.due: dict[int, set[str]] = {}
-        # An identical, previously clean body has already certified every
-        # other name. A structural change requires the full set instead.
-        for name in self.positions if suspect is None else suspect:
-            readers = self.positions[name]
-            self.due.setdefault(readers[0], set()).add(name)
+        if positions is not None:
+            for name, readers in positions.items():
+                self.due.setdefault(readers[0], set()).add(name)
 
-    def _add(self, i: int, names: list[str]) -> None:
-        self.db.stats.static_proofs_indexed += 1
-        for name in dict.fromkeys(names):
-            self.positions.setdefault(name, []).append(i)
+    def restore(
+        self, proofs: list[tuple[str, str]], clean: bool, view: View | None
+    ) -> None:
+        # Sequence evidence can outlive a row or an individual locator.
+        locations = view.rows() if view is not None else None
+        for i, (label, body) in enumerate(proofs):
+            digest = sha256((label + "\n" + body).encode()).digest()
+            self.digests.append(digest)
+            ref = locations[i] if locations is not None else self.index.locate(digest)
+            if ref is not None:
+                names = self.index.row(ref)
+                if names is not None:
+                    self.refs[i] = ref
+                    self.rows[i] = names
+                    continue
+            if ref is not None or clean or self.index.legacy(digest):
+                self.rows[i] = list(dict.fromkeys(_names(body)))
 
     def schedule(self, names: set[str]) -> None:
+        if self.positions is None:
+            self.visible.difference_update(names)
+            return
         for name in names:
-            if self.suspect is not None and name not in self.suspect:
-                continue
             positions = self.positions.get(name)
             if positions:
                 j = bisect_left(positions, self.next)
@@ -114,8 +122,22 @@ class _Readers:
         """Return (syntax reusable, run the ordered reference loop)."""
         i = self.next
         self.next += 1
-        if i in self.fresh:
-            return False, True
+        if self.positions is None:
+            row = self.rows.get(i)
+            if row is None:
+                return False, True
+            # Share a successful check until a live pop removes the name.
+            # A failure must be checked again after a possible declaration.
+            required = (
+                set(row)
+                if self.candidates is None
+                else self.candidates.intersection(row)
+            )
+            required.difference_update(self.visible)
+            self.db.stats.static_name_checks += len(required)
+            missing = required.difference(active, known)
+            self.visible.update(required - missing)
+            return True, bool(missing)
         due = self.due.pop(i, None)
         if not due:
             return True, False
@@ -130,34 +152,29 @@ class _Readers:
     def publish(self, events: Sequence[Event], body_key: bytes) -> None:
         if self.key is None:
             return
-        # Keep fresh rows out of the sorted lists until the walk succeeds.
-        mixed = bool(self.positions and self.new_rows)
-        for i, names in self.new_rows.items():
-            self._add(i, names)
-        if mixed:
-            for positions in self.positions.values():
-                positions.sort()
-        # Two fixed-size digests followed by the transpose. The body key is
-        # only a locator. Its guard must pass in the current environment.
-        self.db.write_block(
-            self.key,
-            _layout(events, self.positions)
-            + body_key
-            + json.dumps(self.positions, separators=(",", ":")).encode(),
-            table="static_v1",
+        shape, sites = _layout(events)
+        names: set[str] = set().union(*self.rows.values())
+        local = {n: site for n, site in sites.items() if n in names}
+        self.index.record(
+            self.key, body_key, shape, local, self.digests, self.refs, self.rows
         )
 
     def groups(self, local: set[str]) -> list[list[str]]:
-        # The fast guard needs every stage, including later successful uses
-        # that didn't require a new lookup in this run.
-        if not self.cuts:
-            return [sorted(self.positions.keys() - local)]
-        groups: list[set[str]] = [set() for _ in range(len(self.cuts) + 1)]
-        for name, positions in self.positions.items():
-            if name not in local:
-                for i in positions:
-                    groups[bisect_right(self.cuts, i)].add(name)
-        return [sorted(group) for group in groups]
+        if self.prior is not None:
+            # Matching scope/proof order preserves all previous external
+            # stages. Remove names that became local and add former locals
+            # from the selected columns at their exact proof positions.
+            assert self.positions is not None
+            groups = [set(group) for group in self.prior]
+            for name, positions in self.positions.items():
+                if name not in local:
+                    for i in positions:
+                        groups[bisect_right(self.cuts, i)].add(name)
+        else:
+            groups = [set() for _ in range(len(self.cuts) + 1)]
+            for i, names in self.rows.items():
+                groups[bisect_right(self.cuts, i)].update(names)
+        return [sorted(group - local) for group in groups]
 
 
 class StaticBlocks:
@@ -179,8 +196,7 @@ class StaticBlocks:
         self.reuse = False
         self._depth = 0
         self._readers: _Readers | None = None
-        self._proofs: dict[int, set[bytes]] = {}
-        self._added: dict[int, set[bytes]] = {}
+        self._index: ReaderIndex | None = None
 
     def _prepare(
         self,
@@ -192,33 +208,41 @@ class StaticBlocks:
     ) -> _Readers:
         proofs = [(e[1], e[3]) for e in events if e[2] == "$p"]
         key = _reader_key(proofs) if proofs else None
+        if self._index is None:
+            self._index = ReaderIndex(db)
         raw = db.read_block(key, table="static_v1") if key else None
-        fresh: dict[int, bytes] = {}
-        positions: dict[str, list[int]] | None = None
-        if raw is not None:
-            positions = json.loads(raw[64:])
-            if not clean and _layout(events, positions) == raw[:32]:
-                prior = db.read_block(raw[32:64], table="static_v1")
-                if prior is not None:
-                    suspect = self._missing(local, json.loads(prior))
-                    if suspect is not None:
-                        db.stats.static_layout_hits += 1
-        elif not clean:
-            for i, (label, body) in enumerate(proofs):
-                digest = sha256((label + "\n" + body).encode()).digest()
-                prefix = digest[0]
-                if prefix not in self._proofs:
-                    bucket = (
-                        db.read_block(_bucket_key(prefix), table="static_v1") or b""
-                    )
-                    self._proofs[prefix] = {
-                        bucket[j : j + 32] for j in range(0, len(bucket), 32)
-                    }
-                if digest not in self._proofs[prefix]:
-                    fresh[i] = digest
-        return _Readers(
-            db, proofs, fresh, key if raw is None else None, positions, suspect
-        )
+        view = View.load(raw) if raw is not None else None
+        if view is not None:
+            db.stats.static_reader_hits += 1
+            groups = None
+            if not clean:
+                shape, sites = _layout(events)
+                if shape == view.layout and len(local) == sum(
+                    bool(e[1]) for e in events
+                ):
+                    prior = db.read_block(bytes.fromhex(view.body), table="static_v1")
+                    if prior is not None:
+                        groups = json.loads(prior)
+                        suspect = self._missing(local, groups)
+                        if suspect is not None:
+                            db.stats.static_layout_hits += 1
+                            suspect.update(
+                                n
+                                for n, place in view.declarations.items()
+                                if sites.get(n) != place
+                            )
+            if suspect is not None and len(suspect) > _COLUMN_LIMIT:
+                db.stats.static_dense_scans += 1
+            elif suspect is not None:
+                positions = self._index.select(view, suspect)
+                if positions is not None:
+                    return _Readers(self._index, None, positions, groups)
+        readers = _Readers(self._index, key, None, None)
+        readers.candidates = suspect
+        readers.restore(proofs, clean, view)
+        if view is not None and len(readers.refs) == len(proofs):
+            readers.key = None
+        return readers
 
     def proof(self) -> tuple[bool, bool]:
         if self._readers is None:
@@ -226,22 +250,16 @@ class StaticBlocks:
         return self._readers.advance(self.active, self.known)
 
     def finish(self, db: _Session) -> None:
-        # Batch the fixed-size digests. Discard old entries from a full
-        # bucket rather than evicting all block records for a long edit history.
-        for prefix, added in self._added.items():
-            rows = self._proofs[prefix] | added
-            if len(rows) > 1024:
-                rows = added
-            db.write_block(
-                _bucket_key(prefix), b"".join(sorted(rows)), table="static_v1"
-            )
-        self._proofs.clear()
-        self._added.clear()
+        if self._index is not None:
+            self._index.finish()
+            self._index = None
 
     def references(self, names: list[str]) -> None:
         readers = self._readers
-        if readers and readers.next - 1 in readers.fresh:
-            readers.new_rows[readers.next - 1] = names
+        if readers and readers.positions is None:
+            i = readers.next - 1
+            if i not in readers.rows:
+                readers.rows[i] = list(dict.fromkeys(names))
 
     def popped(self, expired: set[str]) -> None:
         if self._readers:
@@ -291,8 +309,6 @@ class StaticBlocks:
             yield
             if self._readers and len(self.issues) == before:
                 self._readers.publish(events, key)
-                for digest in self._readers.fresh.values():
-                    self._added.setdefault(digest[0], set()).add(digest)
                 if raw is None:
                     db.write_block(
                         key,

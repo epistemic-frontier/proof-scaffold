@@ -737,3 +737,150 @@ blocks do not read these records. Removing `wcel` needed 907 of them. On
 this control lower ordered loop counts coincided with higher CPU time.
 Keep caching opt-in and measure the cost of loading individual columns
 before changing the storage layout.
+
+## R11 static index storage
+
+Run the R11 candidate against `b0b91d8` (R10) at one absolute input path
+with independent caches. Supply the same three pinned files used for R10.
+Use the older commits for historical script versions. In particular,
+`repeat_edit.py` now labels the reference R10 and the candidate R11.
+
+```bash
+export PYTHONHASHSEED=7
+cd benchmarks/project033
+"$R11" static_probe.py /data/set.mm --r10-python "$R10" --fanout
+"$R11" static_probe.py /data/before.mm --after /data/after.mm --r10-python "$R10"
+"$R11" repeat_edit.py "$R10" 5 /data --deletions --warm-pairs 5
+"$R11" repeat_edit.py "$R10" 5 /data
+"$R11" visibility_sweep.py
+"$R11" row_sweep.py
+"$R11" reader_cost.py /data/set.mm
+"$R11" locator_probe.py /data/before.mm /data/after.mm
+for python in "$R10" "$R11"; do
+  "$python" reader_phases.py /data
+  "$python" reader_phases.py /data --edit
+done
+cache=$(mktemp -d)
+"$R11" -m skfd.cli lint --review --json --review-cache "$cache" /data/set.mm > "$cache/out.json"
+"$R11" column_probe.py /data/set.mm "$cache" --runs 5
+```
+
+The local R11 pilot wheel had SHA-256
+`029d4e8fb9a1d35eac93d8cfe7f89e1e416eaa2687ed453fe5fd42bd8dea5b97`.
+The final wheel had SHA-256
+`5ca96c11dfdfe391554e1ff51112c7fee746f386196fe1b144a64f182a96f77e`.
+Both use experimental version `0.2.1+review.11`. Repository release
+metadata is unchanged.
+
+### Controls on 22 December 2026
+
+The cold pass over set.mm saw 48,618 proofs, 51,708 assertions, 943
+blocks and 975 findings. For each independent deletion require the entire
+ordered loop label list to equal the R10 cold headers. Require identical
+stdout bytes, status 1 and empty review. Measure actual spelling requests
+and count positions before projection. Stored lengths include the record
+checksum. These byte counts exclude the database keys and SQLite overhead.
+
+| Omitted name | R10 decoded pairs | R11 decoded pairs | Column value bytes | All static values read, bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `df-topgen` | 8,247 | 1 | 42 | 1,604,899 |
+| `ax-1` | 227,813 | 165 | 314 | 1,626,482 |
+| `wi` | 1,532,015 | 11,651 | 7,256 | 1,792,644 |
+| `wcel` | 1,561,597 | 36,588 | 7,370 | 1,796,555 |
+
+Each deletion accessed one column and no forward pages. The static probe
+removes `df-topgen` after the description edit. A declaration at EOF and
+two more leading lines move MM005 from line 315605 to 315607. The timing
+control starts from the unmodified database for both deletions. The unused
+root float required no proof indexing, scheduled checks or frame builds.
+The unchanged warm pass read 1,604,294 bytes of guards alone.
+
+For #5436, R10 rebuilt 925 rows over nine blocks. R11 appended four rows
+with 225 distinct proof/name pairs across 158 spellings. It restored 921
+rows with 27,493 pairs from 23 pages. The pilot tested all 27,493. Sharing
+successful checks until expiry restored the original 6,728 scheduled
+tests. Total static value reads fell from 3,315,742 in the pilot to
+2,104,860 bytes. The 181 static writes in the final edit used 43,806 bytes.
+Both versions agreed on the four ordered loops and 934 then 933 findings.
+After that edit, remove `wcel` and compare with a fresh lexer traversal.
+Two columns delivered 35,923 positions for 35,919 current readers. Undo
+restored 933 findings with no reader loads.
+
+The 729 visibility cases reproduced the R10 labels and messages. The
+separate row sweep shuffles 32 proofs, replaces one, removes one then six
+names and restores the input in each of 200 cycles. It observed 200 new
+rows, 6,200 restored rows and 12,800 expected failing proofs across 400
+invalid inputs. It decoded 8,855 positions across the narrow deletions
+for 6,400 current readers. Retained older positions and repeated loads
+both count. It exercised 799 broad scans. The sweep uses short blocks.
+
+### Costs and choices
+
+`locator_probe.py` uses all 47,673 proofs in the earlier #5436 input and
+the actual 925 digest requests in the changed blocks. Match all digest
+bits regardless of the bucket width. Simulate the same packed locator
+format, compression level and checksum length as the store.
+
+| Prefix bits | Stored records | Stored bytes | Requested buckets | Value bytes read | Entries decoded |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 8 | 256 | 1,731,479 | 247 | 1,672,621 | 46,053 |
+| 10 | 1,024 | 1,828,381 | 619 | 1,119,161 | 29,209 |
+| 12 | 4,096 | 2,110,882 | 845 | 461,739 | 10,525 |
+| 14 | 15,465 | 2,917,698 | 899 | 196,947 | 3,487 |
+| 16 | 33,919 | 4,224,062 | 917 | 123,812 | 1,546 |
+
+We chose 12 bits to reduce read volume while limiting the number of small
+records. Direct instrumentation confirmed 10,525 decoded entries.
+
+`column_probe.py` selects every eighth block, starting with the first,
+and shuffles each sorted name list with seed 3311. It compares identical
+sets of affected proof positions. Five alternating trials start with
+empty application caches and loaded views. The measured regions include
+lookup and projection. They exclude guard evaluation, scope handling and
+diagnostics. The sample informed the choice of four names as a provisional
+cutoff. It does not establish a universal crossover.
+
+| Requested names per block, at most | Median column CPU ms | Median forward CPU ms |
+| ---: | ---: | ---: |
+| 1 | 12.138 | 55.936 |
+| 4 | 63.135 | 67.817 |
+| 8 | 136.673 | 61.344 |
+| 16 | 243.110 | 59.872 |
+| 64 | 1,163.909 | 59.264 |
+
+One separately instrumented cold pass spent 1.2577 CPU seconds staging
+rows and 2.1186 publishing batches out of 48.3983 seconds. This excludes
+initial predicate checks, final trims and transaction commit from the
+publication clocks. The static table held 10,996,195 bytes of values,
+including 1,604,294 for guards, 192,175 for views, 3,654,007 for forward
+pages, 3,401,691 for reverse columns and 2,144,028 for locators. R10
+held 6,817,774 bytes of static values. Full SQLite sizes rose from
+83,537,920 to 91,828,224 bytes.
+
+### End-to-end trials
+
+Linux, CPython 3.12.16, hash seed 7. Separate processes, alternating
+paired order after cold initialization. Each edit used its own pre-edit
+cache copy made outside timing. Other jobs shared the host. Use these
+medians as observations and retain the individual samples.
+
+| Input | Pairs | R10 median wall / CPU seconds | R11 median wall / CPU seconds |
+| --- | ---: | ---: | ---: |
+| Cold | 1 | 42.548 / 42.397 | 49.830 / 49.707 |
+| Warm | 5 | 13.729 / 13.711 | 14.417 / 14.404 |
+| #5436 | 5 | 13.796 / 13.791 | 14.452 / 14.376 |
+| Remove `df-topgen` | 5 | 9.873 / 9.849 | 10.441 / 10.433 |
+| Remove `wcel` | 5 | 11.021 / 11.021 | 10.515 / 10.513 |
+
+On `wcel` R11 finished earlier in three of five pairs. The wall samples
+were 11.021 / 13.957 / 9.841 / 11.576 / 8.059 seconds on R10 and
+11.791 / 10.515 / 8.976 / 10.908 / 9.046 on R11. Peak cold RSS rose
+from 253.9 to 279.4 MiB. Warm median RSS was 257.0 MiB in both versions.
+
+The separate `reader_phases.py` probes time only four disjoint regions.
+On `wcel`, CPU time in `_prepare` fell from 1,583.961 to 180.116 ms.
+On `df-topgen` it fell from 2.930 to 1.029 ms. On #5436 it rose from
+47.462 to 127.267 ms as restored rows replaced local transposition.
+These probes are individual observations outside the paired series.
+Results support selective lookup and row reuse. They do not show general
+CLI acceleration. Keep the cache optional.

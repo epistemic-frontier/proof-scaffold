@@ -1,6 +1,6 @@
 # Project 033 · R10 precise invalidation of written proof names
 
-[中文](033-static-visibility.zh.md) · [R9](033-static-checks.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r10-static-name-visibility)
+[中文](033-static-visibility.zh.md) · [R11](033-static-index.en.md) · [R9](033-static-checks.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r10-static-name-visibility)
 
 22 December 2026 · Opt in with `--review-cache`. Keep the eight rules,
 public queries, diagnostic order and independent verifier unchanged. Defer

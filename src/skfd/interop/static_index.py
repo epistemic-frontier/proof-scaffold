@@ -1,0 +1,263 @@
+"""Immutable proof rows and independently addressable written-name columns."""
+
+from __future__ import annotations
+
+import json
+import struct
+from bisect import bisect_left
+from collections import OrderedDict
+from dataclasses import dataclass
+from hashlib import sha256
+from itertools import accumulate, pairwise
+
+from skfd.analysis.cache import _Session
+
+# A segment is the ordered sequence of new, clean proof digests in a batch.
+# Native blocks are bounded to 512 KiB and always fit in one fresh batch.
+_LIMIT = 1 << 16
+_BATCH_BYTES = 16 * 1024 * 1024
+_PAGE = 64
+Ref = tuple[bytes, int]
+Span = tuple[str, int, int]
+
+
+def _prefix(digest: bytes) -> int:
+    # See the #5436 bucket size sweep in benchmarks/project033.
+    return int.from_bytes(digest[:2], "big") >> 4
+
+
+def _locator_key(prefix: int) -> bytes:
+    return sha256(b"skfd.static.rows.2\0" + prefix.to_bytes(2, "big")).digest()
+
+
+def _page_key(segment: bytes, page: int) -> bytes:
+    return sha256(b"skfd.static.page.1\0" + segment + struct.pack("<I", page)).digest()
+
+
+def _column_key(segment: bytes, name: str) -> bytes:
+    return sha256(b"skfd.static.column.2\0" + segment + name.encode()).digest()
+
+
+@dataclass
+class View:
+    """The projection of immutable segments into one proof sequence."""
+
+    body: str
+    layout: str
+    declarations: dict[str, str]
+    spans: list[Span]
+    # Only mixed segments need explicit coverage. A missing required column
+    # means eviction, never a proof that no reader exists.
+    owners: dict[str, list[str]]
+
+    def encode(self, segment: bytes) -> bytes:
+        data = segment.hex()
+        spans = [(s or data, start, size) for s, start, size in self.spans]
+        owners = {s or data: names for s, names in self.owners.items()}
+        return json.dumps(
+            [self.body, self.layout, self.declarations, spans, owners],
+            separators=(",", ":"),
+        ).encode()
+
+    @classmethod
+    def load(cls, raw: bytes) -> View:
+        return cls(*json.loads(raw))
+
+    def rows(self) -> list[Ref]:
+        return [
+            (bytes.fromhex(s), i)
+            for s, start, size in self.spans
+            for i in range(start, start + size)
+        ]
+
+
+class ReaderIndex:
+    """One native walk. All references point directly to immutable rows."""
+
+    def __init__(self, db: _Session) -> None:
+        self.db = db
+        self._locations: dict[int, dict[bytes, Ref]] = {}
+        self._legacy: dict[int, set[bytes]] = {}
+        self._updated: set[int] = set()
+        self._columns: OrderedDict[bytes, tuple[int, ...]] = OrderedDict()
+        self._pages: OrderedDict[bytes, list[bytes]] = OrderedDict()
+        self._pending: dict[bytes, View] = {}
+        self._digests: list[bytes] = []
+        self._rows: list[bytes] = []
+        self._bytes = 0
+        self._postings: dict[str, list[int]] = {}
+
+    def _bucket(self, prefix: int) -> dict[bytes, Ref]:
+        if prefix not in self._locations:
+            data = self.db.read_block(_locator_key(prefix), table="static_v1") or b""
+            self.db.stats.static_locator_entries += len(data) // 66
+            self._locations[prefix] = {
+                digest: (segment, i)
+                for digest, segment, i in struct.iter_unpack("<32s32sH", data)
+            }
+        return self._locations[prefix]
+
+    def locate(self, digest: bytes) -> Ref | None:
+        return self._bucket(_prefix(digest)).get(digest)
+
+    def legacy(self, digest: bytes) -> bool:
+        """The R9 syntax buckets remain valid on an upgrade."""
+        prefix = digest[0]
+        if prefix not in self._legacy:
+            key = sha256(b"skfd.static.syntax.1\0" + bytes([prefix])).digest()
+            data = self.db.read_block(key, table="static_v1") or b""
+            self._legacy[prefix] = {data[i : i + 32] for i in range(0, len(data), 32)}
+        return digest in self._legacy[prefix]
+
+    def row(self, ref: Ref) -> list[str] | None:
+        segment, i = ref
+        key = _page_key(segment, i // _PAGE)
+        page = self._pages.get(key)
+        if page is None:
+            raw = self.db.read_block(key, table="static_v1")
+            if raw is None:
+                return None
+            self.db.stats.static_row_pages += 1
+            page = self._pages[key] = raw.split(b"\n")
+            if len(self._pages) > 8:
+                self._pages.popitem(last=False)
+        else:
+            self._pages.move_to_end(key)
+        names = page[i % _PAGE].decode().split()
+        self.db.stats.static_rows_reused += 1
+        self.db.stats.static_row_pairs += len(names)
+        return names
+
+    def _column(self, segment: str, name: str) -> tuple[int, ...] | None:
+        key = _column_key(bytes.fromhex(segment), name)
+        values = self._columns.get(key)
+        if values is not None:
+            self._columns.move_to_end(key)
+            return values
+        stats = self.db.stats
+        before = stats.static_read_bytes
+        raw = self.db.read_block(key, table="static_v1")
+        if raw is None:
+            return None
+        values = tuple(accumulate(struct.unpack(f"<{len(raw) // 2}H", raw)))
+        stats.static_column_reads += 1
+        stats.static_column_pairs += len(values)
+        stats.static_column_bytes += stats.static_read_bytes - before
+        self._columns[key] = values
+        if len(self._columns) > 16:
+            self._columns.popitem(last=False)
+        return values
+
+    def select(self, view: View, suspect: set[str]) -> dict[str, list[int]] | None:
+        """Project only suspect columns. Never expose deleted rows or old order."""
+        found: dict[str, list[int]] = {}
+        if not suspect:
+            return found
+        relevant = {s: suspect.intersection(names) for s, names in view.owners.items()}
+        offset = 0
+        for s, start, size in view.spans:
+            for name in relevant.get(s, suspect):
+                values = self._column(s, name)
+                if values is None:
+                    return None
+                left = bisect_left(values, start)
+                right = bisect_left(values, start + size, left)
+                if left < right:
+                    delta = offset - start
+                    found.setdefault(name, []).extend(
+                        i + delta for i in values[left:right]
+                    )
+            offset += size
+        return found if found.keys() == suspect else None
+
+    def record(
+        self,
+        key: bytes,
+        body: bytes,
+        layout: str,
+        declarations: dict[str, str],
+        digests: list[bytes],
+        refs: dict[int, Ref],
+        rows: dict[int, list[str]],
+    ) -> None:
+        """Append only unavailable rows. A view can select any order or subset."""
+        count = len(digests) - len(refs)
+        if self._bytes >= _BATCH_BYTES or len(self._rows) + count > _LIMIT:
+            self._flush()
+        spans: list[Span] = []
+        stats = self.db.stats
+        for i, digest in enumerate(digests):
+            if i not in refs:
+                names = rows[i]
+                ordinal = len(self._rows)
+                refs[i] = (b"", ordinal)
+                self._digests.append(digest)
+                data = " ".join(names).encode()
+                self._rows.append(data)
+                self._bytes += len(data)
+                for name in names:
+                    self._postings.setdefault(name, []).append(ordinal)
+                stats.static_proofs_indexed += 1
+                stats.static_pairs_indexed += len(names)
+            segment, first = refs[i]
+            s = segment.hex()
+            if spans and spans[-1][0] == s and spans[-1][1] + spans[-1][2] == first:
+                _, start, size = spans[-1]
+                spans[-1] = (s, start, size + 1)
+            else:
+                spans.append((s, first, 1))
+        owners: dict[str, list[str]] = {}
+        if len({s for s, _, _ in spans}) > 1:
+            sources: dict[str, set[str]] = {}
+            for i, names in rows.items():
+                sources.setdefault(refs[i][0].hex(), set()).update(names)
+            owners = {s: sorted(names) for s, names in sources.items()}
+        view = View(body.hex(), layout, declarations, spans, owners)
+        if count:
+            self._pending[key] = view
+        else:
+            self.db.write_block(key, view.encode(b""), table="static_v1")
+
+    def _flush(self) -> None:
+        if not self._digests:
+            return
+        segment = sha256(b"skfd.static.segment.1\0" + b"".join(self._digests)).digest()
+        for i, digest in enumerate(self._digests):
+            self._bucket(_prefix(digest))[digest] = (segment, i)
+            self._updated.add(_prefix(digest))
+        for i in range(0, len(self._rows), _PAGE):
+            self.db.write_block(
+                _page_key(segment, i // _PAGE),
+                b"\n".join(self._rows[i : i + _PAGE]),
+                table="static_v1",
+            )
+        for name, values in self._postings.items():
+            # Increasing positions fit in 16 bits. Small gaps compress
+            # particularly well for the most frequently written names.
+            gaps = [values[0], *(b - a for a, b in pairwise(values))]
+            self.db.write_block(
+                _column_key(segment, name),
+                struct.pack(f"<{len(gaps)}H", *gaps),
+                table="static_v1",
+            )
+        for key, view in self._pending.items():
+            self.db.write_block(key, view.encode(segment), table="static_v1")
+        self.db.stats.static_segments_written += 1
+        self.db.stats.static_columns_written += len(self._postings)
+        self._pending.clear()
+        self._rows.clear()
+        self._digests.clear()
+        self._postings.clear()
+        self._bytes = 0
+
+    def finish(self) -> None:
+        self._flush()
+        for prefix in sorted(self._updated):
+            entries = self._locations[prefix]
+            # Bound individual buckets even after a long edit history.
+            latest = list(entries.items())[-1024:]
+            self.db.write_block(
+                _locator_key(prefix),
+                b"".join(struct.pack("<32s32sH", d, s, i) for d, (s, i) in latest),
+                table="static_v1",
+            )

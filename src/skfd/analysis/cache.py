@@ -75,6 +75,19 @@ class CacheStats:
     static_reader_hits: int = 0
     static_layout_hits: int = 0
     static_proofs_indexed: int = 0
+    static_pairs_indexed: int = 0
+    static_locator_entries: int = 0
+    static_segments_written: int = 0
+    static_columns_written: int = 0
+    static_column_reads: int = 0
+    static_column_pairs: int = 0
+    static_column_bytes: int = 0
+    static_dense_scans: int = 0
+    static_row_pages: int = 0
+    static_rows_reused: int = 0
+    static_row_pairs: int = 0
+    static_read_bytes: int = 0
+    static_write_bytes: int = 0
     static_name_checks: int = 0
     static_writes: int = 0
     static_evictions: int = 0
@@ -260,6 +273,8 @@ class _Session:
                 decoder = zlib.decompressobj()
                 raw = decoder.decompress(record[32:], _MAX_BLOCK + 1)
                 if decoder.eof and not decoder.unused_data and len(raw) <= _MAX_BLOCK:
+                    if table == "static_v1":
+                        self.stats.static_read_bytes += len(record)
                     return raw
         except sqlite3.Error:
             self.db = None
@@ -283,6 +298,7 @@ class _Session:
             )
             if table == "static_v1":
                 self.stats.static_writes += 1
+                self.stats.static_write_bytes += len(payload) + 32
             elif table == "docs_v1":
                 self.stats.doc_writes += 1
             elif table == "graph_v1":

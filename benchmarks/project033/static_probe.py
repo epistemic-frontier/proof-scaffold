@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from contextlib import ExitStack
 from hashlib import sha256
 from pathlib import Path
@@ -30,6 +31,8 @@ def observe(entry: Path, version: str) -> int:
     from skfd.cli import main
     from skfd.interop import style
 
+    decoded = 0
+    columns: set[str] = set()
     validate = style._valid_encoding
     calls: list[str] = []
     bindings: list[str] = []
@@ -41,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r10":
+        if version != "r11":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -62,8 +65,47 @@ def observe(entry: Path, version: str) -> int:
 
             stack.enter_context(patch.object(StaticBlocks, "references", record_names))
             args.extend(["--review-cache", "cache-" + version, "--review-cache-stats"])
+        if version == "r10":
+            from skfd.analysis.blocks import Event
+            from skfd.analysis.cache import _Session
+            from skfd.interop.static_blocks import _Readers
+
+            prepare = StaticBlocks._prepare
+
+            def count(
+                owner: StaticBlocks,
+                db: _Session,
+                events: Sequence[Event],
+                local: set[str],
+                clean: bool,
+                suspect: set[str] | None,
+            ) -> _Readers:
+                nonlocal decoded
+                hits = db.stats.static_reader_hits
+                result = prepare(owner, db, events, local, clean, suspect)
+                if db.stats.static_reader_hits > hits:
+                    assert result.positions is not None
+                    decoded += sum(map(len, result.positions.values()))
+                return result
+
+            stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
+        if version == "r11":
+            from skfd.interop.static_index import ReaderIndex
+
+            get = ReaderIndex._column
+
+            def column(
+                owner: ReaderIndex, segment: str, name: str
+            ) -> tuple[int, ...] | None:
+                columns.add(name)
+                return get(owner, segment, name)
+
+            stack.enter_context(patch.object(ReaderIndex, "_column", column))
         status = main([*args, str(entry)])
-    print(json.dumps([calls, bindings, readers]), file=sys.stderr)
+    print(
+        json.dumps([calls, bindings, readers, decoded, sorted(columns)]),
+        file=sys.stderr,
+    )
     return status
 
 
@@ -73,6 +115,9 @@ def main() -> int:
     peers = parser.add_mutually_exclusive_group()
     peers.add_argument("--r8-python", type=Path, help="Uncached R8 control")
     peers.add_argument("--r9-python", type=Path, help="Independently cached R9 control")
+    peers.add_argument(
+        "--r10-python", type=Path, help="Independently cached R10 control"
+    )
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument("--after", type=Path)
     modes.add_argument(
@@ -80,14 +125,14 @@ def main() -> int:
         action="store_true",
         help="Also remove three widely used names separately",
     )
-    parser.add_argument("--observe", choices=["r8", "r9", "r10"])
+    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11"])
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    if not args.r8_python and not args.r9_python:
-        parser.error("Specify an R8 or R9 reference interpreter")
-    peer = "r9" if args.r9_python else "r8"
-    reference = (args.r9_python or args.r8_python).absolute()
+    if not args.r8_python and not args.r9_python and not args.r10_python:
+        parser.error("Specify an R8, R9 or R10 reference interpreter")
+    peer = "r10" if args.r10_python else "r9" if args.r9_python else "r8"
+    reference = (args.r10_python or args.r9_python or args.r8_python).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
     env = dict(os.environ, PYTHONHASHSEED="7")
@@ -100,7 +145,15 @@ def main() -> int:
 
         def invoke(
             python: Path, version: str, status: int
-        ) -> tuple[bytes, list[str], list[str], dict[str, list[str]], dict[str, int]]:
+        ) -> tuple[
+            bytes,
+            list[str],
+            list[str],
+            dict[str, list[str]],
+            int,
+            list[str],
+            dict[str, int],
+        ]:
             proc = subprocess.run(
                 [python, Path(__file__).resolve(), entry, "--observe", version],
                 cwd=folder,
@@ -119,11 +172,11 @@ def main() -> int:
         def check(phase: str, *, removed: str = "", line: int = 0) -> None:
             status = int(bool(removed))
             digest = sha256(entry.read_bytes()).hexdigest()
-            expected, old, old_bindings, targets, baseline = invoke(
+            expected, old, old_bindings, targets, decoded, _, baseline = invoke(
                 reference, peer, status
             )
-            report, observed, bindings, _, stats = invoke(
-                Path(sys.executable), "r10", status
+            report, observed, bindings, _, _, columns, stats = invoke(
+                Path(sys.executable), "r11", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -135,7 +188,9 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer == "r9":
+            if peer == "r10":
+                assert old_bindings == bindings
+            if peer != "r8":
                 assert old == observed
                 assert (
                     len(old_bindings)
@@ -152,6 +207,15 @@ def main() -> int:
             diagnostics = result["diagnostics"]
             if removed:
                 assert not result["review"]
+                assert columns == [removed]
+                assert (
+                    not stats["static_row_pages"] and not stats["static_proofs_indexed"]
+                )
+                assert stats["static_column_reads"] == (2 if args.after else 1)
+                assert stats["static_column_pairs"] == len(bindings) + (
+                    4 if args.after else 0
+                )
+                assert stats["static_name_checks"] == len(bindings)
                 assert not observed
                 assert bindings == readers[removed], (
                     phase,
@@ -173,6 +237,12 @@ def main() -> int:
                 findings = len(result["review"][0]["findings"])
                 if phase == "edit":
                     assert bindings == observed
+                    assert stats["static_proofs_indexed"] == 4
+                    assert stats["static_rows_reused"] == 921
+                    assert stats["static_pairs_indexed"] == 225
+                    assert stats["static_name_checks"] == 6728
+                    if peer == "r10":
+                        assert baseline["static_proofs_indexed"] == 925
                     assert sorted(observed) == [
                         "f1resfz0f1d",
                         "f1resrcmplf1d",
@@ -181,6 +251,7 @@ def main() -> int:
                     ]
                 if phase in ("warm", "comment", "restore"):
                     assert not observed and not bindings, stats
+                    assert not columns and not stats["static_row_pages"]
                 if phase == "comment":
                     assert stats["texts_scanned"] == 1 and not stats["calls_built"]
                     assert [
@@ -208,9 +279,12 @@ def main() -> int:
                         reference=peer,
                         reference_checks=len(old),
                         reference_name_checks=len(old_bindings)
-                        if peer == "r9"
+                        if peer != "r8"
                         else len(old),
-                        r10_checks=len(observed),
+                        reference_pairs_decoded=decoded if peer == "r10" else None,
+                        reference_indexed=baseline.get("static_proofs_indexed"),
+                        requested_columns=columns,
+                        r11_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(
@@ -230,6 +304,25 @@ def main() -> int:
             assert sha256(args.after.read_bytes()).hexdigest() == _AFTER
             shutil.copyfile(args.after, entry)
             check("edit")
+            # Independent input traversal after reordering. The old generation
+            # contains four obsolete wcel readers. All four updated rows also
+            # read wcel. Verify exact order and multiplicity across both.
+            from skfd.interop.mm import stream_statements
+
+            with entry.open() as stream:
+                readers["wcel"] = [
+                    label
+                    for _, _, label, op, body in stream_statements(entry, stream)
+                    if op == "$p"
+                    and "wcel"
+                    in body[body.index("$=") + 2 : body.index(")", body.index("$="))]
+                ]
+            changed = entry.read_bytes()
+            assert changed.count(_DECLARATIONS["wcel"]) == 1
+            entry.write_bytes(changed.replace(_DECLARATIONS["wcel"], b""))
+            check("edit-delete", removed="wcel")
+            entry.write_bytes(changed)
+            check("restore")
             return 0
         check("warm")
         marker = b"discouraged.) $)\n    idi $p"

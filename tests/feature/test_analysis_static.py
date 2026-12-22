@@ -1,4 +1,4 @@
-"""R9 and R10. Keep the original static checks as the fresh reference for every edit."""
+"""R9 through R11. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -51,7 +51,8 @@ def test_only_comment_or_line_change_never_rescans_codes(
     src = block("$c T $. a $a T $.") + block("$( See ~ a . $) p $p T $= ( a ) A $.")
     first = check(path, src)
     assert first.cache and first.cache.stats.static_proofs_checked == 1
-    assert first.cache.stats.static_writes == 4
+    # Two guards, one view, one column, one forward page and one locator bucket.
+    assert first.cache.stats.static_writes == 6
 
     def fail(code: str) -> bool:
         raise AssertionError(f"unexpected validation of {code}")
@@ -445,7 +446,7 @@ def test_split_block_mixed_syntax_and_postings(tmp_path: Path) -> None:
         s.static_proofs_rebound,
         s.static_proofs_guarded,
     ) == (1, 0, 3)
-    assert s.static_proofs_indexed == 4
+    assert s.static_proofs_indexed == 1 and s.static_rows_reused == 3
     again = check(src, block("b $a T $.") + mixed)
     assert [i.message.split()[0] for i in again.issues] == ["p", "x"]
     assert again.cache and again.cache.stats.static_proofs_rebound == 2
@@ -474,7 +475,7 @@ def test_rebuild_evicted_reader_data_under_failed_guard(tmp_path: Path) -> None:
     assert result.cache
     stats = result.cache.stats
     assert stats.errors and not stats.static_reader_hits
-    assert stats.static_proofs_indexed == 3
+    assert stats.static_proofs_indexed == 0 and stats.static_rows_reused == 3
     assert stats.static_proofs_checked == 0
     assert stats.static_proofs_rebound == 2
     assert stats.static_proofs_guarded == 1
@@ -580,3 +581,211 @@ def test_layout_lost_guard_falls_back_to_scheduled_checks(tmp_path: Path) -> Non
     assert not result.cache.stats.static_layout_hits
     assert result.cache.stats.static_reader_hits == 1
     assert result.cache.stats.static_proofs_rebound == 1
+
+
+def test_only_requested_column_across_several_blocks(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("b $a T $. c $a T $.")
+    tail = block("a $a T $. p $p T $= b a a $. q $p T $= c $.") + block(
+        "r $p T $= ( b a ) A $. s $p T $= c $. t $p T $= a b $."
+    )
+    first = check(src, lead + tail)
+    assert first.cache and first.cache.stats.static_proofs_indexed == 5
+    changed = check(src, lead + tail.replace("a $a T $.", ""))
+    assert [i.message.split()[0] for i in changed.issues] == ["p", "r", "t"]
+    assert changed.cache
+    stats = changed.cache.stats
+    assert stats.static_column_reads == 1
+    assert stats.static_column_pairs == stats.static_name_checks == 3
+    assert stats.static_column_bytes > 0
+    assert not stats.static_row_pages and not stats.static_proofs_indexed
+    warm = check(src, lead + tail)
+    assert warm.cache and not warm.cache.stats.static_column_reads
+    assert not warm.cache.stats.static_row_pages
+
+
+def test_move_split_then_delete_with_old_and_new_rows(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $. c $a T $.")
+    p, q, r, s = (
+        "p $p T $= a $. ",
+        "q $p T $= b $. ",
+        "r $p T $= a b $. ",
+        "s $p T $= c $. ",
+    )
+    initial = block(p + q) + block(r + s)
+    check(src, lead + initial)
+    mixed = block(s + "x $p T $= a c $. " + p + r) + block(q)
+    result = check(src, lead + mixed)
+    assert result.cache
+    stats = result.cache.stats
+    assert stats.static_proofs_indexed == 1 and stats.static_rows_reused == 4
+    assert stats.static_pairs_indexed == 2 and stats.static_row_pairs == 5
+    assert not stats.static_column_reads
+    changed = check(src, block("b $a T $. c $a T $.") + mixed)
+    assert [i.message.split()[0] for i in changed.issues] == ["x", "p", "r"]
+    assert changed.cache
+    stats = changed.cache.stats
+    assert stats.static_column_reads == 2 and stats.static_column_pairs == 3
+    assert not stats.static_row_pages and not stats.static_proofs_indexed
+    for body in [initial, mixed]:
+        again = check(src, lead + body)
+        assert again.cache and not again.cache.stats.static_writes
+
+
+@pytest.mark.parametrize("damage", ["column", "both", "unused"])
+def test_eviction_or_damage_never_implies_absence(tmp_path: Path, damage: str) -> None:
+    from skfd.interop.static_blocks import _reader_key
+    from skfd.interop.static_index import View, _column_key, _page_key
+
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    tail = block("p $p T $= a $. q $p T $= ( b a ) A $. r $p T $= b $.")
+    check(src, lead + tail)
+    key = _reader_key([("p", "T $= a"), ("q", "T $= ( b a ) A"), ("r", "T $= b")])
+    cache = AnalysisCache(tmp_path / "cache")
+    with cache.session() as db:
+        data = db.read_block(key, table="static_v1")
+        assert data is not None
+        segment, _ = View.load(data).rows()[0]
+    with closing(sqlite3.connect(next(cache.directory.glob("*.sqlite3")))) as conn:
+        name = "b" if damage == "unused" else "a"
+        assert (
+            conn.execute(
+                "UPDATE static_v1 SET value=x'00' WHERE key=?",
+                (_column_key(segment, name),),
+            ).rowcount
+            == 1
+        )
+        if damage == "both":
+            assert (
+                conn.execute(
+                    "DELETE FROM static_v1 WHERE key=?", (_page_key(segment, 0),)
+                ).rowcount
+                == 1
+            )
+        conn.commit()
+    missing = check(src, block("b $a T $.") + tail)
+    assert [i.message.split()[0] for i in missing.issues] == ["p", "q"]
+    assert missing.cache
+    stats = missing.cache.stats
+    assert stats.errors == int(damage != "unused")
+    assert stats.static_column_reads == int(damage == "unused")
+    assert stats.static_rows_reused == (3 if damage == "column" else 0)
+    assert not stats.static_proofs_checked and not stats.static_proofs_indexed
+    assert not check(src, lead + tail).issues
+
+
+def test_selected_column_filters_removed_and_superseded_rows(tmp_path: Path) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    old = block("p $p T $= a $. q $p T $= a $. r $p T $= a $. s $p T $= a $.")
+    check(src, lead + old)
+    new = block("s $p T $= a $. p $p T $= b $. q $p T $= a $.")
+    check(src, lead + new)
+    result = check(src, block("b $a T $.") + new)
+    assert [i.message.split()[0] for i in result.issues] == ["s", "q"]
+    assert result.cache
+    stats = result.cache.stats
+    # The immutable old column still contains p and r. No new row reads a.
+    assert stats.static_column_reads == 1 and stats.static_column_pairs == 4
+    assert stats.static_proofs_rebound == stats.static_name_checks == 2
+    assert not stats.static_row_pages and not stats.static_proofs_indexed
+    assert not check(src, lead + old).issues
+
+
+def test_mixed_segment_lost_column_needs_complete_fallback(tmp_path: Path) -> None:
+    from skfd.interop.static_blocks import _reader_key
+    from skfd.interop.static_index import View, _column_key
+
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    check(src, lead + block("p $p T $= a $."))
+    tail = block("p $p T $= a $. q $p T $= ( b a ) A $.")
+    check(src, lead + tail)
+    cache = AnalysisCache(tmp_path / "cache")
+    with cache.session() as db:
+        data = db.read_block(
+            _reader_key([("p", "T $= a"), ("q", "T $= ( b a ) A")]), table="static_v1"
+        )
+        assert data is not None
+        first, second = View.load(data).rows()
+        assert first[0] != second[0]
+    with closing(sqlite3.connect(next(cache.directory.glob("*.sqlite3")))) as conn:
+        assert (
+            conn.execute(
+                "DELETE FROM static_v1 WHERE key=?", (_column_key(second[0], "a"),)
+            ).rowcount
+            == 1
+        )
+        conn.commit()
+    missing = check(src, block("b $a T $.") + tail)
+    assert [i.message.split()[0] for i in missing.issues] == ["p", "q"]
+    assert missing.cache
+    assert missing.cache.stats.static_column_reads == 1
+    assert missing.cache.stats.static_rows_reused == 2
+
+
+def test_local_becomes_external_then_expires_in_republished_guard(
+    tmp_path: Path,
+) -> None:
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. ${ $v v $.")
+    local = block("h $a T $. p $p T $= h $. $} q $p T $= h $.")
+    tail = block("p $p T $= h $. $} q $p T $= h $.")
+    check(src, lead + local)
+    moved = check(src, block("a $a T $. h $a T $. ${ $v v $.") + tail)
+    assert moved.cache and moved.cache.stats.static_column_pairs == 2
+    expired = check(src, block("a $a T $. ${ h $e T $.") + tail)
+    assert [i.message.split()[0] for i in expired.issues] == ["q"]
+    assert expired.cache and expired.cache.stats.static_column_pairs == 2
+    assert not check(src, lead + local).issues
+
+
+def test_batch_boundary_and_empty_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skfd.interop import static_index
+
+    monkeypatch.setattr(static_index, "_LIMIT", 2)
+    monkeypatch.setattr(static_index, "_PAGE", 1)
+    src = tmp_path / "entry.mm"
+    lead = block("a $a T $. b $a T $.")
+    first = block("p $p T $= ( ) A $. q $p T $= a $.")
+    second = block("r $p T $= b $. s $p T $= a $.")
+    result = check(src, lead + first + second)
+    assert result.cache and result.cache.stats.static_segments_written == 2
+    reordered = block("s $p T $= a $. q $p T $= a $.") + block(
+        "p $p T $= ( ) A $. r $p T $= b $."
+    )
+    rearranged = check(src, lead + reordered)
+    assert rearranged.cache and rearranged.cache.stats.static_rows_reused == 4
+    assert not rearranged.cache.stats.static_proofs_indexed
+    missing = check(src, block("b $a T $.") + reordered)
+    assert [i.message.split()[0] for i in missing.issues] == ["s", "q"]
+    assert missing.cache and missing.cache.stats.static_column_reads == 2
+
+
+@pytest.mark.parametrize("width", [1, 4, 5, 8])
+def test_sparse_and_broad_deletions_agree_with_ordered_loop(
+    tmp_path: Path, width: int
+) -> None:
+    src = tmp_path / "entry.mm"
+    names = "abcdefgh"
+    lead = "".join(f"{name} $a T $. " for name in names)
+    tail = block("p $p T $= h g f e d c b a $. q $p T $= a z $. r $p T $= z $.")
+    check(src, block("z $a T $. " + lead) + tail)
+    reduced = "".join(f"{n} $a T $. " for n in names[width:])
+    changed = check(src, block("z $a T $. " + reduced) + tail)
+    assert [i.message for i in changed.issues] == [
+        f"p uses unknown or inactive label {names[width-1]!r}",
+        "q uses unknown or inactive label 'a'",
+    ]
+    assert changed.cache
+    stats = changed.cache.stats
+    assert stats.static_proofs_rebound == 2 and stats.static_proofs_guarded == 1
+    assert stats.static_name_checks == width + 1
+    assert stats.static_column_reads == (width if width <= 4 else 0)
+    assert stats.static_row_pages == int(width > 4)
+    assert stats.static_dense_scans == int(width > 4)
+    assert not stats.static_proofs_indexed

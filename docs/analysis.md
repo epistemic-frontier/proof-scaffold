@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R10
+# Shared Metamath analysis · R11
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -284,21 +284,28 @@ include directives and entries with dynamic providers. Included files can
 qualify separately. Scope changes, label registration, duplicates, local
 constants, include resolution and final scope balance always run live.
 
-For an unchanged block, validate all external proof names at each relevant
-scope depth, including unused names in compressed headers. On an edit or
-guard failure, use the ordered sequence of `$p` labels and bodies to find
-the proofs reading each spelling. When only unrelated declarations change,
-reuse the previous external groups after validating the relative order of
-proof sites, scopes and referenced declarations. Always check those groups
-against the current environment. If a label collides or a scope exit cannot
-be matched, consider every indexed name.
+A clean body guard checks external proof names at every relevant scope
+depth. A pass bypasses all reader data. For the same ordered proofs,
+compare the relative order of proof sites, scope instructions and
+referenced local declarations. Check the old external groups at the
+current entry and include any changed local names. A collision, unmatched
+scope exit or unknown layout requires considering all names.
 
-Check a candidate at its first read and again after its scope expires.
-A missing name also schedules the next read, since a declaration can
-intervene. For the affected proofs, check references in the original
-order before activating the theorem's own label. A new proof without
-syntax evidence takes the full path. An edited proof sequence may require
-reindexing other headers even when none of those proofs are affected.
+On a narrow failure, read the suspect names' columns. Each column contains
+positions in an immutable segment of previously checked proof rows. The
+current view maps only its selected positions to the current order. First
+use, expiry and a previous failed use trigger a new visibility test. For
+more than four suspect names in a block the prototype uses forward rows
+and filters to the candidates. If any required column is missing, use
+forward rows for the entire block. An absent column is never evidence
+that no proof uses a name.
+
+On split, merge, reorder or replacement, locate unchanged rows by the
+full digest of the proof label and body. Check them at their new sites.
+Remember success only until a live scope exit drops that name. Rebuild
+missing rows from known syntax or take the ordinary path if syntax evidence
+is unavailable. A missing name invokes the original loop in source order
+before activating the theorem. Only clean blocks can contribute new rows.
 The compression alphabet and shape can stay valid even when an implicit
 slot disappears. Graph construction and proof verification keep their
 own checks.
@@ -311,20 +318,28 @@ own checks.
 | `static_proofs_checked`, `static_proofs_reused` | The `$p` subset. A fresh proof need not reach the compressed encoding check. |
 | `static_proofs_rebound` | Reused syntax followed by the original ordered name loop, stopping on the first error. |
 | `static_proofs_guarded` | Reused syntax whose names passed via the reader index without the ordered loop. Subtract both this counter and `static_proofs_rebound` from `static_proofs_reused` for whole-block reuse. |
-| `static_reader_hits` | Previously checked proof sequences with a stored mapping from name to reader ordinals. Ordinary whole-block hits bypass this lookup. |
-| `static_layout_hits` | Reader hits that can apply a previous body guard to the current proof sites. Some external names may still fail. |
-| `static_name_checks` | Scheduled spelling checks at individual proof sites. Excludes block set tests, indexing work and the ordered name loop. |
-| `static_proofs_indexed` | Proof rows added to the name index, including fresh rows published from clean blocks. Independent of the number of names or syntax checks. |
-| `static_writes`, `static_evictions` | Database records written or evicted, counting body records, proof digest buckets and reader indexes. |
+| `static_reader_hits` | Hits on sequence views. Whole-body passes bypass this lookup. |
+| `static_layout_hits` | Views whose proof and scope order permits testing an earlier body guard. Changed local sites still add candidates. |
+| `static_name_checks` | Distinct name tests scheduled at proof sites, including row checks after sharing successes. Excludes guard sets, index construction and the original ordered loop. |
+| `static_proofs_indexed`, `static_pairs_indexed` | New proof rows and distinct written names per new row staged from clean blocks. Repeated names count once within a proof. |
+| `static_segments_written`, `static_columns_written` | Segments and segment/name columns submitted to the cache. Check errors and evictions separately for persistence. |
+| `static_column_reads`, `static_column_pairs` | Column loads and positions decoded before filtering through current spans. In-memory hits add neither. |
+| `static_column_bytes` | Stored value lengths for those loads including checksums, a subset of `static_read_bytes`. |
+| `static_locator_entries` | All digest and location entries unpacked in the requested buckets. |
+| `static_row_pages`, `static_rows_reused`, `static_row_pairs` | Forward pages loaded, selected rows restored and distinct names in those rows. A page may contain unselected rows. |
+| `static_dense_scans` | Blocks switching to rows because more than four names failed. Structural misses also use rows without incrementing this counter. |
+| `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
+| `static_writes`, `static_evictions` | Records written or evicted across the static table. |
 
-The private `static_v1` table has a 24 MiB value budget and a 2 MiB
-per-record limit before and after compression. Only blocks adding no
-diagnostics contribute fresh evidence. A failed entry may contain clean
-blocks. Use an independent directory or omit caching to check a result.
-Earlier clean body records and individual digests remain usable. A missing
-reader row can be reconstructed from the current body and syntax evidence.
-See [entry conditions](../projects/033-static-checks.en.md) and
-[reader invalidation](../projects/033-static-visibility.en.md).
+The private `static_v1` table keeps its 24 MiB value budget and 2 MiB
+per-record limits. Existing clean body guards and R9/R10 syntax evidence
+remain usable. A cache carried forward from R10 can lack R11 segments.
+A whole-body pass does not backfill them. Damaged, missing or oversize
+records can increase work. Use a fresh private directory to measure a cold
+build, or omit caching to check a result independently. See
+[entry conditions](../projects/033-static-checks.en.md),
+[reader invalidation](../projects/033-static-visibility.en.md) and
+[storage and projection](../projects/033-static-index.en.md).
 
 ## Evolution
 

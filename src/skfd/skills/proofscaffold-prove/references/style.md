@@ -42,9 +42,14 @@ For static checks, compare `static_proofs_checked` with `static_proofs_reused`.
 Among the reused proofs, `static_proofs_rebound` entered the ordered name
 check, stopping at the first error. `static_proofs_guarded` shared checks
 through an index of written names, including unused compressed slots.
-`static_proofs_indexed` counts rows built for the index independently of
-whether they needed a new check. Review still skips an entry on a static
-error. Omit the cache option for an independent run. Cache files are disposable.
+`static_proofs_indexed` counts newly stored proof rows. A changed proof
+sequence can read existing rows (`static_rows_reused`) in a new order.
+`static_column_reads` and `static_column_pairs` count retrieved name lists
+and their decoded positions, including old positions filtered out by the
+current input. Broad failures may scan forward rows (`static_dense_scans`).
+Whole-block checks and live scope handling still run. Review skips an entry
+on a static error. Omit the cache option for an independent run. Cache
+files are disposable.
 
 Full review automatically inherits version 1 `skfd-lint.toml` declarations from
 installed native dependencies. Inspect `inherited` and `skipped` before treating

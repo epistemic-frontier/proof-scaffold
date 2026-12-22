@@ -1,6 +1,6 @@
 # 项目 033 · R10 静态名称引用的精确失效传播
 
-[English](033-static-visibility.en.md) · [R9](033-static-checks.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复现](../benchmarks/project033/README.md#r10-static-name-visibility)
+[English](033-static-visibility.en.md) · [R11](033-static-index.zh.md) · [R9](033-static-checks.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复现](../benchmarks/project033/README.md#r10-static-name-visibility)
 
 2026 年 12 月 22 日 · 通过 `--review-cache` 显式启用。保持八条审查规则、公共查询、诊断顺序和独立验证器的职责。跨语言规则表示继续暂缓。
 

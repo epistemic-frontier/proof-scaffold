@@ -20,8 +20,14 @@ _ERRORS = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("r9_python", type=Path)
+    parser.add_argument("r10_python", type=Path)
     parser.add_argument("pairs", type=int)
+    parser.add_argument(
+        "--warm-pairs",
+        type=int,
+        default=0,
+        help="Time unmodified warm reads before the independent edits",
+    )
     parser.add_argument(
         "--deletions",
         action="store_true",
@@ -35,11 +41,11 @@ def main() -> None:
         help="Directory containing the pinned set.mm or #5436 before.mm and after.mm",
     )
     args = parser.parse_args()
-    baseline = args.r9_python.absolute()
+    baseline = args.r10_python.absolute()
     count = args.pairs
-    if count < 1:
+    if count < 1 or args.warm_pairs < 0:
         parser.error("Provide a positive pair count")
-    versions = [("r9", baseline), ("r10", Path(sys.executable))]
+    versions = [("r10", baseline), ("r11", Path(sys.executable))]
     corpus = args.corpus
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()
@@ -50,6 +56,11 @@ def main() -> None:
             for v, python in versions
         ]
         assert before[0] == before[1]
+        for i in range(1, args.warm_pairs + 1):
+            versions.reverse()
+            for v, python in versions:
+                report = measure(python, entry, f"{v}-warm", i, True, f"before-{v}")
+                assert report == before[0]
         for phase in list(_ERRORS) if args.deletions else ["edit"]:
             if args.deletions:
                 data = (corpus / "set.mm").read_bytes()

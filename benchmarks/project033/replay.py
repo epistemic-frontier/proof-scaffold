@@ -113,9 +113,9 @@ def paired(
     descriptions: bool,
 ) -> None:
     """Independent caches, same entry path, alternating warm process order."""
-    versions = [baseline, ("r10", Path(sys.executable))]
+    versions = [baseline, ("r11", Path(sys.executable))]
     original: bytes | None = measure(
-        Path(sys.executable), entry, "r10-uncached", 1, False, descriptions=descriptions
+        Path(sys.executable), entry, "r11-uncached", 1, False, descriptions=descriptions
     )
     for i in range(pairs + 1 + int(after is not None or unused_root)):
         if i > pairs and unused_root:
@@ -158,29 +158,34 @@ def main() -> None:
     edits.add_argument(
         "--descriptions",
         action="store_true",
-        help="Time RV001–RV003 on the pinned input against R7, R8 or R9",
+        help="Time RV001–RV003 on the pinned input against R7 through R10",
     )
     baselines = parser.add_mutually_exclusive_group()
     baselines.add_argument(
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
     baselines.add_argument(
-        "--r4-python", type=Path, help="Pair cached R4 with R10 in separate directories"
+        "--r4-python", type=Path, help="Pair cached R4 with R11 in separate directories"
     )
     baselines.add_argument(
-        "--r5-python", type=Path, help="Pair cached R5 with R10 in separate directories"
+        "--r5-python", type=Path, help="Pair cached R5 with R11 in separate directories"
     )
     baselines.add_argument(
-        "--r6-python", type=Path, help="Pair cached R6 with R10 in separate directories"
+        "--r6-python", type=Path, help="Pair cached R6 with R11 in separate directories"
     )
     baselines.add_argument(
-        "--r7-python", type=Path, help="Pair cached R7 with R10 in separate directories"
+        "--r7-python", type=Path, help="Pair cached R7 with R11 in separate directories"
     )
     baselines.add_argument(
-        "--r8-python", type=Path, help="Pair cached R8 with R10 in separate directories"
+        "--r8-python", type=Path, help="Pair cached R8 with R11 in separate directories"
     )
     baselines.add_argument(
-        "--r9-python", type=Path, help="Pair cached R9 with R10 in separate directories"
+        "--r9-python", type=Path, help="Pair cached R9 with R11 in separate directories"
+    )
+    baselines.add_argument(
+        "--r10-python",
+        type=Path,
+        help="Pair cached R10 with R11 in separate directories",
     )
     parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
@@ -188,7 +193,8 @@ def main() -> None:
     if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
     peer = (
-        args.r9_python
+        args.r10_python
+        or args.r9_python
         or args.r8_python
         or args.r7_python
         or args.r6_python
@@ -202,11 +208,11 @@ def main() -> None:
     ):
         parser.error("--unused-root requires a cached baseline and the 4117c0ce input")
     if args.descriptions and (
-        not (args.r7_python or args.r8_python or args.r9_python)
+        not (args.r7_python or args.r8_python or args.r9_python or args.r10_python)
         or sha256(args.database.read_bytes()).hexdigest() != _BASE
     ):
         parser.error(
-            "--descriptions requires --r7-python, --r8-python or --r9-python and the 4117c0ce input"
+            "--descriptions requires --r7-python through --r10-python and the 4117c0ce input"
         )
     for path in (args.database, args.after):
         if path and sha256(path.read_bytes()).hexdigest() not in R3:
@@ -217,7 +223,7 @@ def main() -> None:
             if peer:
                 shutil.copyfile(args.database, entry)
                 name = next(
-                    f"r{i}" for i in range(4, 10) if getattr(args, f"r{i}_python")
+                    f"r{i}" for i in range(4, 11) if getattr(args, f"r{i}_python")
                 )
                 baseline = (name, peer.absolute())
                 paired(

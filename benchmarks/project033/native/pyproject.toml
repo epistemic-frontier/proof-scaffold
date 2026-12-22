@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.12,<2"]
+build-backend = "maturin"
+
+[project]
+name = "skfd-analysis-baseline"
+version = "0.1.0"
+requires-python = ">=3.11"
+description = "Project 033 research baseline for a single native Metamath source"
+license = "GPL-2.0-only"
+
+[tool.maturin]
+features = ["python"]
+locked = true

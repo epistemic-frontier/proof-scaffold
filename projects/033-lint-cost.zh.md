@@ -1,6 +1,6 @@
 # 项目 033 · R17 完整 lint 命令的成本与增量执行上限
 
-[English](033-lint-cost.en.md) · [R16](033-joint-queries.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r17-whole-command-costs)
+[English](033-lint-cost.en.md) · [R16](033-joint-queries.zh.md) · [R18](033-native-baseline.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r17-whole-command-costs)
 
 2026 年 12 月 22 日，基线 `090b077`。R17 只增加实验、测试与文档。发布包、CLI、八条规则、缓存格式及独立验证器均未改动。
 

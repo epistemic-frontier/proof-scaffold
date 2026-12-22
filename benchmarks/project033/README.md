@@ -1725,3 +1725,77 @@ CPU fraction `p` accelerated by `k`, it uses `1/(1-p+p/k)`. The infinite
 speed case is `1/(1-p)`. All other CPU costs stay fixed. Phase medians
 taken separately need not sum to the median total. Treat repetitions
 on the same machine as descriptive measurements.
+
+## R18 Rust baseline
+
+[Engineering record](../../projects/033-native-baseline.en.md) · [中文](../../projects/033-native-baseline.zh.md)
+
+This is an isolated single-file experiment. Keep the installed Python control
+and the native wheel in the same disposable environment. R17 used the R16
+wheel. A wheel built from R17 has identical Python sources. Use the three
+complete frozen inputs from R17 named `set.mm`, `before.mm` and `after.mm`.
+The Linux driver checks the pinned input hashes. Run from the repository root
+with Rust, Maturin, uv and a compiler toolchain. Set `corpus` to the absolute
+input directory and `cpu` to an available logical CPU. These commands write
+results and build products outside the tree.
+
+```sh
+out=$(mktemp -d)
+export CARGO_TARGET_DIR="$out/target" PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset SKFD_PATH PYTHONPATH
+bench="$PWD/benchmarks/project033"
+rs="$bench/native"
+uv venv --python 3.12 "$out/py"
+py="$out/py/bin/python"
+uv build --wheel --out-dir "$out/control"
+(
+  cd "$rs"
+  cargo test --locked --release
+  cargo build --release --locked
+  maturin build --release --locked -i "$py" --out "$out/ext"
+)
+uv pip install --python "$py" --no-deps "$out/control/"*.whl "$out/ext/"*.whl
+exe="$out/target/release/skfd-analysis-baseline"
+"$py" "$rs/compare.py" "$exe" > "$out/small.jsonl"
+"$py" "$rs/compare.py" "$exe" "$corpus" > "$out/facts.jsonl"
+"$py" "$rs/delta.py" "$exe" "$corpus" > "$out/delta.json"
+measure_r18() {
+  taskset -c "$cpu" "$py" "$bench/native_baseline.py" "$exe" "$corpus" "$@"
+}
+measure_r18 --modes python cached rust pyo3 adapter bulk > "$out/final.jsonl"
+measure_r18 --cases targets --rounds 1 --modes python rust pyo3 adapter bulk > "$out/targets.jsonl"
+measure_r18 --cases invalid --rounds 1 --modes python rust pyo3 adapter > "$out/invalid.jsonl"
+(
+  cd "$rs"
+  CARGO_TARGET_DIR="$out/probe" cargo build --release --locked --features sections
+)
+exe="$out/probe/release/skfd-analysis-baseline"
+measure_r18 --modes sections > "$out/sections.jsonl"
+```
+
+The standalone command takes `FILE [--review-target LABEL]... [--timing]`.
+Use `--facts` separately for a complete successful audit. `compare.py`
+compares the Python and Rust streams line by line, checks the PyO3 digest
+and reports identities. `delta.py` measures content and line changes in
+two independently analyzed revisions. It also compares proof tokens using
+the original Python reader. Neither operation participates in normal review.
+
+`warm` denotes the base input. Only `cached` reads an existing cache. Each
+`edit` starts with a fresh copy of the pre-edit cache in that mode. Discard
+run-zero setup, group by case and mode and take medians of the three fresh
+processes. RSS uses Linux KiB. The first two modes rotate to the end each
+round. The driver compares stdout bytes within each round and checks fixed
+normalized digests except for `targets`, which requires the Python control
+and checks target order. The single-observation cases exercise RV008 and the
+static failure on deletion of `df-topgen`.
+
+`stages_s` contains read and normalization, analysis, rules, encoding and
+destruction. The process wall clock also includes invocation, writing to
+stdout and exit. `bridge_s` subtracts internal stages from Python call time
+and includes conversion and timer noise. `bulk` exports the audit stream
+and times Python restoration, original rules and emission separately.
+`adapter` rebuilds the typed report inside an otherwise ordinary Python CLI.
+Keep `sections` separate. Its six clocks measure non-brace statement
+reading, formula interning, frame creation, reference resolution and slots,
+call decoding and counting, and literal matching. The residual includes
+scope operations, static checks, allocations and probe overhead.

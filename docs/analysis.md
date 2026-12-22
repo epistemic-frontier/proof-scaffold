@@ -1,11 +1,16 @@
-# Shared Metamath analysis · R17
+# Shared Metamath analysis · R18
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [R18 Rust baseline](../projects/033-native-baseline.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.
 Storage, object identities, and the order of dictionary allocations are private.
+
+The R18 Rust experiment implements a single-file subset under
+[benchmarks](../benchmarks/project033/README.md#r18-rust-baseline). Its integer
+identities expire with one input. Active includes still require Python. The
+experiment has no effect on the installed API, cache or verifier.
 
 ## Facts and identity
 

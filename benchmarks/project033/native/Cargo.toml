@@ -1,0 +1,17 @@
+[package]
+name = "skfd-analysis-baseline"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "GPL-2.0-only"
+
+[lib]
+name = "skfd_analysis_baseline"
+crate-type = ["rlib", "cdylib"]
+
+[features]
+sections = []
+python = ["dep:pyo3"]
+
+[dependencies]
+pyo3 = { version = "=0.29.0", features = ["abi3-py311", "extension-module"], optional = true }

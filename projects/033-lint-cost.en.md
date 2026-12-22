@@ -1,6 +1,6 @@
 # Project 033 · R17 whole-command costs and limits of incremental lint
 
-[中文](033-lint-cost.zh.md) · [R16](033-joint-queries.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r17-whole-command-costs)
+[中文](033-lint-cost.zh.md) · [R16](033-joint-queries.en.md) · [R18](033-native-baseline.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r17-whole-command-costs)
 
 22 December 2026. Baseline `090b077`. This round adds experiments, tests and documentation only. The CLI, rules, storage format and independent verifier are unchanged.
 

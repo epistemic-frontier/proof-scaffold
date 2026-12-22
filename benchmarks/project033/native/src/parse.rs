@@ -1,0 +1,484 @@
+use crate::lexer::{Lexer, Note};
+use crate::{Contract, Declaration, Hypothesis, Issue, Proof, Row, Snapshot, Symbol};
+use std::collections::{HashMap, HashSet};
+
+#[derive(Default)]
+struct Scope {
+    line: usize,
+    hypotheses: Vec<Row>,
+    groups: Vec<Vec<Symbol>>,
+}
+
+#[derive(Default)]
+struct State<'a> {
+    #[cfg(feature = "sections")]
+    times: [std::time::Duration; 6],
+    facts: Snapshot<'a>,
+    scopes: Vec<Scope>,
+    declared: HashSet<Symbol>,
+    active: HashMap<Symbol, Option<Row>>,
+    floats: HashMap<Symbol, Vec<Row>>,
+    essentials: Vec<Row>,
+    positions: Vec<usize>,
+    line: usize,
+}
+
+impl State<'_> {
+    fn issue(&mut self, code: &'static str, message: impl Into<String>) {
+        self.facts.issues.push(Issue {
+            line: self.line,
+            code,
+            message: message.into(),
+        });
+    }
+    fn close(&mut self) {
+        if self.scopes.len() == 1 {
+            self.issue("MM003", "Unexpected scope end");
+            return;
+        }
+        let closing = self.scopes.pop().unwrap();
+        for row in closing.hypotheses.into_iter().rev() {
+            let h = &self.facts.hypotheses[row];
+            self.active.remove(&h.label);
+            if h.kind == "$e" {
+                self.essentials.pop();
+            } else {
+                let f = self.floats.get_mut(&h.formula[1]).unwrap();
+                f.pop();
+                if f.is_empty() {
+                    self.floats.remove(&h.formula[1]);
+                }
+            }
+        }
+    }
+
+    fn frame(&self, expr: &[Symbol]) -> Contract {
+        let mut hyps = self.essentials.clone();
+        let mut vars: Vec<_> = expr
+            .iter()
+            .chain(
+                self.essentials
+                    .iter()
+                    .flat_map(|&i| &self.facts.hypotheses[i].formula),
+            )
+            .filter(|id| self.floats.contains_key(*id))
+            .copied()
+            .collect();
+        vars.sort_unstable();
+        vars.dedup();
+        for var in &vars {
+            hyps.extend(&self.floats[var]);
+        }
+        // IDs follow source order, including interleaved $f and $e hypotheses.
+        hyps.sort_unstable();
+        let mut pairs = Vec::new();
+        for group in self.scopes.iter().flat_map(|s| &s.groups) {
+            let projected: Vec<_> = group
+                .iter()
+                .copied()
+                .filter(|x| vars.binary_search(x).is_ok())
+                .collect();
+            for (i, &a) in projected.iter().enumerate() {
+                for &b in &projected[i + 1..] {
+                    pairs.push((a, b));
+                }
+            }
+        }
+        let n = &self.facts.names;
+        pairs.sort_unstable_by_key(|&(x, y)| (n.text(x), n.text(y)));
+        pairs.dedup();
+        Contract {
+            hypotheses: hyps,
+            disjoint: pairs,
+        }
+    }
+}
+
+fn label(w: &str) -> bool {
+    !w.is_empty()
+        && w.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+}
+
+fn valid_code(code: &[&str]) -> bool {
+    let mut prev = 0;
+    for b in code.iter().flat_map(|s| s.bytes()) {
+        if !b.is_ascii_uppercase() || (b == b'Z' && !(b'A'..=b'T').contains(&prev)) {
+            return false;
+        }
+        prev = b;
+    }
+    prev != 0 && !(b'U'..=b'Y').contains(&prev)
+}
+
+// A saved result has a slot but recalling it does not repeat any named call.
+fn decode(code: &[&str], size: usize, mut emit: impl FnMut(usize)) -> Result<(), &'static str> {
+    let mut bound = size;
+    let mut prefix = 0;
+    for b in code.iter().flat_map(|s| s.bytes()) {
+        match b {
+            b'A'..=b'T' => {
+                let index = prefix * 20 + usize::from(b - b'A');
+                if index >= bound {
+                    return Err("unknown compressed proof reference");
+                }
+                if index < size {
+                    emit(index);
+                }
+                prefix = 0;
+            }
+            b'U'..=b'Y' => {
+                prefix = prefix * 5 + usize::from(b - b'U' + 1);
+                if 20 * prefix >= bound {
+                    return Err("unknown compressed proof reference");
+                }
+            }
+            b'Z' => bound += 1,
+            _ => return Err("invalid compressed proof encoding"),
+        }
+    }
+    Ok(())
+}
+
+impl<'a> State<'a> {
+    fn proof(&mut self, name: &str, proof: &[&'a str], mandatory: usize) -> Proof {
+        let compressed = proof[0] == "(";
+        let (written, code) = if compressed {
+            let end = proof
+                .iter()
+                .position(|s| *s == ")")
+                .expect("header checked");
+            (&proof[1..end], &proof[end + 1..])
+        } else {
+            (proof, &[][..])
+        };
+        let valid = !compressed || valid_code(code);
+        if !valid {
+            self.issue("MM006", "Invalid compressed proof encoding");
+        }
+        #[cfg(feature = "sections")]
+        let tick = std::time::Instant::now();
+        let mut references = Vec::with_capacity(written.len());
+        let mut slots = Vec::with_capacity(written.len());
+        for &w in written {
+            let id = self.facts.names.intern(w);
+            references.push(id);
+            let Some(&binding) = self.active.get(&id) else {
+                self.issue(
+                    "MM005",
+                    format!("{name} uses unknown or inactive label {}", quoted_label(w)),
+                );
+                return Proof::default();
+            };
+            slots.push(binding);
+        }
+        #[cfg(feature = "sections")]
+        {
+            self.times[3] += tick.elapsed();
+        }
+        #[cfg(feature = "sections")]
+        let tick = std::time::Instant::now();
+        let mut calls: Vec<(Row, usize)> = Vec::new();
+        let mut call = |i: usize| {
+            let Some(to) = slots[i] else { return };
+            // A position from a different proof is valid only for the same row.
+            let pos = &mut self.positions[to];
+            if *pos < calls.len() && calls[*pos].0 == to {
+                calls[*pos].1 += 1;
+            } else {
+                *pos = calls.len();
+                calls.push((to, 1));
+            }
+        };
+        if !compressed {
+            for i in 0..slots.len() {
+                call(i);
+            }
+        } else if valid {
+            let result = decode(code, mandatory + slots.len(), |index| {
+                if index >= mandatory {
+                    call(index - mandatory);
+                }
+            });
+            if let Err(reason) = result {
+                self.facts
+                    .unavailable_calls
+                    .get_or_insert_with(|| format!("{name}: {reason}"));
+            }
+        }
+        #[cfg(feature = "sections")]
+        {
+            self.times[4] += tick.elapsed();
+        }
+        Proof {
+            compressed,
+            references,
+            calls,
+        }
+    }
+
+    fn statement(
+        &mut self,
+        name: &'a str,
+        op: &'static str,
+        body: &[&'a str],
+        note: Note<'a>,
+        owner: Option<Row>,
+    ) {
+        let scope = self.scopes.len() - 1;
+        let mut split = body.len();
+        if op == "$p" {
+            let Some(at) = body.iter().position(|s| *s == "$=") else {
+                self.issue("MM001", "Expected a formula and a nonempty proof");
+                return;
+            };
+            split = at;
+            let proof = &body[at + 1..];
+            if at == 0 || proof.is_empty() || proof.contains(&"$=") {
+                self.issue("MM001", "Expected a formula and a nonempty proof");
+                return;
+            }
+            if proof.contains(&"?") {
+                self.issue("MM004", format!("Unfinished proof {name}"));
+                return;
+            }
+            if proof[0] == "(" && !proof.contains(&")") {
+                self.issue("MM006", "Unclosed compressed proof header");
+                return;
+            }
+        }
+        #[cfg(feature = "sections")]
+        let tick = std::time::Instant::now();
+        let expr: Vec<_> = body[..split]
+            .iter()
+            .map(|w| self.facts.names.intern(w))
+            .collect();
+        #[cfg(feature = "sections")]
+        {
+            self.times[1] += tick.elapsed();
+        }
+        if op == "$c" && scope > 0 {
+            self.issue("MM003", "Constant declaration in a local scope");
+        }
+        if op == "$f" && expr.len() != 2 {
+            self.issue("MM001", "Expected a typecode and a variable");
+        }
+        if op == "$d" {
+            let mut group = expr.clone();
+            group.sort_unstable_by_key(|v| self.facts.names.text(*v));
+            if group.len() < 2 || group.windows(2).any(|v| v[0] == v[1]) {
+                self.issue(
+                    "MM001",
+                    "Distinct variable lists require at least two different variables",
+                );
+            }
+            self.scopes[scope].groups.push(group);
+        }
+        let id = self.facts.names.intern(name);
+        let index = self.facts.declarations.len();
+        #[cfg(feature = "sections")]
+        let tick = std::time::Instant::now();
+        let frame = matches!(op, "$p" | "$a").then(|| self.frame(&expr));
+        #[cfg(feature = "sections")]
+        {
+            self.times[2] += tick.elapsed();
+        }
+        let proof = (op == "$p").then(|| {
+            self.proof(
+                name,
+                &body[split + 1..],
+                frame.as_ref().unwrap().hypotheses.len(),
+            )
+        });
+        if body
+            .iter()
+            .any(|w| w.starts_with('$') && !(op == "$p" && *w == "$="))
+        {
+            self.issue("MM001", "Unexpected directive in statement");
+        }
+        if op == "$c" {
+            if let Some(box_id) = owner {
+                for token in expr {
+                    self.facts.constants.insert(token, (box_id, self.line));
+                }
+            }
+        } else if !name.is_empty() {
+            if !self.declared.insert(id) {
+                self.issue("MM002", format!("Duplicate label '{name}'"));
+            }
+            self.active.insert(id, frame.as_ref().map(|_| index));
+            if op == "$e" || (op == "$f" && expr.len() == 2) {
+                let h = self.facts.hypotheses.len();
+                self.scopes[scope].hypotheses.push(h);
+                if op == "$e" {
+                    self.essentials.push(h);
+                } else {
+                    self.floats.entry(expr[1]).or_default().push(h);
+                }
+                self.facts.hypotheses.push(Hypothesis {
+                    kind: op,
+                    label: id,
+                    formula: expr.clone(),
+                });
+            }
+            if op != "$f" {
+                self.positions.push(usize::MAX);
+                self.facts.labels.insert(id, index);
+                self.facts.declarations.push(Declaration {
+                    label: id,
+                    kind: op,
+                    line: self.line,
+                    owner,
+                    formula: expr,
+                    note,
+                    contract: frame,
+                    proof,
+                    earlier: None,
+                });
+            }
+        }
+    }
+}
+
+fn quoted_label(w: &str) -> String {
+    let delimiter = if w.contains('\'') && !w.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let s = w
+        .replace('\\', "\\\\")
+        .replace(delimiter, &format!("\\{delimiter}"));
+    format!("{delimiter}{s}{delimiter}")
+}
+
+fn walk<'a>(file: &str, lexer: &mut Lexer<'a>, state: &mut State<'a>) -> Result<(), String> {
+    let mut body = Vec::new();
+    loop {
+        #[cfg(feature = "sections")]
+        let tick = std::time::Instant::now();
+        let mut note = Note::default();
+        let Some(first) = lexer.next(Some(&mut note))? else {
+            break;
+        };
+        let line = lexer.line;
+        if first == "$[" {
+            return Err("includes require the R17 resolver".into());
+        }
+        if first == "${" || first == "$}" {
+            state.line = line;
+            if first == "${" {
+                state.scopes.push(Scope {
+                    line,
+                    ..Scope::default()
+                });
+            } else {
+                state.close();
+            }
+            continue;
+        }
+        let (name, op) = match first {
+            "$c" => ("", "$c"),
+            "$v" => ("", "$v"),
+            "$d" => ("", "$d"),
+            _ => {
+                let op = match lexer.next(None)? {
+                    Some("$a") => "$a",
+                    Some("$p") => "$p",
+                    Some("$f") => "$f",
+                    Some("$e") => "$e",
+                    _ => "",
+                };
+                if !label(first) || op.is_empty() {
+                    return Err(format!(
+                        "{file}:{line}: invalid statement near {}",
+                        quoted_label(first)
+                    ));
+                }
+                (first, op)
+            }
+        };
+        body.clear();
+        loop {
+            match lexer.next(None)? {
+                Some("$.") => break,
+                None => return Err("EOF before $.".into()),
+                Some(word) => body.push(word),
+            }
+        }
+        if body.is_empty() {
+            return Err(format!("{file}:{line}: empty {op}"));
+        }
+        state.line = line;
+        #[cfg(feature = "sections")]
+        {
+            state.times[0] += tick.elapsed();
+        }
+        state.statement(name, op, &body, note, lexer.owner);
+    }
+    if state.scopes.len() > 1 {
+        state.line = state.scopes.last().unwrap().line;
+        state.issue("MM003", "Unclosed scope");
+    }
+    Ok(())
+}
+
+fn matches(facts: &mut Snapshot<'_>) {
+    // Full structural equality after hashing. Hypothesis names do not enter a literal frame.
+    let mut first = HashMap::new();
+    let mut earlier = Vec::new();
+    for (i, d) in facts.declarations.iter().enumerate() {
+        if d.kind != "$p" {
+            continue;
+        }
+        let c = d.contract.as_ref().unwrap();
+        let hyps: Vec<_> = c
+            .hypotheses
+            .iter()
+            .map(|&h| {
+                let hyp = &facts.hypotheses[h];
+                (hyp.kind, &hyp.formula)
+            })
+            .collect();
+        let key = (&d.formula, hyps, &c.disjoint);
+        let prior = *first.entry(key).or_insert(i);
+        if prior != i {
+            earlier.push((i, prior));
+        }
+    }
+    drop(first);
+    for (i, prior) in earlier {
+        facts.declarations[i].earlier = Some(prior);
+    }
+}
+
+pub fn collect<'a>(file: &str, text: &'a str) -> Result<Snapshot<'a>, String> {
+    let mut state = State {
+        line: 1,
+        scopes: vec![Scope::default()],
+        ..State::default()
+    };
+    let mut lex = Lexer::new(text);
+    if let Err(reason) = walk(file, &mut lex, &mut state) {
+        if reason == "includes require the R17 resolver" {
+            return Err(reason);
+        }
+        state.issue("MM001", reason);
+    }
+    if text.is_empty() {
+        state.issue("MM001", "Empty Metamath source");
+    }
+    let mut facts = state.facts;
+    facts.owners = lex.owners;
+    #[cfg(feature = "sections")]
+    let tick = std::time::Instant::now();
+    if facts.issues.is_empty() {
+        matches(&mut facts);
+    }
+    #[cfg(feature = "sections")]
+    {
+        state.times[5] += tick.elapsed();
+        eprintln!("{:?}", state.times.map(|t| t.as_secs_f64()));
+    }
+    Ok(facts)
+}

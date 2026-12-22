@@ -15,6 +15,8 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
 
+from skfd.lint.packages import FILENAME, read_specs
+
 from .mm import collect
 from .project import read_project, wheel_project
 from .store import NAME, Manifest, digest, pin_differences, roots, validate_name
@@ -173,6 +175,15 @@ def _requires(reqs: list[str]) -> list[str]:
     return deps
 
 
+def _collect_package(entry: Path, root: Path, dest: Path) -> list[dict[str, object]]:
+    """A declaration file belongs to the hashed payload of a package directory."""
+    edges = collect(entry, root, dest)
+    path = root / FILENAME
+    if read_specs(path):
+        shutil.copyfile(path, dest / FILENAME)
+    return edges
+
+
 def install(args: argparse.Namespace) -> int:
     root = (args.root or Path.cwd()).resolve()
     parent = (root / args.target).resolve() if args.target else roots(root)[0]
@@ -225,7 +236,7 @@ def install(args: argparse.Namespace) -> int:
                 if args.kind == "mm" or (entry and entry.endswith(".mm")):
                     chosen = _entry(src, entry, "mm")
                     entry = chosen.relative_to(src).as_posix()
-                    edges = collect(chosen, src, folder)
+                    edges = _collect_package(chosen, src, folder)
                 else:
                     _copy(src, folder)
         else:
@@ -248,14 +259,14 @@ def install(args: argparse.Namespace) -> int:
                 # Peel off the distribution folder so source and wheel have
                 # identical proof payloads, including relative include paths.
                 trimmed = work / "closure"
-                edges = collect(chosen, base, trimmed)
+                edges = _collect_package(chosen, base, trimmed)
                 shutil.rmtree(folder)
                 trimmed.rename(folder)
         file = _entry(folder, entry, args.kind)
         if file.suffix == ".mm" and edges is None:
             # Wheels and auto-detected directories use the same include closure.
             trimmed = work / "closure"
-            edges = collect(file, folder, trimmed)
+            edges = _collect_package(file, folder, trimmed)
             shutil.rmtree(folder)
             trimmed.rename(folder)
         tree = digest(folder)

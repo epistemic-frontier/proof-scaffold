@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from itertools import combinations
@@ -49,14 +49,20 @@ class Contract:
         expr: Formula,
         variables: frozenset[str],
         dv: frozenset[Pair],
+        *,
+        groups: Iterable[frozenset[str]] = (),
     ) -> Contract:
         needed = variables.intersection(expr).union(
             *(variables.intersection(h.formula) for h in hyps if h.kind == "$e")
         )
+        pairs = {(x, y) for x, y in dv if x in needed and y in needed}
+        # A large active $d declaration need not be expanded before projection.
+        for group in groups:
+            pairs.update(combinations(sorted(group & needed), 2))
         return cls(
             tuple(h for h in hyps if h.kind == "$e" or h.formula[1] in needed),
             expr,
-            frozenset((x, y) for x, y in dv if x in needed and y in needed),
+            frozenset(pairs),
         )
 
     def anchors(self, label: str) -> TheoremAnchors:

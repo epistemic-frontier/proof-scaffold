@@ -11,6 +11,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from skfd.analysis.source import Library, Source, read_library
+from skfd.lint import Plan, Report, plan
+from skfd.lint.packages import Inherited, resolve
 from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
@@ -32,6 +35,16 @@ class Analysis:
     files: set[Path] = field(default_factory=set)
     exports: dict[Path, set[str]] = field(default_factory=dict)
 
+    review: bool = False
+    review_targets: tuple[str, ...] = ()
+    reports: list[Report] = field(default_factory=list)
+    providers: dict[str, Library] = field(default_factory=dict)
+    review_rules: tuple[str, ...] = ()
+    ignore_inherited: tuple[str, ...] = ()
+
+    def review_plan(self) -> Plan:
+        return plan(select=self.review_rules, targets=self.review_targets)
+
     def imported(self, name: str, expected: str | None) -> set[str] | None:
         directory = locate(self.root, name)
         if directory is None:
@@ -39,10 +52,17 @@ class Analysis:
         m = Manifest.read(directory)
         if expected and expected != m.sha256:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
+        base = directory / "files"
+        if self.review and name not in self.providers:
+            lib = read_library(directory, m, self.review_plan().requires)
+            self.providers[name] = lib
+            if m.language == "mm":
+                self.exports[base] = set(lib.assertions).union(
+                    h.label for h in lib.ambient
+                )
         if m.language != "mm":
             # Discovering Python exports requires executing the builder.
             return None
-        base = directory / "files"
         if base not in self.exports:
             labels: set[str] = set()
             depth = 0
@@ -62,6 +82,7 @@ class Analysis:
         imports: list[str],
         pins: dict[str, str],
         lint: bool,
+        ignored: tuple[str, ...] = (),
     ) -> None:
         graph = IncludeGraph(base)
         known: set[str] = set()
@@ -74,6 +95,24 @@ class Analysis:
                 else:
                     known.update(labels)
                     known.update(f"{name}::{label}" for label in labels)
+        before = len(self.issues)
+        selection = self.review_plan() if lint and self.review else None
+        inherited = Inherited()
+        if selection and not self.review_rules and imports:
+            inherited = resolve(
+                self.root,
+                {k: self.providers[k].manifest for k in imports},
+                (*self.ignore_inherited, *ignored),
+            )
+            selection = Plan((*selection.rules, *inherited.rules), selection.targets)
+        collector = (
+            Source(path, {k: self.providers[k] for k in imports}, selection.requires)
+            if selection
+            else None
+        )
+        statements = (
+            collector.statements(graph) if collector else iter_statements(path, graph)
+        )
         declared: set[str] = set()
         active: set[str] = set()
         scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
@@ -83,7 +122,7 @@ class Analysis:
             self.issues.append(Issue(str(current), number, code, message))
 
         try:
-            for current, number, label, op, body in iter_statements(path, graph):
+            for current, number, label, op, body in statements:
                 if op == "${":
                     scopes.append((current, number, set()))
                     continue
@@ -153,6 +192,10 @@ class Analysis:
             if graph.active:
                 current = graph.active[-1]
             error("MM001", str(exc))
+        if selection and collector and len(self.issues) == before:
+            report = selection.run(collector.snapshot())
+            inherited.annotate(report)
+            self.reports.append(report)
         self.files.update(graph.seen)
 
     def python(self, path: Path, imports: list[str] | None) -> None:

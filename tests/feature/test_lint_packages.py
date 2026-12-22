@@ -1,0 +1,243 @@
+"""The inherited review is opt-in through --review and carries no executable code."""
+
+from __future__ import annotations
+
+import json
+import zipfile
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from skfd.cli import main
+from skfd.interop.store import Manifest
+
+PACK = '[[rule]]\nid="fmt"\nkind="proof-encoding"\nvalue="compressed"\n'
+PLAIN = PACK.replace("compressed", "uncompressed")
+AVOID = '[[rule]]\nid="legacy"\nkind="avoid-call"\nvalue="old"\n'
+DB = "$c T $. old $a T $. fresh $a T $."
+USE = "$( Example. $) goal $p T $= old $."
+LOCAL = "$c U $. ax $a U $. $( Example. $) goal $p U $= ax $."
+IGNORE = '[tool.skfd.lint]\nignore-inherited=["p::fmt"]\n'
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("SKFD_PATH", raising=False)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+
+
+def project(
+    name: str, source: str, rules: str = "", deps: tuple[str, ...] = (), extra: str = ""
+) -> Path:
+    folder = Path(name)
+    folder.mkdir()
+    (folder / "pyproject.toml").write_text(
+        f'[project]\nname="{name}"\n[tool.skfd]\nentry="main.mm"\nbuild-dependencies={json.dumps(deps)}\n{extra}'
+    )
+    (folder / "main.mm").write_text(source)
+    if rules:
+        (folder / "skfd-lint.toml").write_text("version=1\n" + rules)
+    return folder
+
+
+def install(path: Path) -> Manifest:
+    assert main(["install", str(path)]) == 0
+    return Manifest.read(Path(".skfd-packages") / path.name)
+
+
+def lint(c: pytest.CaptureFixture[str], *args: str) -> dict[str, Any]:
+    c.readouterr()
+    assert main(["lint", "--json", *args]) == 0
+    result: dict[str, Any] = json.loads(c.readouterr().out)
+    assert not result["diagnostics"]
+    return result
+
+
+def review(c: pytest.CaptureFixture[str], *args: str) -> dict[str, Any]:
+    result: dict[str, Any] = lint(c, "--review", *args)["review"][0]
+    return result
+
+
+def inherited_findings(report: dict[str, Any]) -> list[tuple[str, str]]:
+    return [(d["label"], d["code"]) for d in report["findings"] if "::" in d["code"]]
+
+
+def test_direct_rule_uses_decoded_calls_and_provenance(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pub = install(project("p", DB, AVOID))
+    project(
+        "book",
+        USE
+        + """
+$( Qualified. $) via $p T $= ( p::old ) A $.
+$( No call. $) unrelated $p T $= ( old fresh ) B $.""",
+        deps=("p",),
+    )
+    report = review(capsys, "book")
+    assert report["inherited"]["p::legacy"]["sha256"] == pub.sha256
+    assert inherited_findings(report) == [("goal", "p::legacy"), ("via", "p::legacy")]
+    assert "review" not in lint(capsys, "book")
+    assert "inherited" not in review(capsys, "book", "--review-rule", "RV002")
+    assert not inherited_findings(
+        review(capsys, "book", "--ignore-inherited", "p::legacy")
+    )
+
+
+def test_transitive_rule_does_not_capture_local_spelling(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    install(project("p", DB, AVOID + PACK))
+    install(project("mid", "link $p T $= fresh $.", deps=("p",), extra=IGNORE))
+    project("child", LOCAL.replace("ax ", "old "), deps=("mid",))
+    report = review(capsys, "child")
+    assert inherited_findings(report) == [("goal", "p::fmt")]
+    assert report["inherited"]["p::legacy"]["provider"] == "p"
+
+
+def test_diamond_visits_once_and_coalesces_equal_intent(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    pub = install(project("p", DB, PACK))
+    for unit in ("b", "c"):
+        install(
+            project(
+                unit,
+                f"{unit}ax $p T $= fresh $.",
+                PACK,
+                ("p",),
+                f'dependency-sha256={{p="{pub.sha256}"}}\n',
+            )
+        )
+    project("book", LOCAL, deps=("b", "c"))
+    x = review(capsys, "book")
+    y = review(capsys, "book", "--require", "c", "--require", "b")
+    assert x["inherited"] == y["inherited"]
+    assert inherited_findings(x) == inherited_findings(y) == [("goal", "b::fmt")]
+    assert set(x["inherited"]) == {"p::fmt", "b::fmt", "c::fmt"}
+    for code in ("p::fmt", "c::fmt"):
+        assert x["inherited"][code]["merged_into"] == "b::fmt"
+
+
+def test_conflict_is_local_explicit_and_reversible(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    install(project("p", DB, PACK + AVOID))
+    install(project("q", "$c Q $. other $a Q $.", PLAIN))
+    book = project("book", USE, deps=("p", "q"))
+    x = review(capsys, "book")
+    assert inherited_findings(x) == [("goal", "p::legacy")]
+    for code in ("p::fmt", "q::fmt"):
+        assert code in x["skipped"]["proof-encoding"]
+        assert x["inherited"][code]["status"] == "conflict"
+    y = review(capsys, "book", "--ignore-inherited", "q::fmt")
+    assert inherited_findings(y) == [("goal", "p::fmt"), ("goal", "p::legacy")]
+    py = book / "pyproject.toml"
+    py.write_text(py.read_text() + IGNORE)
+    z = review(capsys, "book")
+    assert z["inherited"]["p::fmt"]["status"] == "ignored"
+    assert z["inherited"]["q::fmt"]["status"] == "active"
+    assert "proof-encoding" not in z["skipped"]
+
+
+def test_each_incoming_pin_is_checked(capsys: pytest.CaptureFixture[str]) -> None:
+    pub = install(project("p", DB, PACK))
+    for unit, pin in (("b", "0" * 64), ("c", pub.sha256)):
+        install(
+            project(
+                unit,
+                f"{unit}ax $p T $= fresh $.",
+                PLAIN,
+                ("p",),
+                f'dependency-sha256={{p="{pin}"}}\n',
+            )
+        )
+    project("book", LOCAL, deps=("b", "c"))
+    x = review(capsys, "book")
+    y = review(capsys, "book", "--require", "c", "--require", "b")
+    for item in (x, y):
+        assert "b requires p@" in item["skipped"]["inherited"]
+        assert "inherited" not in item
+        assert any(d["code"] == "RV001" for d in item["findings"])
+
+
+@pytest.mark.parametrize("cycle", [True, False])
+def test_no_partial_policy(capsys: pytest.CaptureFixture[str], cycle: bool) -> None:
+    if cycle:
+        install(project("b", "$c V $. bb $a V $.", PLAIN, ("p",)))
+    install(project("p", DB, PACK, ("b",)))
+    project("book", LOCAL, deps=("p",))
+    result = review(capsys, "book")
+    assert ("Cyclic" if cycle else "Missing") in result["skipped"]["inherited"]
+    assert not inherited_findings(result)
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        PACK + PACK,
+        PACK + 'plugin="evil"\n',
+        PACK.replace("proof-encoding", "python"),
+        AVOID.replace("old", "p::old"),
+        PACK.replace("compressed", "binary"),
+    ],
+)
+def test_invalid_declarations_are_not_installed(rules: str) -> None:
+    assert main(["install", str(project("p", DB, rules))]) != 0
+    assert not Path(".skfd-packages/p").exists()
+
+
+def test_wheel_and_directory_payload_cover_policy() -> None:
+    path = project("p", DB, PACK)
+    assert main(["install", str(path), "--target", "unpacked"]) == 0
+    wheel = Path("p-1.0-py3-none-any.whl")
+    info = "p-1.0.dist-info"
+    data = {f"p/{p.name}": p.read_text() for p in path.iterdir()}
+    data[info + "/METADATA"] = "Metadata-Version: 2.1\nName: p\nVersion: 1.0\n"
+    data[info + "/WHEEL"] = (
+        "Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n"
+    )
+    data[info + "/RECORD"] = "".join(f"{f},,\n" for f in data) + f"{info}/RECORD,,\n"
+    with zipfile.ZipFile(wheel, "w") as out:
+        for name, value in data.items():
+            out.writestr(name, value)
+    assert main(["install", str(wheel)]) == 0
+    base = Path(".skfd-packages/p")
+    assert Manifest.read(base).sha256 == Manifest.read(Path("unpacked/p")).sha256
+    (base / "files/skfd-lint.toml").write_text("version=1\n" + PLAIN)
+    with pytest.raises(ValueError):
+        Manifest.read(base)
+
+
+def test_local_settings_apply_only_to_inherited_review(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    project("book", LOCAL, extra=IGNORE.replace("p::fmt", "fmt"))
+    assert "review" not in lint(capsys, "book")
+    assert review(capsys, "book", "--review-rule", "RV002")["theorems"] == 1
+    assert main(["lint", "--review", "book"]) == 1
+    assert main(["lint", "--ignore-inherited", "fmt", "book"]) == 1
+
+
+def test_ambiguous_provider_needs_qualification(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for unit in ("p", "q"):
+        install(project(unit, DB, AVOID))
+    book = project("book", USE, deps=("p", "q"))
+    x = review(capsys, "book")
+    assert not inherited_findings(x)
+    for code in ("p::legacy", "q::legacy"):
+        assert "Ambiguous" in x["skipped"][code]
+        assert x["inherited"][code]["status"] == "unavailable"
+    (book / "main.mm").write_text(USE.replace("old", "q::old"))
+    assert inherited_findings(review(capsys, "book")) == [("goal", "q::legacy")]
+
+
+def test_source_policy_cannot_be_symlink() -> None:
+    book = project("p", DB)
+    Path("data").write_text("version=1\n" + PACK)
+    (book / "skfd-lint.toml").symlink_to(Path("data").resolve())
+    assert main(["install", str(book)]) != 0

@@ -17,6 +17,22 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Pre-submission review (unreleased)
+
+Run `skfd lint --review .` to check Metamath descriptions, compare literal
+theorem frames and inspect proof interfaces and cross-mathbox references.
+Use `skfd lint --review-target result . --json` with your local theorem label
+to see its dependencies and the direct callers of each local assertion.
+Repeat `--review-target` to see what each additional proof uses.
+Only ordinary lint errors affect the exit code. The
+[review guide](src/skfd/skills/proofscaffold-prove/references/style.md#review-a-metamath-contribution)
+explains the evidence, its scope and where human judgment is needed.
+
+Select a built-in with `skfd lint --review-rule RV002 .`. Use the
+[shared analysis API](docs/analysis.md) to query the same facts from Python.
+Full review also reads [declarative package rules](docs/package-lint.md) from
+installed native dependencies. It records disagreements for the consumer.
+
 ## Changes in 0.2.1
 
 - Run `skfd proof-cost optimize` or call `proof_optimize` over stdio to search verified ordinary proofs without proposing rules or lemmas. Both use the same bounded search for typed witnesses, matching formulas, ordered premise proofs and shared helpers. The [worked example](src/skfd/skills/proofscaffold-prove/references/optimize.md) includes both calls.
@@ -412,6 +428,7 @@ Start here:
 
 * [Project 031 · Proof engineering and program verification](projects/031-program-verification-boundary.en.md) ([中文](projects/031-program-verification-boundary.zh.md)) — how downstream projects use ProofScaffold and own their application claims.
 * [Project 032 · Choosing and refactoring proofs by cost](projects/032-proof-cost.en.md) ([中文](projects/032-proof-cost.zh.md)) — optional rule ranking, reuse proposals and downstream impact checks with `skfd proof-cost`. See [automatic lemma extraction](projects/032-lemma-extraction.en.md) ([中文](projects/032-lemma-extraction.zh.md)) for the checked refactoring workflow.
+* [Reference 018 · Evidence and authority in deterministic review](references/018-deterministic-review.en.md) ([中文](references/018-deterministic-review.zh.md)) explains which observations a rule may report. [Project 033](projects/033-deterministic-review.en.md) ([中文](projects/033-deterministic-review.zh.md)) records the R3 prototype, compatibility limits and [regression checks](benchmarks/project033/README.md).
 * `projects/009-logic_driver.md` — driver design, IR, and the Transient Monolith strategy.
 * `examples/` — minimal and larger proof examples.
 * `src/skfd/` — core toolchain implementation.

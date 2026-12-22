@@ -105,7 +105,14 @@ ProofState <──精化/搜索────┘
 
 ## 4. 当前暂定、需要重点复核的术语
 
-本轮列出的重点术语均已审定并移入下方正式术语表；后续出现新的歧义时再增补本节。
+2026-12-22 增补。[Reference 018](018-deterministic-review.zh.md) 的以下用语暂定，保留第 8、9 节中证明状态、诊断信息和验证报告的原义。
+
+| 英文术语／代码名 | 推荐中文 | 含义或定义 | 在体系中的作用 |
+| --- | --- | --- | --- |
+| Analysis snapshot (`skfd.analysis.Snapshot`) | 分析快照 | 对一个入口及其解析环境的只读观察，标明不可用的事实 | 允许多条规则共用同一批事实，独立于证明构造的状态快照 |
+| Review rule (`skfd.lint.Rule`) | 审查规则 | 有编号、有事实需求和确定性判据的检查 | 提出可复核的意见，不向演算系统增加推理规则 |
+| Review finding (`Finding`) | 审查意见 | 带规则编号、位置和说明的一次命中 | 交给作者判断，不能作为验证器的成功或失败判定 |
+| Inherited rule | 继承的审查规则 | 从已解析的依赖包取得、在消费方组合的声明式检查 | 保留规则来源及本地裁决权，不扩大证明可见范围 |
 
 ## 5. 第一层：基础架构与表示阶段
 
@@ -403,6 +410,8 @@ foundation、theory、projection 与 backend 都没有硬绑定。既有 partiti
 - [Reference 012：结构、公理与证明的语义化定义规范](012-defining-structures-axioms-and-proofs.zh.md)
 - [Reference 013：面向验证、证明构造、搜索与交换的 Proof API](013-proof-api-for-verification-construction-search-and-exchange.zh.md)
 - [Reference 017：依赖之前的本体组织](017-ontology-first-knowledge-organization.md)
+- [Reference 018　确定性审查的证据与权限](018-deterministic-review.zh.md)
+- [Project 033　公共分析与确定性审查](../projects/033-deterministic-review.zh.md)
 - [Project 024：将语言提升为第一类理论接口](../projects/024-first-class-language-refactor.zh.md)
 - [Project 026：发布包演化标准](../projects/026-package-evolution-standard.zh.md)
 - [Project 027：Prelude 边界 RFC](../projects/027-prelude-boundary-rfc.zh.md)

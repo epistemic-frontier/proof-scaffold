@@ -50,6 +50,19 @@ def build(ctx):
     ctx.mm.export(out)
 PY
 env/bin/skfd lint base
+env/bin/skfd lint --review --review-target first --json base > review.json
+"$python" -I - <<'CHECK'
+import json
+from pathlib import Path
+
+record = json.loads(Path("review.json").read_text())
+report, = record["review"]
+assert record["ok"] and record["files"] == 2 and not record["diagnostics"]
+assert report["theorems"] == 1 and report["axiomatic_statements"][0]["label"] == "ax"
+assert report["usage"]["callers"] == {"ax": {"first": 1}, "first": {}}
+assert report["usage"]["targets"][0]["additional"] == 2
+assert {f["label"] for f in report["findings"] if f["code"] == "RV001"} == {"ax", "first"}
+CHECK
 env/bin/skfd lint lift.py --require base
 env/bin/skfd format --check base
 env/bin/skfd install lift.py --require base

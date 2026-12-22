@@ -6,10 +6,14 @@ import argparse
 import difflib
 import json
 import sys
+from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
-from .project import read_project
+from skfd.lint import RULES, Report
+from skfd.lint.model import Finding
+
+from .project import read_project, validate_rule_id
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -44,6 +48,8 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
         raise ValueError(f"Use a regular source path, not a symlink: {path}")
     path = path.resolve()
     lint = args.cmd == "lint"
+    for code in a.ignore_inherited:
+        validate_rule_id(code)
     imports = (
         [validate_name(k) for k in args.require] if lint and args.require else None
     )
@@ -66,16 +72,18 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
     if not path.exists():
         raise ValueError(f"Source not found: {path}")
     folder = path if path.is_dir() else path.parent
-    project = read_project(folder)
+    project = read_project(folder, review=a.review and not a.review_rules)
     if project is None and folder != a.root and folder.is_relative_to(a.root):
-        project = read_project(a.root)
+        project = read_project(a.root, review=a.review and not a.review_rules)
     if imports is None and project:
         imports = project.imports
     if path.is_dir() and project and project.entry:
         entry = folder / project.entry
         if entry.resolve() != entry or not entry.is_file():
             raise ValueError(f"Invalid project entry {entry}")
-        a.metamath(entry, folder, imports or [], project.pins, lint)
+        a.metamath(
+            entry, folder, imports or [], project.pins, lint, project.ignored_rules
+        )
         return
     sources = _sources(path) if path.is_dir() else [path]
     if not sources:
@@ -85,7 +93,12 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             continue
         if source.suffix == ".mm":
             a.metamath(
-                source, folder, imports or [], project.pins if project else {}, lint
+                source,
+                folder,
+                imports or [],
+                project.pins if project else {},
+                lint,
+                project.ignored_rules if project else (),
             )
         elif source.suffix == ".py":
             if lint:
@@ -96,8 +109,72 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             raise ValueError(f"Unsupported source {source}")
 
 
+def _print_review(report: Report) -> None:
+    print(
+        f"Review {report.entry}: {report.theorems} $p, "
+        f"{len(report.axiomatic_statements)} $a, {len(report.findings)} advisories"
+    )
+    for code, reason in report.skipped.items():
+        print(f"  Skipped {code} ({reason})")
+    for code, item in report.inherited.items():
+        print(
+            f"  {code} ({item['status']}) {item['kind']}={item['value']} @{item['sha256'][:12]}"
+        )
+    if report.usage:
+        for t in report.usage.targets:
+            print(
+                f"  {t.label} local proof closure: {t.theorems} $p, "
+                f"{t.axiomatic_statements} $a, {t.additional} additional assertions"
+            )
+        used = sum(t.additional for t in report.usage.targets)
+        roots = {t.label for t in report.usage.targets}
+        uncalled = sum(
+            name not in roots and not callers
+            for name, callers in report.usage.callers.items()
+        )
+        print(
+            f"  Selected proofs reach {used} of {len(report.usage.callers)} local assertions."
+        )
+        if len(report.usage.callers) > used:
+            print(
+                f"  Outside these proofs, {uncalled} assertions have no local caller."
+            )
+    if report.compared_imports and "RV004" not in report.skipped:
+        print(
+            "  RV004 compares local proofs and these imports: "
+            + (", ".join(report.compared_imports) or "(none)")
+        )
+    # A full database can have thousands of $a sites or matching frames.
+    limit = 5
+    for site in report.axiomatic_statements[:limit]:
+        print(f"  {site.path}:{site.line}: $a {site.label}")
+    groups: dict[str, list[Finding]] = defaultdict(list)
+    for f in report.findings:
+        groups[f.code].append(f)
+    for code, findings in sorted(groups.items()):
+        print(f"  {code} ({len(findings)})")
+        for f in findings[:limit]:
+            other = f" ({f.related.path}:{f.related.line})" if f.related else ""
+            print(f"    {f.path}:{f.line}: {code} {f.label}: {f.message}{other}")
+    if len(report.axiomatic_statements) > limit or any(
+        len(v) > limit for v in groups.values()
+    ):
+        print(f"  Showing up to {limit} per group. Use --json for every location.")
+
+
 def _run(args: argparse.Namespace) -> int:
-    a = Analysis((args.root or Path.cwd()).resolve())
+    targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
+    rules = tuple(args.review_rule) if args.cmd == "lint" else ()
+    a = Analysis(
+        (args.root or Path.cwd()).resolve(),
+        review=args.cmd == "lint"
+        and (
+            args.review or bool(targets) or bool(rules) or bool(args.ignore_inherited)
+        ),
+        ignore_inherited=tuple(args.ignore_inherited) if args.cmd == "lint" else (),
+        review_rules=rules,
+        review_targets=targets,
+    )
     for target in args.sources or ["."]:
         try:
             _collect(a, args, target)
@@ -148,12 +225,20 @@ def _run(args: argparse.Namespace) -> int:
                     "files": len(a.files),
                     "changed": [str(p) for p in changed],
                     "diagnostics": [asdict(d) for d in a.issues],
+                    **(
+                        {"review": [r.to_dict() for r in a.reports]} if a.review else {}
+                    ),
                 }
             )
         )
     else:
         for d in a.issues:
             print(f"{d.path}:{d.line}: {d.code} {d.message}", file=sys.stderr)
+        if a.review:
+            if not a.reports:
+                print("Review: no Metamath entries passed static checks.")
+            for report in a.reports:
+                _print_review(report)
         if args.cmd == "lint":
             print(
                 f"Static checks: {len(a.files)} files, {len(a.issues)} issues. Use skfd verify to check proofs."
@@ -179,6 +264,33 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         action="append",
         metavar="UNIT",
         help="Declare a direct import for a source file, repeatable",
+    )
+    lint.add_argument(
+        "--review",
+        action="store_true",
+        help="Review Metamath descriptions, frames, proof interfaces and mathbox references (advisory only)",
+    )
+    lint.add_argument(
+        "--review-target",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help="Include local proof closure and caller evidence for a local $p (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--review-rule",
+        action="append",
+        default=[],
+        metavar="CODE",
+        choices=[r.code for r in RULES],
+        help="Select a built-in review rule (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--ignore-inherited",
+        action="append",
+        default=[],
+        metavar="UNIT::ID",
+        help="Ignore a specific package advisory in this review (repeatable)",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

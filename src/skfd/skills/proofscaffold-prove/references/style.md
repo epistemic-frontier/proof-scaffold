@@ -4,6 +4,7 @@ Run these commands from a trusted checkout or use a project path. A directory wi
 
 ```sh
 skfd lint . --json
+skfd lint --review . --json
 skfd format --check .
 skfd format --diff --width 88 package.mm
 skfd format --width 88 draft.mm
@@ -11,6 +12,94 @@ skfd lint identity.py --require setmm
 ```
 
 Lint reads code without importing the Python builder. It checks include paths, scope, duplicate and inactive labels, proof holes, compressed proof syntax and the payload pins of direct Metamath dependencies. The Python checks include compilation and literal `ctx.deps["unit"]` lookups against explicit imports. Computed keys, Python exports and full proof semantics require a build. An unknown proof reference can be checked statically only when all providers are native Metamath sources.
+
+## Review a Metamath contribution
+
+Run `skfd lint --review .` from a project with its direct imports installed. For
+a single extension, use `skfd lint --review extension.mm --require setmm`.
+Add `--json` to save every source location. Review is advisory and read-only.
+Ordinary lint errors still determine `ok` and the exit code. Each entry with
+static errors is omitted from the review, so check `diagnostics` first. Python
+files receive the usual static checks only.
+
+Use `skfd lint --review-rule RV002 .` for one built-in or repeat the flag for
+a selection. Selecting built-ins omits dependency advisories. RV008 requires
+at least one `--review-target`. Any target also requests RV008.
+
+Full review automatically inherits version 1 `skfd-lint.toml` declarations from
+installed native dependencies. Inspect `inherited` and `skipped` before treating
+an empty result as evidence. `avoid-call` concerns a direct invocation of the
+publisher's assertion. `proof-encoding` requests compressed or uncompressed
+local proofs. Opposite requests suspend that group only. Use
+`--ignore-inherited publisher::id` or `ignore-inherited = ["publisher::id"]`
+under `[tool.skfd.lint]` in the consuming project to exclude one rule.
+Do not load dependency code for review.
+
+| Code | Observation |
+| --- | --- |
+| `RV001` | The last comment immediately before a `$a` or `$p` label in the same file is absent, empty, a `$j` or `$t` directive, or a section heading. |
+| `RV002` | A description has an unpaired backtick. A doubled backtick counts as a literal. |
+| `RV003` | A trailing `~` lacks a target or an explicit `~ name` or `~name` has no matching `$a` or `$p`. Forward links and native direct imports count. The check takes label tokens only and skips math, `~~`, URLs and the [reserved mm page prefix](https://github.com/metamath/metamath-exe/blob/580b4bd5ae6f2a0d746398b0033cddccba1b418b/src/mmwtex.c#L2547-L2575). |
+| `RV004` | An earlier `$p` has the same conclusion tokens, ordered mandatory `$f` and `$e` formulas and mandatory `$d` pairs. Hypothesis labels and proof bodies may differ. Variable names must match. |
+| `RV005` | A theorem has the literal form `\|- ( P -> ( ( A /\ B ) -> C ) )`, an essential premise `\|- ( P -> ... )` and exactly one local caller. Inspect that caller before deciding whether separate `$e` inputs are useful. |
+| `RV006` | A proof uses a `$p` or `$a` label from another marked mathbox. Each caller and label pair appears once. |
+| `RV007` | A `$a`, `$e` or `$p` formula contains a constant declared by `$c` in another marked mathbox. The related site identifies that constant. |
+| `RV008` | A local assertion lies outside the union of the selected proof closures. This observation requires an explicit `--review-target`. |
+
+The `review` array has one report per successful Metamath entry. Each report
+counts local `theorems` and lists `axiomatic_statements` with their locations.
+This is an inventory of all reachable `$a` statements, including syntax and
+definitions. Use an extension as the input and install the base separately to
+isolate a contribution. The command does not compute a Git diff.
+
+Each finding includes `path`, `line`, `label`, `code` and `message`. The
+`related` location on RV004 is the first match in direct import order, then
+local source order. `imports` records selected payload digests.
+`compared_imports` lists only self-contained native providers. Other native
+imports supply assertion names for RV003 and marked box declarations for
+RV006 and RV007. Check `skipped` for unavailable evidence, including Python
+providers, unknown ambient frames or undecodable proof slots. Text output
+shows up to five examples per group.
+
+### Inspect proof dependencies
+
+For a contribution with two local goals, replace `first` and `second` below
+with their `$p` labels. A target implies `--review`.
+
+```sh
+skfd lint --review-target first --review-target second extension.mm --require setmm --json
+```
+
+Each entry is independent. `usage.targets` counts local `$p` and `$a` statements
+reachable from each root, including the root itself. `additional` counts
+assertions absent from all earlier roots' closures in argument order. Imports
+stop the traversal. `usage.callers[label]` maps each direct local calling
+proof to its number of explicit invocations. A saved compressed result counts
+at its construction. Recalls, unused header slots, comment links and syntax
+implied by a formula add no proof edges. If any selected label is missing or
+is not a local `$p`, the entry skips RV008 and returns no partial usage graph.
+
+A zero-caller theorem may be a public result. A single-caller lemma may still
+be the clearest interface. RV005 only matches a parenthesized token pattern
+and points to the caller. Check whether it needs the implication itself.
+Reviewers decide the mathematical role, reusability and placement of each
+assertion. Counts depend on the chosen goals and input boundary.
+
+RV006 and RV007 require two different explicit `Mathbox for NAME` headings
+between matching `#*#*` separators in leading comments, as used in set.mm.
+An explicit `(End of NAME's mathbox.)` ends the section. Unmarked sources
+and ambiguous imports cannot establish a crossing. A grammar rule may use
+only pre-existing constants, so a clean report cannot establish syntax
+independence. Check the grammar in isolation before promoting a definition.
+
+A second proof can intentionally avoid a dependency. RV004 points out
+when its earlier match belongs to a different marked mathbox. Only an actual
+invocation triggers RV006. Inspect both proofs before
+deciding whether to share a lemma. Reviewers judge terminology, the accuracy of
+the prose, generality and maintenance commitments. Keep `skfd verify`, upstream
+`VERIFY MARKUP` and the project's `$j` checks in the workflow.
+
+## Format proof sources
 
 Format defaults to writing source files after preparing the whole change. Use `--check` for CI or `--diff` for review. Either preview returns a nonzero status for differences. Both commands support `--json` for diagnostics. The Metamath formatter normalizes whitespace, retaining line breaks, indentation and aligned statements. An explicit `--width` requests token-based wrapping, with long tokens and comments kept intact. Formatting Python requires Ruff, available in the `style` extra. Its output must preserve the Python syntax tree.
 

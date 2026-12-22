@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from skfd.analysis import Fact, Site, Words
+from skfd.analysis import Fact, Site, Words, callers_for
 from skfd.analysis.setmm import split_outer
 from skfd.proof.slice import Contract, Formula
 
@@ -109,11 +109,10 @@ def _grouped_input(frame: Contract) -> bool:
 
 def grouped(ctx: Context) -> None:
     q = ctx.facts
-    for d in ctx.theorems():
-        label = d.site.label
-        if not _grouped_input(q.contract(label)):
-            continue
-        calls = q.callers(label)
+    candidates = [d for d in ctx.theorems() if _grouped_input(q.contract(d.site.label))]
+    rows = callers_for(q, (d.site.label for d in candidates))
+    for d in candidates:
+        calls = rows[d.site.label]
         if len(calls) == 1:
             caller, count = next(iter(calls.items()))
             unit = "call" if count == 1 else "calls"

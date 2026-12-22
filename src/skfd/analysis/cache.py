@@ -1,0 +1,145 @@
+"""Discardable, per-proof analysis data. Never read by proof verification."""
+
+from __future__ import annotations
+
+import sqlite3
+import struct
+from collections import Counter
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from hashlib import sha256
+from itertools import chain
+from pathlib import Path
+
+from skfd.core.proof_steps import named_steps
+
+# Bump for changes to compressed_indices, slot semantics or storage format.
+_DATABASE = "skfd-slots-v1.sqlite3"
+_LIMIT = 65536
+_MAX_RECORD = 256 * 1024
+
+
+@dataclass
+class CacheStats:
+    hits: int = 0
+    misses: int = 0
+    writes: int = 0
+    errors: int = 0
+    evictions: int = 0
+    provider_hits: int = 0
+    provider_misses: int = 0
+
+
+@dataclass
+class AnalysisCache:
+    """Explicit private cache. Counters cover all sessions on this handle."""
+
+    directory: Path
+    stats: CacheStats = field(default_factory=CacheStats, init=False)
+
+    @contextmanager
+    def session(self) -> Iterator[_Slots]:
+        db: sqlite3.Connection | None = None
+        try:
+            self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            db = sqlite3.connect(self.directory / _DATABASE, timeout=0.1)
+            db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA cache_size=-8192")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS slots "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
+            db.execute("BEGIN")
+        except (OSError, sqlite3.Error):
+            self.stats.errors += 1
+            if db is not None:
+                db.close()
+            db = None
+
+        try:
+            before = self.stats.writes
+            yield _Slots(db, self.stats)
+            if db is not None and self.stats.writes > before:
+                try:
+                    removed = db.execute(
+                        "DELETE FROM slots WHERE rowid <= "
+                        "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+                        (_LIMIT,),
+                    ).rowcount
+                    db.commit()
+                    self.stats.evictions += removed
+                except sqlite3.Error:
+                    self.stats.errors += 1
+        finally:
+            if db is not None:
+                db.close()
+
+
+def _read(key: bytes, record: object, size: int) -> list[tuple[int, int]] | None:
+    if not isinstance(record, bytes) or len(record) > _MAX_RECORD:
+        return None
+    raw = record[32:]
+    if sha256(key + raw).digest() != record[:32]:
+        return None
+    if len(raw) % 8 or len(raw) > size * 8:
+        return None
+    pairs: list[tuple[int, int]] = list(struct.iter_unpack("<II", raw))
+    if any(i >= size or not n for i, n in pairs):
+        return None
+    return pairs
+
+
+class _Slots:
+    def __init__(self, db: sqlite3.Connection | None, stats: CacheStats) -> None:
+        self.db = db
+        self.stats = stats
+
+    def _histogram(self, size: int, parts: Sequence[str]) -> list[tuple[int, int]]:
+        key = sha256(size.to_bytes(8, "big") + "".join(parts).encode()).digest()
+        if self.db is not None:
+            try:
+                row = self.db.execute(
+                    "SELECT value FROM slots WHERE key=?", (key,)
+                ).fetchone()
+                if row is not None:
+                    parsed = _read(key, row[0], size)
+                    if parsed is not None:
+                        self.stats.hits += 1
+                        return parsed
+                    self.stats.errors += 1
+            except sqlite3.Error:
+                self.stats.errors += 1
+                self.db = None
+        self.stats.misses += 1
+        # Use the same decoder with ordinal labels. It validates recalls and Z.
+        pairs = list(Counter(named_steps(range(size), parts)).items())
+        if self.db is not None:
+            if (
+                len(pairs) * 8 + 32 > _MAX_RECORD
+                or size > 0xFFFFFFFF
+                or sum(map(len, parts)) > 0xFFFFFFFF
+            ):
+                return pairs
+            raw = struct.pack(f"<{2 * len(pairs)}I", *chain.from_iterable(pairs))
+            record = sha256(key + raw).digest() + raw
+            try:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO slots(key, value) VALUES (?, ?)",
+                    (key, record),
+                )
+                self.stats.writes += 1
+            except sqlite3.Error:
+                self.stats.errors += 1
+                self.db = None
+        return pairs
+
+    def counts(
+        self, slots: Sequence[str | None], parts: Sequence[str]
+    ) -> dict[str, int]:
+        result: dict[str, int] = {}
+        for index, count in self._histogram(len(slots), parts):
+            name = slots[index]
+            if name is not None:
+                result[name] = result.get(name, 0) + count
+        return result

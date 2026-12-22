@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from skfd.analysis import Fact, Queries
 from skfd.analysis.facts import requirements
+from skfd.analysis.source import Source
 
 from .model import Context, Report, Rule
 from .rules import RULES
@@ -18,17 +19,29 @@ class Plan:
     targets: tuple[str, ...] = ()
 
     @property
+    def reads(self) -> frozenset[Fact]:
+        return frozenset(f for rule in self.rules for f in rule.requires)
+
+    @property
     def requires(self) -> frozenset[Fact]:
-        return requirements({f for rule in self.rules for f in rule.requires})
+        return requirements(self.reads)
 
     def run(self, facts: Queries) -> Report:
+        return self._run(facts)
+
+    def consume(self, source: Source) -> Report:
+        """CLI-only ownership transfer. Never retire a caller's public snapshot."""
+        return self._run(source.snapshot(), source)
+
+    def _run(self, facts: Queries, source: Source | None = None) -> Report:
         report = Report(facts.entry, dict(facts.imports), list(facts.compared_imports))
         for decl in facts.declarations.values():
             if decl.kind == "$a":
                 report.axiomatic_statements.append(decl.site)
             elif decl.kind == "$p":
                 report.theorems += 1
-        for rule in self.rules:
+        last = {f: i for i, r in enumerate(self.rules) for f in r.requires}
+        for i, rule in enumerate(self.rules):
             reason = next(
                 (facts.unavailable[f] for f in rule.requires if f in facts.unavailable),
                 None,
@@ -37,6 +50,11 @@ class Plan:
                 report.skipped[rule.code] = reason
             else:
                 rule.check(Context(facts, report, rule.code, self.targets))
+            if source is not None:
+                retire = {f for f in rule.requires if last[f] == i}
+                if retire:
+                    source.release(retire)
+                    facts = source.snapshot()
         report.sort()
         return report
 

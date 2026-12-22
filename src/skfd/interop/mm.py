@@ -25,7 +25,7 @@ from skfd.core.lir import (
 from skfd.core.origin import OriginRecord, OriginTable
 from skfd.core.symbols import SymbolInterner, SymbolKind
 from skfd.core.unit import ProofUnitIR, UnitKind
-from skfd.verifier.mmverify import toks
+from skfd.verifier.mmverify import MMError, toks
 
 
 def has_includes(data: bytes) -> bool:
@@ -54,6 +54,23 @@ class _Tokens(toks):
         # File selection belongs to the resolver below, never the process cwd.
         return self.read()
 
+    def readstat(self) -> tuple[list[str], int]:
+        """Batch ordinary tokens. Leave every delimiter to the original lexer."""
+        start = self.line_num
+        body: list[str] = []
+        while (word := self.readc()) != "$.":
+            if word is None:
+                raise MMError("EOF before $.")
+            body.append(word)
+            buf = self.tokbuf
+            if buf and "$(" not in buf and "$." not in buf:
+                body.extend(reversed(buf))
+                buf.clear()
+            else:
+                while buf and buf[-1] not in ("$(", "$."):
+                    body.append(buf.pop())
+        return body, start
+
 
 class _DescriptionTokens(_Tokens):
     """Retain only the last comment before a statement, using the same lexer."""
@@ -70,7 +87,7 @@ class _DescriptionTokens(_Tokens):
             self.on_comment(self.leading)
 
     def read(self) -> str | None:
-        word = super().read()
+        word = self.tokbuf.pop() if self.tokbuf else super().read()
         if self._recording and self.leading is not None and word and word != "$)":
             self.leading.append((self.line_num, word))
         return word

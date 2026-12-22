@@ -52,5 +52,29 @@ def test_review_r2_golden(
         json.dumps(str(entry.resolve())), json.dumps(entry.name)
     )
     assert output == json.dumps(expected) + "\n"
+    for hits in (0, 2):
+        assert (
+            main(
+                [
+                    "lint",
+                    "--review-cache",
+                    "cache",
+                    "--review-cache-stats",
+                    "--review-target",
+                    "backup",
+                    entry.name,
+                    "--json",
+                ]
+            )
+            == 0
+        )
+        checked = capsys.readouterr()
+        assert (
+            checked.out.replace(
+                json.dumps(str(entry.resolve())), json.dumps(entry.name)
+            )
+            == output
+        )
+        assert json.loads(checked.err)["hits"] == hits
     assert entry.read_bytes() == _SOURCE.encode()
     assert main(["verify", entry.name, "--level", "1"]) == 0

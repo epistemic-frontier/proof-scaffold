@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from functools import cached_property
 from types import MappingProxyType
@@ -10,6 +10,10 @@ from types import MappingProxyType
 from skfd.proof.slice import Contract
 
 from .facts import Declaration, Fact, Origin, References, Site, Unavailable, Words
+
+# Parallel tuples preserve first-use order without a hash table per theorem.
+CallRow = tuple[tuple[str, ...], tuple[int, ...]]
+Note = tuple[int, str]
 
 
 @dataclass(frozen=True)
@@ -19,14 +23,14 @@ class Snapshot:
     compared_imports: tuple[str, ...]
     declarations: Mapping[str, Declaration]
     unavailable: Mapping[Fact, str]
-    _description_lines: Mapping[str, tuple[tuple[int, str], ...]]
+    _description_lines: Mapping[str, Note]
     _exports: Mapping[str, str | None]
     _contracts: Mapping[str, Contract]
     _earlier: Mapping[str, Site]
     _labels: Mapping[str, Origin]
     _constants: Mapping[str, Origin]
     _references: Mapping[str, References]
-    _calls: Mapping[str, Mapping[str, int]]
+    _calls: Mapping[str, CallRow]
 
     def _require(self, fact: Fact) -> None:
         if fact in self.unavailable:
@@ -34,10 +38,12 @@ class Snapshot:
 
     def description(self, label: str) -> Words:
         self._require(Fact.DESCRIPTIONS)
+        start, text = self._description_lines[label]
         return tuple(
             (number, word)
-            for number, text in self._description_lines[label]
-            for word in text.split(" ")
+            for number, line in enumerate(text.split("\n"), start)
+            if line
+            for word in line.split(" ")
         )
 
     def has_assertion(self, label: str) -> bool:
@@ -73,15 +79,26 @@ class Snapshot:
 
     def direct_calls(self, label: str) -> Mapping[str, int]:
         self._require(Fact.CALLS)
-        return self._calls[label]
+        return MappingProxyType(dict(zip(*self._calls[label], strict=True)))
 
     @cached_property
     def _incoming(self) -> Mapping[str, Mapping[str, int]]:
-        rows: dict[str, dict[str, int]] = {
-            key: {} for key, d in self.declarations.items() if d.kind in ("$a", "$p")
-        }
+        return self.callers_for(
+            key for key, d in self.declarations.items() if d.kind in ("$a", "$p")
+        )
+
+    def callers_for(self, labels: Iterable[str]) -> Mapping[str, Mapping[str, int]]:
+        """Build a temporary reverse index restricted to requested assertions."""
+        self._require(Fact.CALLS)
+        rows: dict[str, dict[str, int]] = {}
+        for label in labels:
+            if self.declarations[label].kind not in ("$a", "$p"):
+                raise KeyError(label)
+            rows[label] = {}
+        if not rows:
+            return {}
         for caller, calls in self._calls.items():
-            for name, count in calls.items():
+            for name, count in zip(*calls, strict=True):
                 if name in rows:
                     rows[name][caller] = count
         return MappingProxyType({k: MappingProxyType(v) for k, v in rows.items()})
@@ -102,6 +119,8 @@ class Snapshot:
                 visited.add(key)
                 if key in self._calls:
                     pending.extend(
-                        name for name in self._calls[key] if name in self.declarations
+                        name
+                        for name in self._calls[key][0]
+                        if name in self.declarations
                     )
         return frozenset(visited)

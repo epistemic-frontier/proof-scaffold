@@ -106,8 +106,30 @@ Mingli Yuan selected the release and platform strategy. OpenAI Codex implemented
 
 The [first main build](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51092151236/job/157765181533) failed during argument expansion in Bash 3.2 before tagging. PR #117 corrected it. Hosted runner capacity delayed the release. The [successful Apple Silicon job](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51093534268/job/157795075148) exercised the installed wheel on CPython 3.11 and 3.15.
 
+### PS13 · Which semantics does the 0.3.1 kernel share?
+
+A single extension provides ordered source analysis, unit and link operations, review, replay and editable checks. The bundled kernel handles eligible single-file JSON reviews. Three workers reproduced the R25 accepted bytes and rejected stale replies and a competing commit.
+
+Mingli Yuan set the six-stage scope and required support for multi-agent sessions with shared memory. OpenAI Codex implemented the Rust and Python changes, differential controls and measurements. The MM front-end and link adapters remain experimental. Python retains project and include resolution and coordinates the sessions. Review output alone cannot establish proof validity.
+
+[PR #119](https://github.com/epistemic-frontier/proof-scaffold/pull/119) · [019-semantic-kernel.en.md](https://github.com/epistemic-frontier/proof-scaffold/blob/d4f76570eedcb0c8b1025de8888b74eb54f2bb68/references/019-semantic-kernel.en.md) · [033-kernel-integration.en.md](https://github.com/epistemic-frontier/proof-scaffold/blob/d4f76570eedcb0c8b1025de8888b74eb54f2bb68/projects/033-kernel-integration.en.md) · [kernel.py](https://github.com/epistemic-frontier/proof-scaffold/blob/d4f76570eedcb0c8b1025de8888b74eb54f2bb68/src/skfd/kernel.py)
+
+### PS14 · Which installations were checked for 0.3.1?
+
+Three platform wheels, one portable wheel, one source archive and three companion wheels were published. All eight downloads matched the PyPI SHA-256 digests. The 217 package files in the universal wheel and source archive matched the tag. Each platform wheel matched the portable payload and the corresponding native build.
+
+Mingli Yuan selected default native installation with a portable fallback. OpenAI Codex implemented the release gates and checked hosted builds, upgrades, rollback and published artifacts. Linux x86-64, Apple Silicon and Windows x64 builders tested installation and rollback on standard CPython 3.11 and 3.15. Other target checks cover wheel selection only. The comparisons do not establish reproducible native compilation.
+
+[PR #119](https://github.com/epistemic-frontier/proof-scaffold/pull/119) · [Rehearsal](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51154527061) · [Publishing run](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51156093101) · [ubuntu-24.04](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51156093101/job/157989333813) · [macos-26](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51156093101/job/158046553848) · [windows-2025](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51156093101/job/157989333712) · [release_check.py](https://github.com/epistemic-frontier/proof-scaffold/blob/d4f76570eedcb0c8b1025de8888b74eb54f2bb68/tests/distribution/release_check.py)
+
+Earlier attempts waited for macOS runner capacity. The [first unassigned job](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51156093101/job/157989333671) ended before any build steps. Retrying the macOS job preserved the same commit and the successful Windows and Linux builds.
+
+The first pip lookup saw versions through 0.3.0. A fresh lookup found all four 0.3.1 core wheels. Fresh Linux CPython 3.11 and 3.15 installs selected the bundled kernel without the extra. Both reproduced the 975 findings and normalized R3 output digest on the pinned `set.mm`.
+
 ## This record
 
 OpenAI Codex prepared this candidate metadata, compared the source artifacts and ran local checks on 20 December 2026. The request came from Mingli Yuan. This later work is separate from the historical contributions. No approval of this draft by the named contributor is assumed.
 
 On 22 December 2026, OpenAI Codex appended the 0.3.0 snapshot after checking the published files and tagged sources. The previous ledger is [preserved at the release commit](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/docs/provenance.json).
+
+On 23 December 2026 (Asia/Shanghai), OpenAI Codex appended the 0.3.1 record after verifying the published files. The [0.3.0 ledger](https://github.com/epistemic-frontier/proof-scaffold/blob/d4f76570eedcb0c8b1025de8888b74eb54f2bb68/docs/provenance.json) remains available at the 0.3.1 tag.

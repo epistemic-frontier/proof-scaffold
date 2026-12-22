@@ -9,12 +9,14 @@ from types import MappingProxyType
 
 from skfd.proof.slice import Contract
 
+from . import descriptions
+from .cache import AnalysisCache
+from .descriptions import Note as Note
 from .facts import Declaration, Fact, Origin, References, Site, Unavailable, Words
 from .usage import Postings
 
 # Parallel tuples preserve first-use order without a hash table per theorem.
 CallRow = tuple[tuple[str, ...], tuple[int, ...]]
-Note = tuple[int, str]
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,9 @@ class Snapshot:
     _references: Mapping[str, References]
     _calls: Mapping[str, CallRow]
     _postings: tuple[Postings, ...] = field(default=(), compare=False, repr=False)
+    _cache: AnalysisCache | None = field(default=None, compare=False, repr=False)
+    _notes_cover_names: bool = field(default=False, compare=False, repr=False)
+    _name_revision: str | None = field(default=None, compare=False, repr=False)
 
     def _require(self, fact: Fact) -> None:
         if fact in self.unavailable:
@@ -41,11 +46,28 @@ class Snapshot:
     def description(self, label: str) -> Words:
         self._require(Fact.DESCRIPTIONS)
         start, text = self._description_lines[label]
-        return tuple(
-            (number, word)
-            for number, line in enumerate(text.split("\n"), start)
-            if line
-            for word in line.split(" ")
+        return descriptions.words(text, start)
+
+    @cached_property
+    def _markup(self) -> descriptions.MarkupIndex:
+        return descriptions.project(self._description_lines, self._cache)
+
+    def description_markup(self) -> descriptions.MarkupIndex:
+        self._require(Fact.DESCRIPTIONS)
+        return self._markup
+
+    def absent_names(self, targets: frozenset[str]) -> frozenset[str]:
+        self._require(Fact.NAMES)
+        if self._cache is None:
+            return frozenset(t for t in targets if not self.has_assertion(t))
+        # The reader supplies a note even for assertions without a comment.
+        local = (
+            self._description_lines.keys()
+            if self._notes_cover_names
+            else (n for n, d in self.declarations.items() if d.kind in ("$a", "$p"))
+        )
+        return descriptions.resolve(
+            self, self._name_revision, local, self._exports, targets, self._cache
         )
 
     def has_assertion(self, label: str) -> bool:

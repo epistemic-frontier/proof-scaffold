@@ -29,6 +29,8 @@ def phase(frame: FrameType | None) -> str:
             "outside",
         }:
             return "rule_" + name
+        if module == "skfd.analysis.descriptions":
+            return "markup"
         if module == "skfd.analysis.usage":
             return "reverse" if name == "collect" else "graph"
         if module == "skfd.analysis.cache" and name in {"counts", "_histogram"}:

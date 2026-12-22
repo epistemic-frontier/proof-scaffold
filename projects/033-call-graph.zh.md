@@ -1,6 +1,6 @@
 # 项目 033 · R7 全局调用图的增量维护
 
-[English](033-call-graph.en.md) · [R6 契约依赖](033-frame-dependencies.zh.md) · [证据与权限](../references/018-deterministic-review.zh.md)
+[English](033-call-graph.en.md) · [R6 契约依赖](033-frame-dependencies.zh.md) · [R8 说明文本](033-description-dependencies.zh.md) · [证据与权限](../references/018-deterministic-review.zh.md)
 
 2026 年 12 月 22 日 · 保持原生读取器、公共查询、八条规则、验证边界和显式缓存开关。继续暂缓跨语言规则表示。
 

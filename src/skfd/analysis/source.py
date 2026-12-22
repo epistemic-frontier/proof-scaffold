@@ -17,7 +17,7 @@ from skfd.interop.store import Manifest, locate
 from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
-from . import usage
+from . import blocks, usage
 from .blocks import BlockReader, Projections, compact_note
 from .cache import AnalysisCache, _Session
 from .dependencies import Dependencies, bindings, frame_key
@@ -376,6 +376,8 @@ class Source:
         }
         self.declarations: dict[str, Declaration] = {}
         self.notes: dict[str, Note] = {}
+        self._notes_cover_names = True
+        self._name_revision: str | None = None
         self.first: dict[str, Site] = {}
         self.earlier: dict[str, Site] = {}
         self.contracts: dict[str, Contract] = {}
@@ -394,11 +396,22 @@ class Source:
         if self._started:
             raise RuntimeError("A source collector can be consumed only once")
         self._started = True
-        cache = self.cache if Fact.FRAMES not in self.missing else None
+        cache = self.cache
+        if (
+            cache
+            and Fact.FRAMES in self.missing
+            and (
+                Fact.DESCRIPTIONS in self.missing
+                or self.entry.stat().st_size < blocks._MIN
+            )
+        ):
+            cache = None
         with cache.session() if cache else nullcontext() as decoder:
             self._blocks = BlockReader(self, decoder) if decoder else None
             try:
                 yield from self._collect(graph, decoder)
+                if self._blocks and self._blocks.complete and len(graph.seen) == 1:
+                    self._name_revision = self._blocks.revision.hexdigest()
                 if self._graph and Fact.CALLS not in self.missing:
                     self._postings = self._graph.finish()
             finally:
@@ -471,6 +484,10 @@ class Source:
         expr = self.frames.formula(body[:split])
         self.declarations[label] = Declaration(site, op, expr)
         if op == "$e":
+            # Raw analysis accepts repeated labels. A later essential can
+            # hide an assertion without removing the original comment.
+            if label in self.notes:
+                self._notes_cover_names = False
             return
         frame = None
         if Fact.FRAMES not in self.missing:
@@ -585,6 +602,9 @@ class Source:
             MappingProxyType(self.references),
             MappingProxyType(self.calls),
             self._postings,
+            self.cache,
+            self._notes_cover_names and Fact.DESCRIPTIONS not in self.missing,
+            self._name_revision,
         )
 
 

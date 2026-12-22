@@ -21,6 +21,8 @@ R3 = {
 }
 
 _BASE = "32a75a33dc781e89c03878a0965294b71a408a632d3dfc958e435f27deaa1767"
+# R7 stdout for the three description rules on the original database only.
+_DESCRIPTIONS = "836a1754256433a098e92e67a7aa45fa6e7c4db71491243a9db7e0338b962598"
 _UNUSED = "f6c2f1c038622b8f1f7d000c7ac427d70be792653eb73a71ee116ebb3316fa2f"
 
 
@@ -31,9 +33,13 @@ def measure(
     sequence: int,
     cached: bool,
     cache_name: str = "cache",
+    descriptions: bool = False,
 ) -> bytes:
     cache = entry.parent / cache_name
     flags = ["--review-cache", str(cache), "--review-cache-stats"] if cached else []
+    if descriptions:
+        for code in ("RV001", "RV002", "RV003"):
+            flags.extend(["--review-rule", code])
     cmd = [
         str(python),
         "-m",
@@ -64,8 +70,11 @@ def measure(
     normalized = stdout.replace(json.dumps(str(entry)).encode(), b'"set.mm"')
     result = sha256(normalized).hexdigest()
     # An unused float inserted on the original line preserves the R3 report.
-    if result != R3[_BASE if digest == _UNUSED else digest]:
-        raise SystemExit(f"{phase} differs from pinned R3 stdout: {result}")
+    expected = (
+        _DESCRIPTIONS if descriptions else R3[_BASE if digest == _UNUSED else digest]
+    )
+    if result != expected:
+        raise SystemExit(f"{phase} differs from pinned stdout: {result}")
     review = json.loads(stdout)["review"][0]
     print(
         json.dumps(
@@ -97,11 +106,12 @@ def paired(
     pairs: int,
     after: Path | None,
     unused_root: bool,
+    descriptions: bool,
 ) -> None:
     """Independent caches, same entry path, alternating warm process order."""
-    versions = [baseline, ("r7", Path(sys.executable))]
+    versions = [baseline, ("r8", Path(sys.executable))]
     original: bytes | None = measure(
-        Path(sys.executable), entry, "r7-uncached", 1, False
+        Path(sys.executable), entry, "r8-uncached", 1, False, descriptions=descriptions
     )
     for i in range(pairs + 1 + int(after is not None or unused_root)):
         if i > pairs and unused_root:
@@ -120,7 +130,9 @@ def paired(
         else:
             phase = "cold" if i == 0 else "warm"
         for name, python in versions:
-            out = measure(python, entry, f"{name}-{phase}", i, True, f"cache-{name}")
+            out = measure(
+                python, entry, f"{name}-{phase}", i, True, f"cache-{name}", descriptions
+            )
             if original is not None and out != original:
                 raise SystemExit(f"{name}-{phase} differs at the same path")
             original = out
@@ -139,31 +151,43 @@ def main() -> None:
         action="store_true",
         help="Insert an unused root float after warming",
     )
+    edits.add_argument(
+        "--descriptions",
+        action="store_true",
+        help="Time RV001–RV003 on the pinned input against R7",
+    )
     baselines = parser.add_mutually_exclusive_group()
     baselines.add_argument(
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
     baselines.add_argument(
-        "--r4-python", type=Path, help="Pair cached R4 with R7 in separate directories"
+        "--r4-python", type=Path, help="Pair cached R4 with R8 in separate directories"
     )
     baselines.add_argument(
-        "--r5-python", type=Path, help="Pair cached R5 with R7 in separate directories"
+        "--r5-python", type=Path, help="Pair cached R5 with R8 in separate directories"
     )
     baselines.add_argument(
-        "--r6-python", type=Path, help="Pair cached R6 with R7 in separate directories"
+        "--r6-python", type=Path, help="Pair cached R6 with R8 in separate directories"
+    )
+    baselines.add_argument(
+        "--r7-python", type=Path, help="Pair cached R7 with R8 in separate directories"
     )
     parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
-    peer = args.r6_python or args.r5_python or args.r4_python
+    peer = args.r7_python or args.r6_python or args.r5_python or args.r4_python
     if peer and args.runs != 1:
         parser.error("Use --warm-pairs to repeat the cached comparison")
     if args.unused_root and (
         not peer or sha256(args.database.read_bytes()).hexdigest() != _BASE
     ):
         parser.error("--unused-root requires a cached baseline and the 4117c0ce input")
+    if args.descriptions and (
+        not args.r7_python or sha256(args.database.read_bytes()).hexdigest() != _BASE
+    ):
+        parser.error("--descriptions requires --r7-python and the 4117c0ce input")
     for path in (args.database, args.after):
         if path and sha256(path.read_bytes()).hexdigest() not in R3:
             parser.error(f"Unknown database digest for {path}")
@@ -172,9 +196,18 @@ def main() -> None:
             entry = Path(tmp).resolve() / "set.mm"
             if peer:
                 shutil.copyfile(args.database, entry)
-                name = "r6" if args.r6_python else "r5" if args.r5_python else "r4"
+                name = next(
+                    f"r{i}" for i in range(4, 8) if getattr(args, f"r{i}_python")
+                )
                 baseline = (name, peer.absolute())
-                paired(entry, baseline, args.warm_pairs, args.after, args.unused_root)
+                paired(
+                    entry,
+                    baseline,
+                    args.warm_pairs,
+                    args.after,
+                    args.unused_root,
+                    args.descriptions,
+                )
                 return
             for phase, path in (("initial", args.database), ("edit", args.after)):
                 if not path:

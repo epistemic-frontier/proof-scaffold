@@ -24,6 +24,8 @@ _MAX_BLOCK = 2 * 1024 * 1024
 _BLOCK_BUDGET = 128 * 1024 * 1024
 _FRAME_BUDGET = 64 * 1024 * 1024
 _GRAPH_BUDGET = 32 * 1024 * 1024
+_DOC_BUDGET = 16 * 1024 * 1024
+_Table = Literal["blocks_v1", "graph_v1", "docs_v1"]
 
 
 @dataclass
@@ -54,11 +56,18 @@ class CacheStats:
     graph_built: int = 0
     graph_writes: int = 0
     graph_evictions: int = 0
+    texts_scanned: int = 0
+    texts_reused: int = 0
+    descriptions_shared: int = 0
+    targets_checked: int = 0
+    targets_reused: int = 0
+    doc_writes: int = 0
+    doc_evictions: int = 0
 
 
 def _trim(
     db: sqlite3.Connection,
-    table: Literal["blocks_v1", "frames_v1", "graph_v1"],
+    table: _Table | Literal["frames_v1"],
     budget: int,
 ) -> int:
     return db.execute(
@@ -101,6 +110,10 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS graph_v1 "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS docs_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -114,6 +127,7 @@ class AnalysisCache:
                 self.stats.block_writes,
                 self.stats.frame_writes,
                 self.stats.graph_writes,
+                self.stats.doc_writes,
             )
             yield _Session(db, self.stats)
             if db is not None and before != (
@@ -121,6 +135,7 @@ class AnalysisCache:
                 self.stats.block_writes,
                 self.stats.frame_writes,
                 self.stats.graph_writes,
+                self.stats.doc_writes,
             ):
                 try:
                     removed = db.execute(
@@ -128,18 +143,21 @@ class AnalysisCache:
                         "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
                         (_LIMIT,),
                     ).rowcount
-                    blocks = frames = pages = 0
+                    blocks = frames = pages = notes = 0
                     if before[1] != self.stats.block_writes:
                         blocks = _trim(db, "blocks_v1", _BLOCK_BUDGET)
                     if before[2] != self.stats.frame_writes:
                         frames = _trim(db, "frames_v1", _FRAME_BUDGET)
                     if before[3] != self.stats.graph_writes:
                         pages = _trim(db, "graph_v1", _GRAPH_BUDGET)
+                    if before[4] != self.stats.doc_writes:
+                        notes = _trim(db, "docs_v1", _DOC_BUDGET)
                     db.commit()
                     self.stats.evictions += removed
                     self.stats.block_evictions += blocks
                     self.stats.frame_evictions += frames
                     self.stats.graph_evictions += pages
+                    self.stats.doc_evictions += notes
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:
@@ -200,14 +218,12 @@ class _Session:
             self.stats.errors += 1
             self.db = None
 
-    def read_block(self, key: bytes, *, graph: bool = False) -> bytes | None:
+    def read_block(self, key: bytes, *, table: _Table = "blocks_v1") -> bytes | None:
         if self.db is None:
             return None
         try:
             row = self.db.execute(
-                "SELECT value FROM graph_v1 WHERE key=? AND length(value)<=?"
-                if graph
-                else "SELECT value FROM blocks_v1 WHERE key=? AND length(value)<=?",
+                f"SELECT value FROM {table} WHERE key=? AND length(value)<=?",
                 (key, _MAX_BLOCK + 32),
             ).fetchone()
             if row is None:
@@ -228,7 +244,9 @@ class _Session:
         self.stats.errors += 1
         return None
 
-    def write_block(self, key: bytes, raw: bytes, *, graph: bool = False) -> None:
+    def write_block(
+        self, key: bytes, raw: bytes, *, table: _Table = "blocks_v1"
+    ) -> None:
         if self.db is None or len(raw) > _MAX_BLOCK:
             return
         payload = zlib.compress(raw, level=1)
@@ -236,12 +254,12 @@ class _Session:
             return
         try:
             self.db.execute(
-                "INSERT OR REPLACE INTO graph_v1(key, value) VALUES (?, ?)"
-                if graph
-                else "INSERT OR REPLACE INTO blocks_v1(key, value) VALUES (?, ?)",
+                f"INSERT OR REPLACE INTO {table}(key, value) VALUES (?, ?)",
                 (key, sha256(key + payload).digest() + payload),
             )
-            if graph:
+            if table == "docs_v1":
+                self.stats.doc_writes += 1
+            elif table == "graph_v1":
                 self.stats.graph_writes += 1
             else:
                 self.stats.block_writes += 1

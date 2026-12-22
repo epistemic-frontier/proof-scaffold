@@ -445,3 +445,91 @@ including the relocated `f1resfz0f1d`. Ten of 440 reverse pages changed,
 including changes of caller order. On the four external workspaces,
 uncached, cold and warm outputs still matched the stored R3 reports.
 The 256-file workload reused all 2,302 caller rows and 20 reverse pages.
+
+## R8 descriptions and name reads
+
+Use the [R8 design and acceptance criteria](../../projects/033-description-dependencies.en.md).
+Run with the candidate on the current interpreter and the R7 reference
+installed at `$R7` (the absolute path of its Python executable).
+`--r7-python` runs the peer out of process with the same input path.
+Supply the full main file and #5436 files pinned above.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_descriptions.py
+uv run --frozen python benchmarks/project033/description_probe.py /data/set.mm \
+  --r7-python "$R7"
+uv run --frozen python benchmarks/project033/description_probe.py /data/before.mm \
+  --after /data/after.mm --r7-python "$R7"
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r7-python "$R7" --descriptions --warm-pairs 3
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r7-python "$R7" --unused-root --warm-pairs 5
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r7-python "$R7"
+PYTHONHASHSEED=7 uv run --frozen python benchmarks/project033/name_cost.py /data/set.mm
+```
+
+Use `description_probe.py` to compare the three rules with uncached R7.
+It independently counts calls to the scanner, `description` and `has_assertion`
+during the plan. After the plan, read all raw words, reconstruct syntax and
+check absolute lines, ordered occurrences, visible membership and the entire
+report. For small deltas it maps the actual scanner inputs back to their
+current labels. The high fan-out case intentionally breaks proof references
+in a temporary copy. Run it only as a description experiment.
+
+Use `replay.py` for CLI timing, including process startup, static checking
+and output. The original default review digests are from R3. The
+`--descriptions` digest is the R7 result selecting exactly RV001, RV002,
+RV003. No targeted proof is implied by those flags. Both comparisons
+require identical stdout at the same path. `name_cost.py` isolates one
+batch on an already collected snapshot. Alternate direct queries for
+every distinct name with validation of a populated cache. Exclude input
+collection and block digest construction from this microbenchmark.
+Neither its CPU times nor the count of avoided lookups measures CLI speed.
+
+### Experimental results on 22 December 2026
+
+The candidate wheel `0.2.1+review.8` has SHA-256
+`5c23030476a01703d3112752cd70d884f40913bd1bbd962f0b9b540e251a3874`.
+This identifier belongs to a local build. The release version is unchanged.
+The R7 wheel is identified above. Linux, CPython 3.12.16, seed 7, shared
+CPUs, other checks running concurrently, separate private caches for each
+version, alternating warm order, filesystem cache retained.
+
+On the unchanged main file the lexical pass restored 47,815 distinct texts.
+There were 3,893 additional readers of an already encountered text.
+All 9,575 spellings were retained. R7 had called `description` 155,124
+times and `has_assertion` 22,218 times. No rule in the selection emitted
+a finding. On #5436 only two texts were scanned and no spelling needed
+a new lookup. The full run also rebuilt two contracts and four outgoing
+call rows, matching R7.
+
+An early attempt rebuilt a JSON list from all declarations on every batch.
+In a repeat with 15 alternations its median CPU cost was 57.56 ms, versus
+14.39 ms for direct lookups. The final design took 10.45 ms versus 13.04 ms
+in its independent 15-pair control. The cost of comparing names is small
+relative to the cost of reading the whole entry.
+
+For RV001–RV003, warm wall times were 11.169 / 12.355 / 11.177 seconds
+on R7 and 8.302 / 8.830 / 8.068 seconds on R8. The 25.7% median reduction
+includes lexical block reuse. R7 created no local database for this plan,
+while R8 used 24,780,800 bytes. Cold wall time rose from 11.288 to
+14.493 seconds. Keep the cache opt-in.
+
+On the full default review of the main database, a three-pair run gave
+warm medians of 16.765 s (R7) and 17.800 s (R8). Repeating with five
+pairs gave 17.283 s and 16.360 s. Keep both runs because of shared-host variation.
+
+| Trial | R7 warm runs in seconds | R8 warm runs in seconds |
+| --- | --- | --- |
+| First | 23.759 / 16.765 / 15.896 | 17.800 / 18.444 / 14.838 |
+| Repeat | 18.623 / 18.822 / 15.326 / 17.283 / 16.388 | 15.905 / 16.751 / 15.080 / 16.626 / 16.360 |
+
+The eight-run medians were 17.024 s and 16.493 s. Median warm peak RSS changed
+from 240.1 to 253.1 MiB. Database size rose from 72,364,032 to 75,051,008
+bytes. All default outputs on the main input and its unused-root variant
+still match R3 with 975 findings. The real change took 20.174 s on R7
+and 16.363 s on R8, a single comparison. These samples do not establish
+a general speedup. One separate pair of warm CPU profiles attributed
+578 of 3,530 and 196 of 3,038 samples to descriptions and the three
+associated rules. The static checker alone accounted for 676 R8 samples.

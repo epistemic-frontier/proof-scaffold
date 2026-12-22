@@ -29,10 +29,15 @@ at least one `--review-target`. Any target also requests RV008.
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
 review and stores local statement blocks, frame projections, compressed slot
-counts and summaries of direct MM providers. Treat the directory as sensitive
+counts, calls, description syntax, name lookups and summaries of direct MM
+providers. Treat the directory as sensitive
 source material. It can contain proof tokens, descriptions, paths, formulas
 and labels. Use only a directory you control. Add
 `--review-cache-stats` to send counters to stderr without changing JSON stdout.
+For RV001 through RV003, inspect `texts_scanned` and `texts_reused` for distinct
+descriptions. RV003 also reports `targets_checked` and `targets_reused` for
+distinct references, including missing names. A moved or repeated reference
+can change the report even when these counters show full reuse.
 Omit the cache option for an independent run. Cache files are disposable.
 
 Full review automatically inherits version 1 `skfd-lint.toml` declarations from

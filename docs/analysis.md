@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R7
+# Shared Metamath analysis · R8
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -44,6 +44,24 @@ builder execution, knowledge database build, or proof verification is required
 for the source path. The existing linker, verifier and knowledge index provide
 independent comparisons for the shared semantics.
 
+### Reading description syntax
+
+`skfd.analysis.descriptions.markup(q)` needs `Fact.DESCRIPTIONS` and returns
+an immutable index by local assertion label. Each value pairs a base line
+with the first word, the last unmatched opening backtick offset (or `None`)
+and every raw tilde occurrence outside math. Add the base to each offset to
+recover the source line. Offset zero is valid. The target may be empty or
+unsuitable for lookup. Rules still decide whether the description and
+spelling qualify. `q.description(label)` keeps returning absolute token lines.
+
+`skfd.analysis.descriptions.absent_names(q, targets)` needs `Fact.NAMES`.
+Supply a frozenset of spellings after include expansion. The result is the
+subset for which `q.has_assertion` is false. Preserve the original occurrences
+for reporting. Imported ownership, proof-time visibility and ambiguity are
+separate queries. Backends with only the original R3 protocol work through
+both helpers. Native snapshots construct the syntax index on first use and
+share it across RV001, RV002 and RV003. The CLI can release it after the last
+reader. Skipped rules never turn unavailable data into negative evidence.
 
 ## Use a snapshot and develop a rule
 
@@ -72,8 +90,9 @@ This example assumes a self-contained entry with a theorem named `result`.
 Supply `root`, `imports` and `pins` explicitly for installed direct providers.
 `analyze` accepts source input. Use the project-aware CLI for static diagnostics.
 A client planning several runs can request the union of their fact sets.
-`Plan.run` never reads a path or repeats a parse. Monolithic or included source
-is scanned once for static checks and collection. Each direct provider summary
+`Plan.run` never reopens the source or repeats the Metamath parse. With an
+explicit cache it may read and write derived facts in the cache directory.
+Static checks and collection share a statement stream. Each direct provider summary
 is built at most once per CLI invocation. The reverse graph is lazy. Proof bodies
 and verifier stacks are discarded. Persistent storage is opt-in.
 
@@ -220,6 +239,34 @@ An unavailable call relation never exposes a partial index. A released
 relation drops both orientations together. Queries for up to 128 labels
 use the indexed pages when present. Dense queries still scan the forward
 rows. Reachability is computed on demand for the current goals.
+
+### Interpreting description statistics
+
+```sh
+skfd lint --review-rule RV001 --review-rule RV002 --review-rule RV003 \
+  --review-cache "$HOME/.cache/skfd-review" --review-cache-stats --json main.mm
+```
+
+With explicit caching, a description plan without frames can reuse lexical
+blocks for entries of at least 16 KiB. Its block keys differ from those with
+projection data. No frame or call graph is required for the three rules.
+
+| Counter | Unit |
+| --- | --- |
+| `texts_scanned`, `texts_reused` | Distinct normalized texts parsed or restored per index. |
+| `descriptions_shared` | Additional assertions sharing one of those texts, including empty comments. |
+| `targets_checked`, `targets_reused` | Distinct spellings checked or retained per batch, whether found or absent. |
+| `doc_writes`, `doc_evictions` | Database records for syntax buckets and entry membership, counted together. |
+
+Identical texts can move across labels, entries or lines. The index stores
+relative lines. Name reuse is scoped to the last batch at an entry and
+validated against the current visible assertion domain. A complete ordered
+sequence of single-file block keys can certify the local part. Direct exports
+are always compared independently. A multi-file entry, a reader fallback or
+a changed sequence triggers local domain reconstruction. New queries and
+membership changes are resolved even if their readers did not move.
+Full reuse still reads source, visits occurrences and emits current findings.
+The value budget of `docs_v1` is 16 MiB, with a 2 MiB limit per record.
 
 ## Evolution
 

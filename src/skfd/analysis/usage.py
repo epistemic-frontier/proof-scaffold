@@ -115,7 +115,7 @@ class CallGraph:
         self._directory = (
             b"D" + sha256(b"skfd.directory.1\0" + os.fsencode(entry)).digest()
         )
-        self._old = session.read_block(self._directory, graph=True)
+        self._old = session.read_block(self._directory, table="graph_v1")
         self._index: dict[str, bytes] = {}
         if self._old is not None:
             for group in json.loads(self._old):
@@ -128,7 +128,7 @@ class CallGraph:
         self._previous.clear()
         self._prior = None
         self._key = key
-        raw = self.session.read_block(self._key, graph=True)
+        raw = self.session.read_block(self._key, table="graph_v1")
         if raw is None:
             return
         end = 4 + int.from_bytes(raw[:4], "big")
@@ -196,7 +196,7 @@ class CallGraph:
             page = transpose(self._rows)
             self.session.stats.graph_built += 1
             self.session.write_block(
-                _page_key(page.callers), _encode(page, self._rows), graph=True
+                _page_key(page.callers), _encode(page, self._rows), table="graph_v1"
             )
         self._pages.append(page)
         self._rows.clear()
@@ -207,5 +207,5 @@ class CallGraph:
             [page.callers for page in self._pages], separators=(",", ":")
         ).encode()
         if directory != self._old:
-            self.session.write_block(self._directory, directory, graph=True)
+            self.session.write_block(self._directory, directory, table="graph_v1")
         return tuple(self._pages)

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from skfd.analysis import Fact, Site, Words, callers_for
+from skfd.analysis import Fact, Site, callers_for
+from skfd.analysis.descriptions import absent_names, markup
 from skfd.analysis.setmm import split_outer
 from skfd.proof.slice import Contract, Formula
 
@@ -14,56 +15,46 @@ _LABEL = re.compile(r"[A-Za-z0-9_.-]+")
 _HEADERS = ("####", "#*#*", "=-=-", "-.-.")
 
 
-def _description(words: Words) -> bool:
-    return (
-        bool(words)
-        and words[0][1] not in ("$j", "$t")
-        and not words[0][1].startswith(_HEADERS)
-    )
+def _description(first: str) -> bool:
+    return bool(first) and first not in ("$j", "$t") and not first.startswith(_HEADERS)
 
 
 def descriptions(ctx: Context) -> None:
+    notes = markup(ctx.facts)
     for d in ctx.assertions():
-        if not _description(ctx.facts.description(d.site.label)):
+        if not _description(notes[d.site.label][1].first):
             ctx.emit(d.site, "No leading description")
 
 
 def backticks(ctx: Context) -> None:
+    notes = markup(ctx.facts)
     for d in ctx.assertions():
-        words = ctx.facts.description(d.site.label)
-        if not _description(words):
-            continue
-        opening: int | None = None
-        for line, word in words:
-            if word.count("`") % 2:
-                opening = line if opening is None else None
-        if opening is not None:
-            ctx.emit(Site(d.site.path, opening, d.site.label), "Unpaired math backtick")
+        start, row = notes[d.site.label]
+        if _description(row.first) and row.opening is not None:
+            ctx.emit(
+                Site(d.site.path, start + row.opening, d.site.label),
+                "Unpaired math backtick",
+            )
 
 
 def links(ctx: Context) -> None:
+    notes = markup(ctx.facts)
+    occurrences: list[tuple[Site, str]] = []
     for d in ctx.assertions():
-        words = ctx.facts.description(d.site.label)
-        if not _description(words):
+        start, row = notes[d.site.label]
+        if not _description(row.first):
             continue
-        math = False
-        for i, (line, word) in enumerate(words):
-            if word.count("`") % 2:
-                math = not math
-            if math or not word.startswith("~") or word.startswith("~~"):
-                continue
-            target = word[1:]
-            if not target and i + 1 < len(words):
-                target = words[i + 1][1]
-            site = Site(d.site.path, line, d.site.label)
-            if not target:
-                ctx.emit(site, "Missing ~ target")
-            elif (
-                not target.startswith("mm")
-                and _LABEL.fullmatch(target)
-                and not ctx.facts.has_assertion(target)
-            ):
-                ctx.emit(site, f"Unresolved description reference ~ {target}")
+        for line, target in row.links:
+            if not target or (not target.startswith("mm") and _LABEL.fullmatch(target)):
+                occurrences.append(
+                    (Site(d.site.path, start + line, d.site.label), target)
+                )
+    missing = absent_names(ctx.facts, frozenset(t for _, t in occurrences if t))
+    for site, target in occurrences:
+        if not target:
+            ctx.emit(site, "Missing ~ target")
+        elif target in missing:
+            ctx.emit(site, f"Unresolved description reference ~ {target}")
 
 
 def matches(ctx: Context) -> None:

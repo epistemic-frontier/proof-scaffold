@@ -105,9 +105,15 @@ class BlockReader:
         self.source = source
         self.session = session
         self.describe = Fact.DESCRIPTIONS not in source.missing
+        # Only a complete traversal can certify unchanged local names.
+        self.revision = sha256()
+        self.complete = True
+        self.project_frames = Fact.FRAMES not in source.missing
         self.owners = Fact.OWNERS not in source.missing
         # Populate independent per-assertion evidence even on an R5 upgrade.
         self.salt = b"skfd.mm.block.3" + bytes((self.describe, self.owners))
+        if not self.project_frames:
+            self.salt += b".lex"
         self.projections: Projections | None = None
 
     def _parse(self, path: Path, raw: bytes) -> tuple[list[_Event], list[str]]:
@@ -135,9 +141,9 @@ class BlockReader:
             ):
                 # Keep negative lookups too. A currently unbound symbol
                 # might acquire a floating hypothesis on a later run.
-                if op in ("$a", "$p"):
+                if self.project_frames and op in ("$a", "$p"):
                     reads.update(body[: body.index("$=")] if "$=" in body else body)
-                elif op == "$e":
+                elif self.project_frames and op == "$e":
                     reads.update(body)
                 events.append((line, label, op, " ".join(body), *note))
                 note = (0, "")
@@ -145,6 +151,7 @@ class BlockReader:
 
     def _block(self, path: Path, raw: bytes, offset: int) -> Iterator[Statement]:
         key = sha256(self.salt + raw).digest()
+        self.revision.update(key)
         stats = self.session.stats
         packed = self.session.read_block(key)
         events: list[_Event]
@@ -164,8 +171,10 @@ class BlockReader:
         # Expand it live and resume projection reuse at the next boundary.
         current = None
         projections = None
-        if any(e[2] in ("$a", "$p") for e in events) and not any(
-            e[2] == "$[" for e in events
+        if (
+            self.project_frames
+            and any(e[2] in ("$a", "$p") for e in events)
+            and not any(e[2] == "$[" for e in events)
         ):
             current, incoming = self.source.frames.entry(reads)
             if packed is not None and current != scope:
@@ -196,6 +205,7 @@ class BlockReader:
         describe = self.source._note if self.describe else None
         comment = self.source.boxes.comment if self.owners else None
         if path.stat().st_size < _MIN or self.session.db is None:
+            self.complete = False
             yield from read_statements(path, describe=describe, on_comment=comment)
             return
         with path.open("rb") as stream:
@@ -212,6 +222,7 @@ class BlockReader:
                             raw.count(b"\n") + raw.count(b"\r") - raw.count(b"\r\n")
                         )
                         continue
+                self.complete = False
                 self.session.stats.block_fallbacks += 1
                 stream.seek(position)
                 with io.TextIOWrapper(stream, encoding="utf-8") as rest:

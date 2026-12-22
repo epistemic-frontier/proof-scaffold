@@ -1,3 +1,5 @@
+#[cfg(all(feature = "frontend", any(test, feature = "python")))]
+pub(crate) mod projection;
 pub(crate) mod resident;
 use crate::lexer::{Lexer, Note};
 use crate::{Contract, Declaration, Hypothesis, Issue, Proof, Row, Snapshot, Symbol};
@@ -124,7 +126,7 @@ impl State<'_> {
     }
 }
 
-fn label(w: &str) -> bool {
+pub(crate) fn label(w: &str) -> bool {
     !w.is_empty()
         && w.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))

@@ -56,7 +56,7 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    fn section(&mut self, note: Note<'_>) {
+    pub(crate) fn section(&mut self, note: Note<'_>) {
         let mut words = note.text.split_whitespace();
         let Some(first) = words.next() else { return };
         if first.starts_with("#*#*")

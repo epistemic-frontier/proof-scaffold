@@ -1,4 +1,6 @@
 //! Local review with independent full and single-writer resident requests.
+#[cfg(feature = "frontend")]
+pub mod frontend;
 mod lexer;
 mod rows;
 use rows::Rows;
@@ -262,6 +264,8 @@ mod binding {
     #[pymodule]
     fn skfd_analysis_baseline(m: &Bound<'_, PyModule>) -> PyResult<()> {
         register_review(m)?;
+        #[cfg(feature = "frontend")]
+        crate::frontend::bridge::register(m)?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

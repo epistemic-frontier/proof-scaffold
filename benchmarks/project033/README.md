@@ -1973,3 +1973,66 @@ plus 8 resident requests against fresh native reports and the existing
 R19 checks. The description edit uses the finding count and fresh report
 as controls. Run outside timing loops. These tests check projections and
 local decisions. They cannot issue a release acceptance record.
+
+
+## R22 MM front end and shared input
+
+[Engineering record](../../projects/033-mm-frontend.en.md) · [中文](../../projects/033-mm-frontend.zh.md)
+
+The private wheel enables both `frontend` and `python`. Neither
+the published review registration nor the CLI selects this path.
+Start in the repository root in an isolated environment with the core
+package, pytest and Maturin. The Rust tests need only the locked crate
+and Rust toolchain. The strict worker tests below also need Linux with
+memfd seals, the matching native package (0.3.0 here) and metamath-knife.
+
+```sh
+bench="$PWD/benchmarks/project033"
+manifest="$bench/native/Cargo.toml"
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target" PYTHONHASHSEED=7
+cargo test --release --locked --manifest-path "$manifest" --features frontend
+maturin build --release --locked --manifest-path "$manifest" \
+    -i "$(command -v python)" --features frontend,python --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline*.whl "$out/module"
+export PYTHONPATH="$out/module${PYTHONPATH:+:$PYTHONPATH}"
+export METAMATH_KNIFE="$(command -v metamath-knife)"
+export SKFD_RPN_EXPERIMENT="$(python -c 'import proof_scaffold_native.skfd_rpn_experiment as r; print(r.__file__)')"
+export SKFD_R22_STRICT=1
+unset SKFD_PATH
+python -m pytest -q -o addopts= tests/feature/test_mm_frontend.py
+python -m benchmarks.project033.mm_frontend.workers
+```
+
+The worker exercise replays local [recorded responses](../../examples/agent_team).
+It launches four Python processes with explicit descriptor lists. They use
+the sealed source image and Project 030's checked proof seeds. The single
+coordinator integrates the three replies in manifest order and independently
+verifies the resulting artifact. No model calls or credentials are involved.
+Without `SKFD_R22_STRICT` the tests skip missing optional tools. The shared
+mapping experiments are Linux-only.
+
+Use the same pinned `corpus` directory as R21. The first command validates
+the inputs and compares every event and raw token site with an independent
+Python projection, including the generated nine-file closure. The second
+uses the single-file downstream consumer. The last two commands are separate
+experiments. Use an available logical CPU in place of 3 as needed.
+
+```sh
+python "$bench/frontend_bench.py" "$corpus"
+python "$bench/frontend_bench.py" "$corpus" --project
+taskset -c 3 python "$bench/frontend_bench.py" "$corpus" --time
+for run in 1 2 3; do
+    python -m benchmarks.project033.mm_frontend.workers --memory "$corpus/set.mm"
+done
+```
+
+The timing control alternates Rust-first and Python-first pairs in the
+order R/P, P/R, P/R, R/P. It checks counts on every request. Both readers
+load files and scan through comments, with no retained audit trace.
+The memory control checks the single-file directory and each line,
+label and opcode, drops the publisher mapping, then measures only the
+workers' source mappings in `/proc/self/smaps`. The private control dirties
+one byte per page without changing its value. Compare the output plan
+digest with the first command and keep page accounting separate from
+process RSS, proof state, cold startup and the verification workflow.

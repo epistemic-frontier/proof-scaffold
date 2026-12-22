@@ -2,7 +2,7 @@
 
 [中文](019-semantic-kernel.zh.md) · [Terminology 000](000-terminology.en.md) · [Foundation scope 010](010-foundation-scope.md) · [Proof API 013](013-proof-api-for-verification-construction-search-and-exchange.en.md) · [Review principles 018](018-deterministic-review.en.md) · [R21 evidence](../projects/033-semantic-kernel.en.md)
 
-23 December 2026 · v0.3.x · R21 draft for review. These requirements guide differential tests and migration. Type names describe logical values. Storage, cache encoding and the PyO3 API can evolve separately. See the engineering record for current behavior and gaps.
+23 December 2026 · v0.3.x · R21–R22 draft for review. These requirements guide differential tests and migration. Type names describe logical values. Storage, cache encoding and the PyO3 API can evolve separately. See the engineering record for current behavior and gaps.
 
 **Define the order of mandatory hypotheses once per assertion.** Linking uses that order to identify compressed slots, review compares interfaces and checking consumes operands. Each needs a different context and has different authority. The common input is an ordered statement with scope and provenance.
 
@@ -64,6 +64,12 @@ For a valid snapshot distinguish an unrequested relation, an unavailable relatio
 | Release | Same delivered bytes and independent verifier and policy evidence under Project 030 |
 
 Snapshots can share immutable data. A single writer validates before handoff. Cancelled and stale requests cannot publish. An old index identifies candidates. Reuse requires full content and semantic read guards. Recompute if these cannot be established. Compare fresh, first edit, undo and sustained edits against corresponding new results. Matching native rows, public contracts or diagnostics alone cannot authorize reuse of a check.
+
+### Sessions and read-only inputs across processes
+
+A workspace may own distinct target sessions. Share immutable source and sites by input revision. Bind proof checkpoints to artifact, execution environment and proof. Address contiguous sections by bounded offsets across processes. Check image version, expected identity and section bounds before use. Each reader owns a valid mapping. Publishing a revision must preserve pages in use. Mapping lifetime and commit eligibility are independent.
+
+Workers keep edits and checking state private. One coordinator owns the writable workspace. It checks task and response bindings, target version and attempt revision, then rechecks cycles and policy against the current graph. Local acceptance applies to the examined context. One target's commit may affect another target's eligibility. A lock within one process cannot serialize other processes. See [R22](../projects/033-mm-frontend.en.md) for a layout and controls.
 
 ## 5. Rust, Python and independent acceptance
 

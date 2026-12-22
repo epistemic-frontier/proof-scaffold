@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R21
+# Shared Metamath analysis · R22
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [R18 Rust baseline](../projects/033-native-baseline.en.md) · [R19 resident blocks](../projects/033-resident-blocks.en.md) · [R20 memory](../projects/033-memory-layout.en.md) · [R21 semantics](../projects/033-semantic-kernel.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [R18 Rust baseline](../projects/033-native-baseline.en.md) · [R19 resident blocks](../projects/033-resident-blocks.en.md) · [R20 memory](../projects/033-memory-layout.en.md) · [R21 semantics](../projects/033-semantic-kernel.en.md) · [R22 MM front end](../projects/033-mm-frontend.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -47,6 +47,14 @@ distinguish written references from executed calls and public assertion
 frames from the full context of a local check. Unit order must be established
 before resolving compressed slots. The prototype lives under benchmarks.
 The Rust review snapshot still lacks the complete input for linking.
+
+R22 adds a [private MM reader](../benchmarks/project033/README.md#r22-mm-front-end-and-shared-input).
+Python pins authorized inputs. Rust produces ordered events with raw byte spans.
+A Linux experiment shares one read-only source image across independent workers.
+Project 030 proof checkpoints keep their own environment and proof bindings.
+A coordinator checks packet freshness, session revisions and graph changes
+before integrating edits. The public native review entry points above retain
+their single-file limits.
 
 ## Facts and identity
 

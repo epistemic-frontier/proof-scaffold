@@ -8,8 +8,8 @@ authors:
   given-names: Mingli
   orcid: https://orcid.org/0000-0002-6202-5671
 repository-code: https://github.com/epistemic-frontier/proof-scaffold
-version: "0.3.0"
-commit: 342739c51f8aa4b603fb14473857f78f84ef3318
-date-released: '2026-12-22'
+version: "0.3.1"
+commit: d4f76570eedcb0c8b1025de8888b74eb54f2bb68
+date-released: '2026-12-23'
 license: GPL-2.0-only
-url: https://pypi.org/project/proof-scaffold/0.3.0/
+url: https://pypi.org/project/proof-scaffold/0.3.1/

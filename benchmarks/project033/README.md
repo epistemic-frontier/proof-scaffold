@@ -198,3 +198,84 @@ source files retained 252 findings. These external sources are not required
 for the public database replay.
 
 R4 wheel SHA-256 `1eae96a95a3e2fd0f818cd8f04dc7e394591f9639e66f1bcab25fb1d9a291cb1`.
+
+## R5 statement block controls · 22 December 2026
+
+[Design](../../projects/033-statement-blocks.en.md) · [中文](../../projects/033-statement-blocks.zh.md) · [Counter definitions](../../docs/analysis.md)
+
+Use the same three complete inputs and a separate R4 installation. The current
+environment runs R5. Keep the supplied files outside the repository.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_blocks.py \
+  tests/feature/test_analysis_cache.py tests/golden/test_project033_review.py
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r4-python /env/r4/bin/python --warm-pairs 3
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r4-python /env/r4/bin/python
+uv run --frozen python benchmarks/project033/scope_probe.py /data/set.mm \
+  --r4-python /env/r4/bin/python
+```
+
+The paired mode of [replay.py](replay.py) measures one uncached R5 run,
+fills separate empty caches in R4 then R5 order, then alternates process
+order for the warm pairs. Each run checks the pinned R3 output digest.
+Compare stdout before path substitution at each state of the same entry.
+Use Linux, CPython 3.12.16, fresh processes, shared CPUs and the same
+`wait4` protocol as R4 above. All nine reports for the main input agreed.
+Each contained 975 findings. The SHA-256 of the experimental
+`0.2.1+review.5` wheel was
+`083ff38c593fdb4983f2117c1cc68cf4415bd5f3a2a199ca6a2ce1def3ff89c6`.
+
+| Mode | Wall time (s) | Median or only sample (s) | Peak RSS, median or only sample (MiB) | Cache (MiB) |
+| --- | --- | ---: | ---: | ---: |
+| R5 uncached | 22.869 | 22.869 | 204.5 | 0 |
+| R4 cold | 30.300 | 30.300 | 213.4 | 21.4 |
+| R5 cold | 32.628 | 32.628 | 214.4 | 43.1 |
+| R4 warm | 19.096 / 19.545 / 19.907 | 19.545 | 213.1 | 21.4 |
+| R5 warm | 15.914 / 15.910 / 15.343 | 15.910 | 217.7 | 43.1 |
+
+R5 restored 943 blocks, 51,708 frame projections and 48,618 compressed
+proof counts on every warm run, with no writes or fallbacks. The median
+wall time fell 18.6% relative to warm R4. Initial population took longer
+and storage rose from 22,405,120 to 45,191,168 bytes. These are shared-host
+observations. The default remains uncached.
+
+### Propagation controls
+
+[scope_probe.py](scope_probe.py) modifies a temporary copy and compares
+every contract in declaration order against uncached R4. It includes line,
+label, kind, conclusion, interleaved named hypotheses and sorted disjoint
+pairs. It compares the restored state to the original baseline. It selects
+`FRAMES` alone. The CLI report is a separate control.
+
+On line 104002 the edit adds `A` to `$d c f g h k n t u v w x y z B $.`.
+One lexical miss and two scope misses led to 85 fresh projections and
+51,623 reused projections. Exactly 30 contracts gained mandatory disjoint
+pairs, including `cantnfs`. Both versions still gave the same 975 findings.
+On undo, all 943 lexical blocks hit but two scope misses forced 62 fresh
+projections. All contracts returned to their original values. A counter
+of lexical hits alone would miss this case.
+
+The last control inserts an unused variable and `$f` on the same line as
+`wph` near the root. It changes no contract. The one new lexical block and
+942 incoming scope misses still force all 51,708 projections. This measures
+the conservative limit of the current key. Any narrower key would need to
+account for a newly available floating hypothesis, stack positions that
+move and variables introduced by essential hypotheses.
+
+In the separate #5436 experiment the after version reused 904 of 913 blocks
+and 49,728 of 50,681 projections. Nine lexical misses forced 953 fresh
+projections with zero additional scope misses. Both versions decoded four
+new slot histograms and dropped the expected RV005 on `f1resrcmplf1dlem`.
+R4 took 16.480 s and R5 16.264 s. A single pair this close does not establish
+a speed advantage. Even with full lexical and frame reuse, static checks,
+binding, graph construction and rule evaluation still run.
+
+The complete two-target report for `amgmlemALT` and `amgmlem` also matched
+the R3 and R4 control, including all 1,539,708 caller and callee pairs.
+The four historical extension workloads matched the saved reports. The
+256-file case reused 1,600 of 2,302 projections on the second pass, with
+all 163 eligible blocks hitting. Short files and blocks with includes
+preserve the ordinary projection path. These observations concern review
+and provide no proof verdict.

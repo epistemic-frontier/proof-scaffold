@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence, Set
 from contextlib import nullcontext
 from dataclasses import dataclass, field
+from hashlib import sha256
 from pathlib import Path
 from types import MappingProxyType
 
@@ -15,7 +17,8 @@ from skfd.interop.store import Manifest, locate
 from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
-from .cache import AnalysisCache, _Slots
+from .blocks import BlockReader, Projections, compact_note
+from .cache import AnalysisCache, _Session
 from .facts import Declaration, Fact, Origin, References, Site, requirements
 from .providers import Library as Library
 from .providers import ProviderCache
@@ -38,8 +41,12 @@ class _Boxes:
         self.labels: dict[str, Origin] = {}
         self.constants: dict[str, Origin] = {}
 
+    @staticmethod
+    def is_marker(words: Comment) -> bool:
+        return bool(words) and (words[0][1].startswith("#*#*") or words[0][1] == "(End")
+
     def comment(self, words: Comment) -> None:
-        if not words:
+        if not self.is_marker(words):
             return
         first = words[0][1]
         if (
@@ -72,16 +79,27 @@ class _Frames:
         self.labels = {h.label for h in ambient}
         self._floating: dict[str, list[tuple[int, Hypothesis]]] = defaultdict(list)
         self._essential: list[tuple[int, Hypothesis]] = []
-        self._serial = 0
+        self._active: list[Hypothesis] = []
         for hyp in ambient:
             self._index(hyp)
         self._symbols: dict[str, str] = {}
         self._disjoint: dict[frozenset[Pair], frozenset[Pair]] = {}
 
     def _index(self, hyp: Hypothesis) -> None:
-        self._serial += 1
         rows = self._essential if hyp.kind == "$e" else self._floating[hyp.formula[1]]
-        rows.append((self._serial, hyp))
+        rows.append((len(self._active), hyp))
+        self._active.append(hyp)
+
+    def signature(self) -> str:
+        """Only the ordered active frame inputs matter, including scope nesting."""
+        scopes = [
+            [
+                [(h.kind, h.label, h.formula) for h in scope.hypotheses],
+                [sorted(g) for g in scope.groups],
+            ]
+            for scope in self.scopes
+        ]
+        return sha256(json.dumps(scopes, separators=(",", ":")).encode()).hexdigest()
 
     def formula(self, body: list[str]) -> Formula:
         # Entries contain millions of occurrences of a small vocabulary.
@@ -95,6 +113,7 @@ class _Frames:
             self.scopes.append(_Scope())
         elif op == "$}" and len(self.scopes) > 1:
             for h in reversed(self.scopes.pop().hypotheses):
+                self._active.pop()
                 self.labels.discard(h.label)
                 if h.kind == "$e":
                     self._essential.pop()
@@ -111,7 +130,12 @@ class _Frames:
             scope.hypotheses.append(hyp)
             self._index(hyp)
 
-    def frame(self, expr: Formula) -> Contract:
+    def frame(self, expr: Formula, projections: Projections | None = None) -> Contract:
+        if projections is not None and projections.previous is not None:
+            positions, stored = next(projections.previous)
+            hypotheses = tuple(self._active[i] for i in positions)
+            pairs = frozenset((x, y) for x, y in stored)
+            return Contract(hypotheses, expr, self._disjoint.setdefault(pairs, pairs))
         # Ignore only $f rows whose variables occur nowhere in the assertion
         # or its $e premises. Preserve interleaving and repeated declarations.
         symbols = set(expr)
@@ -129,6 +153,10 @@ class _Frames:
             frozenset(),
             groups=(group for scope in self.scopes for group in scope.groups),
         )
+        if projections is not None:
+            projections.rows.append(
+                ([i for i, _ in candidates], sorted(frame.disjoint))
+            )
         pairs = self._disjoint.setdefault(frame.disjoint, frame.disjoint)
         if pairs is frame.disjoint:
             return frame
@@ -217,6 +245,7 @@ class Source:
     ) -> None:
         self.entry = entry
         self.cache = cache
+        self._blocks: BlockReader | None = None
         self.retain = requirements(requested) if retain is None else frozenset(retain)
         self.imports = {n: p.manifest.sha256 for n, p in providers.items()}
         self.missing = {
@@ -268,19 +297,7 @@ class Source:
         self._complete = False
 
     def _note(self, path: Path, line: int, label: str, op: str, words: Comment) -> None:
-        # Newlines cannot occur inside lexer tokens. Retain relative line
-        # distances (including blank lines) in a single string per comment.
-        if not words:
-            self.notes[label] = (0, "")
-            return
-        start, first = words[0]
-        text = [first]
-        previous = start
-        for number, word in words[1:]:
-            text.append(" " if number == previous else "\n" * (number - previous))
-            text.append(word)
-            previous = number
-        self.notes[label] = (start, "".join(text))
+        self.notes[label] = compact_note(words)
 
     def statements(
         self, graph: IncludeGraph
@@ -288,9 +305,13 @@ class Source:
         if self._started:
             raise RuntimeError("A source collector can be consumed only once")
         self._started = True
-        cache = self.cache if Fact.CALLS not in self.missing else None
+        cache = self.cache if Fact.FRAMES not in self.missing else None
         with cache.session() if cache else nullcontext() as decoder:
-            yield from self._collect(graph, decoder)
+            self._blocks = BlockReader(self, decoder) if decoder else None
+            try:
+                yield from self._collect(graph, decoder)
+            finally:
+                self._blocks = None
         self.first.clear()
         self.indexes.clear()
         self._import_names.clear()
@@ -304,13 +325,14 @@ class Source:
         self.release(ALL - self.retain)
 
     def _collect(
-        self, graph: IncludeGraph, decoder: _Slots | None
+        self, graph: IncludeGraph, decoder: _Session | None
     ) -> Iterator[tuple[Path, int, str, str, list[str]]]:
         for path, line, label, op, body in iter_statements(
             self.entry,
             graph,
             describe=self._note if Fact.DESCRIPTIONS not in self.missing else None,
             on_comment=self.boxes.comment if Fact.OWNERS not in self.missing else None,
+            reader=self._blocks,
         ):
             if Fact.FRAMES not in self.missing:
                 self.frames.update(label, op, body)
@@ -322,7 +344,7 @@ class Source:
             yield path, line, label, op, body
 
     def _declare(
-        self, site: Site, op: str, body: list[str], decoder: _Slots | None
+        self, site: Site, op: str, body: list[str], decoder: _Session | None
     ) -> None:
         label = site.label
         split = body.index("$=") if op == "$p" and "$=" in body else len(body)
@@ -330,7 +352,15 @@ class Source:
         self.declarations[label] = Declaration(site, op, expr)
         if op == "$e":
             return
-        frame = self.frames.frame(expr) if Fact.FRAMES not in self.missing else None
+        frame = None
+        if Fact.FRAMES not in self.missing:
+            projections = self._blocks.projections if self._blocks else None
+            frame = self.frames.frame(expr, projections)
+            if decoder:
+                if projections and projections.previous is not None:
+                    decoder.stats.frames_reused += 1
+                else:
+                    decoder.stats.frames_built += 1
         if frame is not None and Fact.FRAMES in self.retain:
             self.contracts[label] = frame
         if op != "$p":

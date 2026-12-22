@@ -22,9 +22,14 @@ R3 = {
 
 
 def measure(
-    python: Path, entry: Path, phase: str, sequence: int, cached: bool
+    python: Path,
+    entry: Path,
+    phase: str,
+    sequence: int,
+    cached: bool,
+    cache_name: str = "cache",
 ) -> bytes:
-    cache = entry.parent / "cache"
+    cache = entry.parent / cache_name
     flags = ["--review-cache", str(cache), "--review-cache-stats"] if cached else []
     cmd = [
         str(python),
@@ -82,25 +87,58 @@ def measure(
     return stdout
 
 
+def paired(entry: Path, r4: Path, pairs: int, after: Path | None) -> None:
+    """Independent caches, same entry path, alternating warm process order."""
+    versions = [("r4", r4.absolute()), ("r5", Path(sys.executable))]
+    original: bytes | None = measure(
+        Path(sys.executable), entry, "r5-uncached", 1, False
+    )
+    for i in range(pairs + 1 + int(after is not None)):
+        if i > pairs:
+            assert after is not None
+            shutil.copyfile(after, entry)
+            original = None
+            phase = "edit"
+        else:
+            phase = "cold" if i == 0 else "warm"
+        for name, python in versions:
+            out = measure(python, entry, f"{name}-{phase}", i, True, f"cache-{name}")
+            if original is not None and out != original:
+                raise SystemExit(f"{name}-{phase} differs at the same path")
+            original = out
+        versions.reverse()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
     parser.add_argument(
         "--after", type=Path, help="Replace the same entry after warming"
     )
-    parser.add_argument(
+    baselines = parser.add_mutually_exclusive_group()
+    baselines.add_argument(
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
+    baselines.add_argument(
+        "--r4-python", type=Path, help="Pair cached R4 with R5 in separate directories"
+    )
+    parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
-    if not sys.platform.startswith("linux") or args.runs < 1:
+    if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
+    if args.r4_python and args.runs != 1:
+        parser.error("Use --warm-pairs to repeat the R4 comparison")
     for path in (args.database, args.after):
         if path and sha256(path.read_bytes()).hexdigest() not in R3:
             parser.error(f"Unknown database digest for {path}")
     for seq in range(1, args.runs + 1):
         with tempfile.TemporaryDirectory() as tmp:
             entry = Path(tmp).resolve() / "set.mm"
+            if args.r4_python:
+                shutil.copyfile(args.database, entry)
+                paired(entry, args.r4_python, args.warm_pairs, args.after)
+                return
             for phase, path in (("initial", args.database), ("edit", args.after)):
                 if not path:
                     continue

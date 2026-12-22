@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R4
+# Shared Metamath analysis · R5
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -144,13 +144,35 @@ inserts, `evictions` counts rows removed at commit, and `errors` counts cache
 problems. `provider_hits` and `provider_misses` concern direct MM summaries.
 For an independent run omit the cache flag or Python argument.
 
-Use a private directory **outside** source and installed packages. Provider
-summaries contain labels, formulas and paths. Integrity checks detect accidental
+Use a private directory **outside** source and installed packages. Treat
+the cache as source material. Alongside provider summaries with paths and
+labels, it can store local formulas, descriptions and complete proof tokens.
+Integrity checks detect accidental
 damage. Anyone able to replace these files could fabricate evidence. Delete a
 damaged cache or use another directory. Unavailable storage falls back to fresh
 analysis. The static checker, package resolver and selected rules still run on
 every entry. The verifier never uses these caches. See the [invalidation
 table](../projects/033-analysis-cache.en.md) and [replay instructions](../benchmarks/project033/README.md).
+
+### Interpreting statement block statistics
+
+R5 reuses local blocks on the same opt-in path when the plan requires
+`Fact.FRAMES`. The regular reader handles files under 16 KiB. All local
+files are read on each run. Lexing and contract projection can be skipped
+independently. Process the entire expanded statement stream in order, including
+the effects of changed declarations on later names, links, matches and calls.
+
+| Counter | Unit |
+| --- | --- |
+| `block_hits`, `block_misses` | Exact lexical keys found and missing. Relative lines are relocated at the current path. |
+| `scope_misses` | Lexical hits whose incoming frame stack has changed. Recompute projections until the next boundary with a matching stack. |
+| `frames_reused`, `frames_built` | Assertions restored from ordinals and disjoint pairs, or projected from active hypotheses. Includes and short files may require fresh projections. |
+| `block_writes`, `block_evictions` | Successful inserts or replacements, and rows evicted at commit. A rolled-back insert still counts as a write. |
+| `block_fallbacks` | File tails handed to the streaming reader after an uncertain cut or unsuccessful trial parse. |
+
+The counters are operational observations. A lexical hit with a scope miss
+contributes to **both** counts. A newly projected contract may equal the old
+one. A rule finding may stay unchanged even if its input contracts changed.
 
 ## Evolution
 

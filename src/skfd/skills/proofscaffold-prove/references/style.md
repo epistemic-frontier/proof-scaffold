@@ -28,8 +28,10 @@ at least one `--review-target`. Any target also requests RV008.
 
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
-review and stores compressed slot counts and summaries of direct MM providers.
-The summaries can contain source paths, formulas and labels. Add
+review and stores local statement blocks, frame projections, compressed slot
+counts and summaries of direct MM providers. Treat the directory as sensitive
+source material. It can contain proof tokens, descriptions, paths, formulas
+and labels. Use only a directory you control. Add
 `--review-cache-stats` to send counters to stderr without changing JSON stdout.
 Omit the cache option for an independent run. Cache files are disposable.
 

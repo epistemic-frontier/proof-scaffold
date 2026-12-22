@@ -1,6 +1,6 @@
 # Project 033 · R15 choosing how to look up proof readers
 
-[中文](033-reader-choice.zh.md) · [R14](033-index-projection.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r15-reader-choice)
+[中文](033-reader-choice.zh.md) · [R14](033-index-projection.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r15-reader-choice) · [R16 Joint queries](033-joint-queries.en.md)
 
 22 December 2026. Research prototype behind `--review-cache`. The eight deterministic rules, public queries, source order of diagnostics and independent verification boundary remain unchanged.
 

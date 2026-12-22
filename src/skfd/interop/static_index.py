@@ -234,10 +234,10 @@ class ReaderIndex:
         return found if found.keys() == suspect else None
 
     def first_pair(self, names: set[str], size: int) -> bool:
-        """Let the first short pair share one token pass. Promote repeats."""
+        """Let the first pair share one token pass. Promote repeats."""
         if not names.isdisjoint(self._deferred):
             return False
-        for name in names:
+        for name in sorted(names):
             self.defer(name, size)
         return True
 

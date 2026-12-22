@@ -44,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r15":
+        if version != "r16":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -89,7 +89,7 @@ def observe(entry: Path, version: str) -> int:
                 return result
 
             stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
-        if version == "r15":
+        if version == "r16":
             from skfd.interop.static_index import ReaderIndex
 
             get = ReaderIndex._column
@@ -122,6 +122,9 @@ def main() -> int:
         "--r11-python", type=Path, help="Independently cached R11 control"
     )
     peers.add_argument(
+        "--r15-python", type=Path, help="Independently cached R15 control"
+    )
+    peers.add_argument(
         "--r14-python", type=Path, help="Independently cached R14 control"
     )
     peers.add_argument(
@@ -143,15 +146,16 @@ def main() -> int:
         help="Also remove three widely used names separately",
     )
     parser.add_argument(
-        "--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"]
+        "--observe",
+        choices=["r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "r16"],
     )
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    peer = next((f"r{i}" for i in range(8, 15) if getattr(args, f"r{i}_python")), None)
+    peer = next((f"r{i}" for i in range(8, 16) if getattr(args, f"r{i}_python")), None)
     if peer is None:
         parser.error(
-            "Specify an R8, R9, R10, R11, R12, R13 or R14 reference interpreter"
+            "Specify an R8, R9, R10, R11, R12, R13, R14 or R15 reference interpreter"
         )
     reference = Path(getattr(args, f"{peer}_python")).absolute()
     data = args.database.read_bytes()
@@ -197,7 +201,7 @@ def main() -> int:
                 reference, peer, status
             )
             report, observed, bindings, _, _, columns, stats = invoke(
-                Path(sys.executable), "r15", status
+                Path(sys.executable), "r16", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -209,7 +213,7 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer in ("r10", "r11", "r12", "r13", "r14"):
+            if peer in ("r10", "r11", "r12", "r13", "r14", "r15"):
                 assert old_bindings == bindings
             if peer != "r8":
                 assert old == observed
@@ -357,7 +361,7 @@ def main() -> int:
                         reference_read_bytes=baseline.get("static_read_bytes"),
                         reference_column_bytes=baseline.get("static_column_bytes"),
                         requested_columns=columns,
-                        r15_checks=len(observed),
+                        r16_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(

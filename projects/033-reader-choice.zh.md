@@ -1,6 +1,6 @@
 # 项目 033 · R15 跨块复用的预判与查询选择
 
-[English](033-reader-choice.en.md) · [R14](033-index-projection.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r15-reader-choice)
+[English](033-reader-choice.en.md) · [R14](033-index-projection.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r15-reader-choice) · [R16 联合查询](033-joint-queries.zh.md)
 
 2026 年 12 月 22 日。研究原型，沿用 `--review-cache`、八条确定性规则、公共查询接口、源码诊断次序和独立验证边界。
 

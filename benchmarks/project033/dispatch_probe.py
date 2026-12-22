@@ -20,7 +20,7 @@ from column_probe import sample
 from skfd.analysis import AnalysisCache, cache
 from skfd.analysis.blocks import Event
 from skfd.interop import static_blocks, static_index, static_storage
-from skfd.interop.static_blocks import StaticBlocks, _names, _select
+from skfd.interop.static_blocks import StaticBlocks, _names, _Readers, _select
 from skfd.interop.static_index import ReaderIndex, View
 
 
@@ -44,6 +44,20 @@ def immediate(
     suspect: set[str],
 ) -> dict[str, list[int]] | None:
     return index.select(view, suspect)
+
+
+def joint_immediate(
+    index: ReaderIndex,
+    view: View,
+    _key: bytes,
+    _size: int,
+    names: set[str],
+    prior: list[list[str]] | None,
+) -> _Readers:
+    # This control uses the intact corpus. Require both complete columns.
+    positions = index.select(view, names)
+    assert positions is not None and positions.keys() == names
+    return _Readers(index, None, positions, prior)
 
 
 def stats(s: cache.CacheStats) -> dict[str, int]:
@@ -148,7 +162,11 @@ def compare(
                     stack.enter_context(
                         patch.object(ReaderIndex, "first_pair", no_pairs)
                     )
-                if mode == "now":
+                if mode == "now" and hasattr(static_blocks, "_joint"):
+                    stack.enter_context(
+                        patch.object(static_blocks, "_joint", joint_immediate)
+                    )
+                elif mode == "now":
                     stack.enter_context(
                         patch.object(static_blocks, "_select", immediate)
                     )

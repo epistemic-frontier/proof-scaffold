@@ -41,11 +41,11 @@ def compare(corpus: Path, seed: Path, case: str, old: Path, root: Path) -> None:
     digest = sha256(
         check.stdout.replace(json.dumps(str(entry)).encode(), b'"set.mm"')
     ).hexdigest()
-    for version, python in (("r14", old), ("r15", current)):
+    for version, python in (("r15", old), ("r16", current)):
         trial = copytree(base, root / "cache")
         entry.write_bytes(changed)
         for step in ("first", "repeat", "undo", "again", "legacy"):
-            if step == "legacy" and version == "r14":
+            if step == "legacy" and version == "r15":
                 continue
             if step == "undo":
                 copyfile(original, entry)
@@ -83,9 +83,9 @@ if __name__ == "__main__":
     parser.add_argument("corpus", type=Path)
     parser.add_argument("seed", type=Path)
     parser.add_argument("case", choices=("main", "matched"))
-    parser.add_argument("--r14-python", type=Path, required=True)
+    parser.add_argument("--r15-python", type=Path, required=True)
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
         compare(
-            args.corpus, args.seed, args.case, args.r14_python.absolute(), Path(tmp)
+            args.corpus, args.seed, args.case, args.r15_python.absolute(), Path(tmp)
         )

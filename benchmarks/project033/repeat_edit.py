@@ -20,7 +20,7 @@ _ERRORS = {
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("r14_python", type=Path)
+    parser.add_argument("r15_python", type=Path)
     parser.add_argument("pairs", type=int)
     parser.add_argument(
         "--warm-pairs",
@@ -41,11 +41,11 @@ def main() -> None:
         help="Directory containing the pinned set.mm or #5436 before.mm and after.mm",
     )
     args = parser.parse_args()
-    baseline = args.r14_python.absolute()
+    baseline = args.r15_python.absolute()
     count = args.pairs
     if count < 1 or args.warm_pairs < 0:
         parser.error("Provide a positive pair count")
-    versions = [("r14", baseline), ("r15", Path(sys.executable))]
+    versions = [("r15", baseline), ("r16", Path(sys.executable))]
     corpus = args.corpus
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder).resolve()

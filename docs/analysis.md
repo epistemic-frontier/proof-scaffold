@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R15
+# Shared Metamath analysis · R16
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -291,14 +291,25 @@ referenced local declarations. Check the old external groups at the
 current entry and include any changed local names. A collision, unmatched
 scope exit or unknown layout requires considering all names.
 
-If a known view has fewer than 32 proofs and exactly two suspect names,
-check the walk's recent requests. When neither name has been deferred,
-test both together on the tokens already supplied by the statement
-reader. Keep their exact sites for possible guard publication. This
-short path avoids column reads on a first pair. A repeat of either
-name returns to column lookup.
+For a certified view and at least two known suspects, resolve the
+available positions and intersect all remaining names with each live
+proof header or ordinary proof in one pass. Deduplicate repeated
+occurrences within a proof. Check both scheduled and newly encountered
+references, even when one has already failed. Only successful visibility
+checks survive to the next row, and an intervening pop expires them. The
+original reference loop reports the first failing name in source order.
+All sites, including those already visible, contribute to the next guard
+when an external name replaces a former local.
 
-For other narrow requests, try in-memory and direct segment columns
+For `k` suspects on their first joint request, look up and save local
+positions only when `2 <= k <= 8` and the view contains at least `16*k`
+proofs. A complete live pass can save positions even if a current
+binding failed. A partial pass supplies no new projections or replacement
+guard. Wider and shorter requests use just the statement stream. A
+repeated pair in the same walk can promote shared columns as in R15.
+With all positions available only scheduled checks are needed.
+
+For a single name or a repeated pair, try in-memory and direct segment columns
 first. Each contains positions in an immutable segment.
 Map only the selected spans to the current order. A partial result is
 insufficient. On a miss, look for saved positions for the exact ordered
@@ -312,13 +323,12 @@ lower bands on a miss. New views can repeat rows or mix segments.
 Only a complete label match followed by projection through the current
 spans supplies evidence. This estimate requires no persisted summary.
 
-Otherwise screen each current canonical proof text for a space followed
+For a remaining single-name query, screen each canonical proof text for a space followed
 by the name. Every written proof reference has that prefix. Split just
 the candidates and test exact membership in the compressed header
 (including unused labels) or ordinary proof. Return all matching proof
 sites in order. An empty result for a suspect is inconsistent. Fall back
-to live tokens in this case, for more than two suspects, or without a
-usable view. Never infer absence from a missing column.
+to live tokens in this case or without a usable view. Never infer absence from a missing column.
 
 Only a previously certified sequence can supply local positions. A view
 of at least 32 proofs can save up to 64 matching ordinals per name,
@@ -364,7 +374,9 @@ own checks.
 | `static_column_bytes` | Value bytes read during successful column loads, including checksums and other pages considered in a successful packed search. |
 | `static_columns_packed`, `static_packs_written` | Logical names assigned to packs and physical pages submitted to the cache. The first is included in `static_columns_written`. |
 | `static_pack_reads`, `static_pack_bytes`, `static_pack_hits` | Loaded pages, their stored value bytes and exact label hits. Includes pages searched unsuccessfully. Byte counts overlap `static_column_bytes`. |
-| `static_pair_streams`, `static_pair_rows` | Short views using a first two-name token pass and the proof rows tested in those views. Each row counts once. |
+| `static_pair_streams`, `static_pair_rows` | Two-name requests requiring a joint pass and the proof rows visited, including long and partially resolved pairs. |
+| `static_joint_streams`, `static_joint_mixed` | Joint passes, including pairs, and the subset combining previously resolved positions with live tokens. Fully resolved requests add neither. |
+| `static_joint_names`, `static_joint_rows`, `static_joint_pairs` | Unresolved names, proof rows visited once per joint pass, and distinct live matches per proof. Scheduled hits do not contribute to the last count. |
 | `static_band_skips`, `static_band_wraps` | Sum of lower bands deferred at search entry and searches that returned to band zero. The first count includes bands subsequently visited on wraparound. Neither counts physical reads. |
 | `static_projection_rows`, `static_projection_candidates`, `static_projection_pairs` | Proof texts screened per name, candidates split and exact distinct (name, proof position) matches on local recovery. |
 | `static_projection_hits`, `static_projection_bytes` | Usable saved lists and value bytes read while looking them up. These bytes also count toward `static_read_bytes`. |
@@ -375,8 +387,8 @@ own checks.
 | `static_digest_pages`, `static_predicted_rows` | Successful digest page loads and exact successor matches. The latter are a subset of reused positions. |
 | `static_rows_reused`, `static_row_pairs` | Positions reused on the row path and distinct written names in them. |
 | `static_replayed_rows` | Proofs whose names are recovered from live tokens using existing syntax evidence. Includes reused positions and syntax-only hits. |
-| `static_row_pages` | Retained for comparing older versions. R12 through R15 load no forward name pages. |
-| `static_dense_scans` | Blocks switching to tokens because more than two names failed. Structural misses also use tokens without incrementing this counter. |
+| `static_row_pages` | Retained for comparing older versions. R12 through R16 load no forward name pages. |
+| `static_dense_scans` | Joint passes when more than two names are suspect. Structural misses also use tokens without incrementing this counter. |
 | `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
 | `static_writes`, `static_evictions` | Records written or evicted across the static table. |
 | `static_pack_evictions`, `static_eviction_batches` | Physical pack rows removed and nonempty static DELETE statements on commit. One statement may remove many rows. |
@@ -408,8 +420,9 @@ build, or omit caching to check a result independently. See
 [storage and projection](../projects/033-static-index.en.md),
 [recovery and eviction](../projects/033-index-recovery.en.md),
 [retention costs](../projects/033-index-retention.en.md),
-[local recovery](../projects/033-index-projection.en.md) and
-[reader choice](../projects/033-reader-choice.en.md).
+[local recovery](../projects/033-index-projection.en.md),
+[reader choice](../projects/033-reader-choice.en.md) and
+[joint queries](../projects/033-joint-queries.en.md).
 
 ## Evolution
 

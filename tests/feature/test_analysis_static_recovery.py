@@ -263,7 +263,7 @@ def test_streamed_pair_republishes_former_locals_and_promotes_repeats(
 
 
 @pytest.mark.parametrize("size", [31, 32])
-def test_streaming_stops_at_projection_threshold(tmp_path: Path, size: int) -> None:
+def test_streaming_persists_at_projection_threshold(tmp_path: Path, size: int) -> None:
     both = block("a $a T $. b $a T $. c $a T $.")
     few = block("c $a T $.")
     text = "p $p a $= ( b a c a ) C $. " + " ".join(
@@ -274,6 +274,7 @@ def test_streaming_stops_at_projection_threshold(tmp_path: Path, size: int) -> N
     for repeat in (False, True):
         stats, issues = run(tmp_path, few + tail)
         assert issues == ["p uses unknown or inactive label 'b'"]
-        assert stats.static_pair_rows == (size if size < 32 else 0)
+        assert stats.static_pair_rows == (size if size < 32 or not repeat else 0)
+        assert stats.static_joint_pairs == (2 if stats.static_pair_rows else 0)
         assert stats.static_projection_writes == (2 if size >= 32 and not repeat else 0)
         assert stats.static_projection_hits == (2 if size >= 32 and repeat else 0)

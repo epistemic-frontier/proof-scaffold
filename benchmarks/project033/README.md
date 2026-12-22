@@ -1488,3 +1488,161 @@ R3 output and ordered diagnostics agree. In three alternating CLI pairs,
 R14 and R15 median wall seconds were 12.789 / 13.879 for warm main,
 13.155 / 13.157 for #5436, 8.339 / 8.636 for removing `df-topgen` and
 8.642 / 8.306 for removing `wcel`. No whole-command speedup is claimed.
+
+## R16 joint queries
+
+Use the R15 wheel from `2077bb9` and an independently installed candidate.
+`R15` and `R16` below are absolute paths to their Python interpreters.
+`corpus` has the three pinned databases named `set.mm`, `before.mm` and
+`after.mm`. Run in this directory with assertions enabled. Set `cpu` to a
+permitted logical CPU. Use a fresh directory for each cold seed.
+
+```sh
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+work=$(mktemp -d)
+for file in set before; do
+  cp "$corpus/$file.mm" "$work/set.mm"
+  "$R15" -m skfd.cli lint --review --json --review-cache "$work/$file" "$work/set.mm" > "$work/$file.json"
+  for python in "$R15" "$R16"; do
+    taskset -c "$cpu" "$python" joint_probe.py "$corpus/$file.mm" "$work/$file" --runs 9
+  done
+done
+for python in "$R15" "$R16"; do
+  taskset -c "$cpu" "$python" dispatch_probe.py "$corpus/set.mm" "$work/set" --pair-paths --runs 16
+  "$python" sparse_probe.py "$corpus/set.mm" "$work/set"
+done
+"$R16" joint_edit.py "$corpus/set.mm" "$work/set" --r15-python "$R15"
+"$R16" joint_edit.py "$corpus/set.mm" "$work/set" --r15-python "$R15" --reverse
+"$R16" reserve_probe.py "$corpus/before.mm" "$work/before"
+"$R16" priority_probe.py "$corpus" "$work/before" matched
+"$R16" repair_probe.py "$corpus" "$work/before" matched --r15-python "$R15"
+"$R16" aging_probe.py "$corpus" --r15-python "$R15"
+"$R16" replay.py "$corpus/set.mm" --r15-python "$R15" --unused-root
+"$R16" static_probe.py "$corpus/before.mm" --after "$corpus/after.mm" --r15-python "$R15"
+"$R16" static_probe.py "$corpus/set.mm" --fanout --r15-python "$R15"
+```
+
+### Selection costs and position checks
+
+`joint_probe.py` takes every eighth native block starting at zero.
+Independent parsing of compressed headers supplies all ordinals and
+checks the external name set against the stored guard. Shuffle sorted
+external names with seed 3316. Require at least one more name than the
+query width. For each independent history remove the first `k` names,
+retry, replace one name, reverse the replacement, restore all names and
+redo the initial removal. The simulated entry supplies just the current
+external visibility. All other names stay valid. A new observer and
+reader index serve each step. Keep SQLite writes until the history ends
+and roll back before the next one. Compare the exact ordered positions
+and the list of rows needing the ordinary reference loop at every step.
+
+`selection_ns` starts upon entering reader preparation and includes
+view reads, the policy decision, proof visits, scheduling and fragment
+writes. Undo passes the block guard and contributes zero selection time.
+`cpu_ns` also charges observer setup, the body digest, guard lookup,
+visibility filter and finish. Both exclude token construction, reference
+output, transaction commit and the independent oracle. Each table entry
+is the median of nine complete sums, in CPU milliseconds. The two wheels
+ran separately. Within R16, rotate normal selection, disabling joint
+fragments (`tokens`) and attempting to save every width starting at 32
+proofs (`memo`). The last control still enforces the 16-write walk limit.
+All three use the same joint reader. Use `--split` to separate lengths
+32–63 and 64 or more. The first snapshot informed the threshold, the
+second is a related earlier snapshot of the same database.
+
+| Long views on 4117c0ce | R15 | Joint, tokens only | Joint, attempt all | R16 | R15 with guards | R16 with guards |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 120.56 | 91.46 | 80.52 | 75.20 | 253.29 | 195.14 |
+| 3 | 152.91 | 91.11 | 82.96 | 84.71 | 287.66 | 213.33 |
+| 4 | 152.84 | 95.30 | 89.62 | 86.05 | 295.52 | 214.02 |
+| 8 | 149.21 | 109.04 | 138.86 | 107.97 | 292.75 | 253.38 |
+| 16 | 150.87 | 105.04 | 174.10 | 107.55 | 288.49 | 252.37 |
+| 32 | 148.98 | 125.28 | 301.44 | 128.63 | 286.75 | 297.68 |
+
+Widths 2–16 have 66 histories and 4,495 proofs per pass. Width 32 has
+65 and 4,443. Local writes in the pair histories went from 3,820 to
+8,870 bytes. Total static values read fell from 1,541,783 to 806,832
+bytes. Four-name queries instead read 799,523 versus 786,041 bytes and
+wrote 4,524 versus zero. The gain for these comes largely from skipping
+construction of complete rows.
+
+| Long views on 9eb2c7bd | R15 | Joint, tokens only | Joint, attempt all | R16 | R15 with guards | R16 with guards |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2 | 157.75 | 117.19 | 109.27 | 119.26 | 327.65 | 309.86 |
+| 3 | 195.10 | 106.59 | 103.49 | 107.48 | 380.99 | 285.24 |
+| 4 | 177.32 | 114.67 | 115.74 | 109.40 | 334.83 | 269.14 |
+| 8 | 155.31 | 114.94 | 136.97 | 116.80 | 296.40 | 277.95 |
+| 16 | 163.93 | 118.87 | 174.96 | 112.16 | 305.20 | 268.76 |
+| 32 | 165.44 | 144.80 | 326.35 | 143.68 | 320.39 | 330.06 |
+
+Widths 2–16 have 65 histories and 4,599 proofs per pass. Width 32 has
+64 and 4,547. At width two, R16 and `memo` perform the same work. At
+widths 16 and 32, R16 and `tokens` perform the same work. The observed
+differences between identical paths illustrate timing noise. Guarded
+width-32 totals increased on both snapshots. Short pair selection also
+rose from 34.05 to 38.81 ms and 29.20 to 30.68 ms, respectively.
+
+The separate R15 pair probe shares an index across blocks, with no retry.
+On the 118 mixed pairs the two installed defaults took 40.70 and 27.46 ms
+and read 151,063 and 40,162 bytes. Repeated `wcel` and `wi` on 105 blocks
+took 21.53 and 20.45 ms. On R16, `now` forces immediate columns and
+`tokens` bypasses shared and local reads. `normal` disables the first-pair
+shortcut and band estimate while retaining the installed fallback. Use
+the R15 wheel for the historical R15 behavior.
+
+### Independent processes on the full input
+
+`joint_edit.py` renames just the five `$a` declaration labels
+`df-funpart`, `df-fullfun`, `df-image`, `df-succf` and `df-apply`,
+replacing `df-` with `zz-` without moving any source bytes. Their references
+occur in the same 109-proof block. Every changed input is checked against
+an uncached command, every undo against R3 and both cached versions
+against one another at the same path. Alternate which version runs first.
+Pass `--reverse` to invert the order with fresh copies of the same cold
+seed. The two extra cross-reads are outside the seven-step totals.
+
+| Step | Renamed indices, starting at zero | Diagnostics | R15 screened / replayed rows | R16 local hits | R16 streamed names / rows | R16 local bytes read / written |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Pair | 0, 1 | 5 | 218 / 0 | 0 | 2 / 109 | 0 / 88 |
+| Retry | 0, 1 | 5 | 0 / 0 | 2 | 0 / 0 | 88 / 0 |
+| Extend | 0, 1, 2, 3 | 9 | 0 / 109 | 2 | 2 / 109 | 88 / 88 |
+| Replace | 0, 1, 3, 4 | 8 | 0 / 109 | 3 | 1 / 109 | 132 / 42 |
+| Narrow | 3, 4 | 3 | 218 / 0 | 2 | 0 / 0 | 86 / 0 |
+| Undo | none | 0 | 0 / 0 | 0 | 0 / 0 | 0 / 0 |
+| Redo | 0, 1 | 5 | 0 / 0 | 2 | 0 / 0 | 88 / 0 |
+
+R15 screening is a per-name substring test. Replay constructs complete
+rows. R16 streaming intersects the unresolved set with existing proof
+tokens. These units have different costs. The full trace read 11,233,236
+and 11,233,542 static value bytes respectively, with 5,930 and 5,974
+bytes written. The small increase buys 11 local hits instead of four.
+R16 consumed all four applicable R15 fragments in the cross-read.
+R15 correctly replayed 109 rows in the opposite direction. The measurements
+do not establish a whole-command speedup.
+
+Across the seven commands, the first order took 89.100 s on R15 and
+93.763 s on R16. Inverting the alternating order on fresh caches gave
+86.927 and 90.219 s. Combined user and system CPU seconds were
+88.740 / 92.722 and 85.593 / 89.036. Other regression work shared
+the host. The candidate was slower in both trials.
+
+Replay the same seven external name sets in the one affected reader
+block to measure the scale of the change. This is a separate experiment
+on a prepared view. Verify its positions, rebound counts and fragment
+traffic against the whole-file traces.
+
+```sh
+for python in "$R15" "$R16"; do
+  taskset -c "$cpu" "$python" joint_probe.py "$corpus/set.mm" "$work/set" --edited --runs 201
+done
+```
+
+Median reader CPU time for all seven steps was 2.8230 ms on R15,
+2.6899 ms for R16 with joint fragments disabled and 2.4245 ms on R16.
+Including block guards gave 6.1325 and 5.7662 ms for the two defaults.
+The initial pair grew from 0.379 to 0.517 ms. Savings on overlapping
+and narrower queries more than recovered that cost in the local trace.
+The roughly 0.40 ms difference cannot account for the seconds of
+variation in complete commands. Profile the common work separately
+before attributing a command-level regression to a specific stage.

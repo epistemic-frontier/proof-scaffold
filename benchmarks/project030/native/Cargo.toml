@@ -9,6 +9,7 @@ name = "skfd_rpn_experiment"
 crate-type = ["cdylib"]
 
 [features]
+kernel = ["review", "skfd-analysis-baseline/operations"]
 review = ["skfd-analysis-baseline/python"]
 
 [dependencies]

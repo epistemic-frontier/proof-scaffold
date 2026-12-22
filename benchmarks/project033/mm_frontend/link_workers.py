@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import ExitStack, closing, nullcontext
+from contextlib import ExitStack, closing
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
@@ -15,9 +15,11 @@ from tempfile import TemporaryDirectory
 from skfd.proof.agent_handoff import Handoff
 from skfd.proof.agent_handoff import publish as integrate
 
-from . import backend, capture
+from . import backend, capture, installed
 from . import link, unit_store
-from .operations import OperationAttempt, selected
+from .operations import selected
+from skfd.kernel import using_kernel
+from skfd.proof._operations import OperationAttempt
 
 ROOT = Path(__file__).resolve().parents[3]
 DEMO = ROOT / "examples" / "agent_team"
@@ -57,7 +59,9 @@ def candidate(operations: bool = False) -> None:
             raise ValueError("older mapping changed")
 
 
-def run(root: Path, knife: Path, *, operations: bool = False) -> dict[str, object]:
+def run(
+    root: Path, knife: Path, *, operations: bool = False, companion: bool = False
+) -> dict[str, object]:
     task = json.loads((DEMO / "task.json").read_bytes())
     original = task["base_sha256"]
     source, _ = capture(backend(), DEMO, DEMO / task["base"], audit=False)
@@ -110,7 +114,13 @@ def run(root: Path, knife: Path, *, operations: bool = False) -> dict[str, objec
                             "-m",
                             "benchmarks.project033.mm_frontend.link_workers",
                             "--child",
-                            *(["--operations"] if operations else []),
+                            *(
+                                ["--installed"]
+                                if companion
+                                else ["--operations"]
+                                if operations
+                                else []
+                            ),
                         ],
                         pass_fds=(unit.fd, image.fd),
                         cwd=ROOT,
@@ -177,12 +187,19 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--operations", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--operations", action="store_true")
+    mode.add_argument("--installed", action="store_true")
     parser.add_argument("--child", action="store_true")
     args = parser.parse_args()
-    with selected() if args.operations else nullcontext():
+    with ExitStack() as context:
+        if args.installed:
+            context.enter_context(installed())
+            context.enter_context(using_kernel("native"))
+        elif args.operations:
+            context.enter_context(selected())
         if args.child:
-            candidate(args.operations)
+            candidate(args.operations or args.installed)
         else:
             with TemporaryDirectory() as folder:
                 print(
@@ -190,7 +207,8 @@ if __name__ == "__main__":
                         run(
                             Path(folder).resolve(),
                             Path(os.environ["METAMATH_KNIFE"]),
-                            operations=args.operations,
+                            operations=args.operations or args.installed,
+                            companion=args.installed,
                         ),
                         sort_keys=True,
                     )

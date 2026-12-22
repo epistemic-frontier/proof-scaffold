@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from importlib import import_module
 from typing import Protocol, cast
 
 from skfd.core import lir
 from skfd.core.symbols import SymbolInterner
 from skfd.core.unit import ProofUnitIR, UnitKind
 
-from . import Plan, Resolver
+from . import Plan, Resolver, binding
 
 NONE = 2**32 - 1
 KINDS = ("foundation", "library", "application")
@@ -29,7 +28,7 @@ class Kernel(Protocol):
 
 
 def kernel() -> Kernel:
-    return cast(Kernel, import_module("skfd_analysis_baseline"))
+    return cast(Kernel, binding())
 
 
 def native(plan: Plan, name: str = "book", kind: UnitKind = "library") -> bytes:

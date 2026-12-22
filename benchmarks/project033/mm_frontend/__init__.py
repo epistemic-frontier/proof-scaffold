@@ -7,6 +7,9 @@ import os
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from types import ModuleType
 from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
@@ -41,8 +44,32 @@ class Backend(Protocol):
     def frontend(self, entry: bytes, policy: Resolver, audit: bool) -> Result: ...
 
 
+_installed: ContextVar[ModuleType | None] = ContextVar(
+    "installed_mm_backend", default=None
+)
+
+
+def binding() -> ModuleType:
+    return _installed.get() or import_module("skfd_analysis_baseline")
+
+
+@contextmanager
+def installed() -> Iterator[None]:
+    """Pin the complete frontend through replay to one negotiated binary."""
+    from skfd.kernel import negotiate
+
+    choice = negotiate(
+        "frontend", "units", "link", "replay", "calls", "edits", backend="native"
+    )
+    token = _installed.set(choice.require_native())
+    try:
+        yield
+    finally:
+        _installed.reset(token)
+
+
 def backend() -> Backend:
-    return cast(Backend, import_module("skfd_analysis_baseline"))
+    return cast(Backend, binding())
 
 
 @dataclass(frozen=True)

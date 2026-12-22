@@ -23,7 +23,7 @@ class DecodeError(Exception):
 
 
 @contextmanager
-def call_backend(decode: Decoder) -> Iterator[None]:
+def call_backend(decode: Decoder | None) -> Iterator[None]:
     token = _selected.set(decode)
     try:
         yield

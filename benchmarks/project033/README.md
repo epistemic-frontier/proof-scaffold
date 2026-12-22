@@ -2192,3 +2192,47 @@ control differs from `operations` only in how much of the suffix is encoded
 before the first checkpoint comparison. `operation_controls.py` mutates
 temporary copies of the first 476 and 733 lines. It requires identical
 review bytes and opposite independent decisions on each pair.
+
+## R26 installation and dispatch
+
+Start from the [release procedure](../../RELEASE.md) and the host build
+in [build-native](../../.github/actions/build-native/action.yml). Keep the
+portable wheel and the host companion in the same clean directory. Assemble
+the platform wheel once. Run the following from the repository root on
+Linux with an existing uv development environment and the R19 corpus.
+
+```sh
+python tests/distribution/release_check.py --bundle dist
+tests/distribution/check-native.sh dist 3.11
+tests/distribution/check-native.sh dist 3.15
+run=$(mktemp -d)
+uv venv --python 3.12 "$run/env"
+python_bin="$run/env/bin/python"
+uv pip install --no-index --find-links dist --python "$python_bin" proof-scaffold
+unset PYTHONPATH SKFD_PATH
+export PYTHONHASHSEED=7 GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+for mode in history commands repeat
+do
+    "$python_bin" benchmarks/project033/kernel_bench.py "$corpus" --case "$mode" > "$run/$mode.jsonl"
+done
+"$python_bin" -m benchmarks.project033.mm_frontend.link_workers --installed
+```
+
+The worker replay needs Linux sealed files and `METAMATH_KNIFE` pointing to
+the pinned verifier. Each child negotiates the same six capabilities. It
+does not import the separate benchmark extension. Check the accepted byte
+digest, stale replies and stale attempt. For release selection on all seven
+target tags run `python tests/distribution/release_check.py --dist dist`
+with pip available after collecting the complete eight-file matrix.
+
+The command comparison includes interpreter launch, CLI selection and
+captured output. `commands` runs the bundled default then explicit Python.
+`repeat` adds the reverse and forward pairs at each input. Child peak RSS
+is measured in a fresh supervisor per command. `history` uses separate
+processes for full and resident requests. Each starts with #5436 before
+the change and applies sixteen edit/undo pairs. The parent replaces the
+file and fixes timestamps outside the timer. Peak RSS is cumulative in
+each worker. The previous output is released between calls. Compare bytes at
+one path within a run and normalized hashes across runs. Only the absolute
+entry path is normalized. Findings and status are checked separately from
+proof validity. See the [R26 record](../../projects/033-kernel-integration.en.md).

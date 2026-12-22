@@ -7,7 +7,6 @@ import os
 import subprocess
 import sys
 from hashlib import sha256
-from importlib import import_module
 from itertools import permutations
 from pathlib import Path
 
@@ -288,8 +287,7 @@ def test_include_resolution_is_an_explicit_capability(tmp_path: Path) -> None:
         analyze(entry, root=tmp_path).contract("goal")
         == local_view(entry, "goal").frame
     )
-    if extension() is not None:
-        native = import_module("proof_scaffold_native")
+    if (native := extension()) is not None:
         for lint in (native.lint, native.Resident().lint):
             with pytest.raises(ValueError, match="includes"):
                 lint(str(entry), [])
@@ -306,14 +304,14 @@ def review(entry: Path, expected: int) -> bytes:
         "--root",
         str(entry.parent),
         "lint",
-        "--review",
+        "--review-backend",
+        "python",
         "--json",
         str(entry),
     ]
     report = subprocess.run(cmd, capture_output=True)
     assert report.returncode == expected, report.stderr
-    if extension() is not None:
-        native = import_module("proof_scaffold_native")
+    if (native := extension()) is not None:
         for lint in (native.lint, native.Resident().lint):
             status, payload, _ = lint(str(entry), [])
             assert (status, payload) == (expected, report.stdout)

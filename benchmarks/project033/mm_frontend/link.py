@@ -20,7 +20,7 @@ from skfd.linker.api import resolve
 from skfd.linker.passes.stage4_topo_sort import cycle_error, foundation_error
 from skfd.verifier.mmverify import MMError
 
-from . import Plan, Resolver
+from . import Plan, Resolver, binding
 from .unit import KINDS, NONE, Definition, Unit, batch
 
 _HEAD = Struct("<8s7I")
@@ -157,7 +157,7 @@ def link(
 ) -> Result:
     """Strict, resolved units. Access and manifest policy remain host responsibilities."""
     _, resolved = resolve(units, origins, symbols, 1)
-    engine = cast(Kernel, import_module("skfd_analysis_baseline"))
+    engine = cast(Kernel, binding())
     defs, rows = batch(resolved, symbols)
     try:
         return Result(engine.link_units(defs, rows, compressed))
@@ -174,7 +174,7 @@ def native(
     compressed: bool = False,
 ) -> Result:
     """Raw entry or include closure. Sites preserve file IDs and raw byte ranges."""
-    engine = cast(Kernel, import_module("skfd_analysis_baseline"))
+    engine = cast(Kernel, binding())
     try:
         return Result(
             plan._run(

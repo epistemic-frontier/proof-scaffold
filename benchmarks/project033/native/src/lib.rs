@@ -16,6 +16,7 @@ mod review;
 
 pub use lexer::Note;
 mod queries;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -147,9 +148,19 @@ pub fn run(path: &Path, targets: &[String], audit: bool) -> Result<Run, String> 
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     let name = report_path(&path)?;
     let file = name.as_ref();
-    let mut text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    run_input(file, Cow::Owned(text), targets, audit, start)
+}
+
+fn run_input(
+    file: &str,
+    mut text: Cow<'_, str>,
+    targets: &[String],
+    audit: bool,
+    start: Instant,
+) -> Result<Run, String> {
     if text.contains('\r') {
-        text = text.replace("\r\n", "\n").replace('\r', "\n");
+        text = Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"));
     }
     let loaded = Instant::now();
     let facts = analyze(file, &text)?;
@@ -189,6 +200,8 @@ pub fn analyze<'a>(file: &str, text: &'a str) -> Result<Snapshot<'a>, String> {
     parse::collect(file, text)
 }
 
+#[cfg(all(feature = "python", feature = "operations"))]
+pub use binding::register_kernel;
 #[cfg(feature = "python")]
 pub use binding::register_review;
 
@@ -213,6 +226,42 @@ mod binding {
             PyBytes::new(py, run.bytes.as_bytes()),
             run.stages.iter().map(|t| t.as_secs_f64()).collect(),
         ))
+    }
+
+    // None is exclusively a preflight request for the Python resolver.
+    // Once parsing starts, never turn an execution error into a retry.
+    #[cfg(feature = "operations")]
+    #[pyfunction]
+    fn lint_input<'py>(
+        py: Python<'py>,
+        file: &str,
+        source: &str,
+        targets: Vec<String>,
+    ) -> PyResult<Option<(i32, Bound<'py, PyBytes>)>> {
+        let result = py
+            .detach(|| {
+                if source.contains("$[") {
+                    let mut comment = false;
+                    for token in source.split_whitespace() {
+                        match token {
+                            "$(" => comment = true,
+                            "$)" => comment = false,
+                            "$[" if !comment => return Ok(None),
+                            _ => {}
+                        }
+                    }
+                }
+                super::run_input(
+                    file,
+                    source.into(),
+                    &targets,
+                    false,
+                    std::time::Instant::now(),
+                )
+                .map(Some)
+            })
+            .map_err(PyValueError::new_err)?;
+        Ok(result.map(|r| (r.status, PyBytes::new(py, r.bytes.as_bytes()))))
     }
 
     // A costly but useful oracle for exercising the unchanged Python rule plan.
@@ -266,9 +315,8 @@ mod binding {
         m.add_function(wrap_pyfunction!(lint, m)?)
     }
 
-    #[pymodule]
-    fn skfd_analysis_baseline(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        register_review(m)?;
+    fn register_features(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        let _ = m;
         #[cfg(feature = "frontend")]
         crate::frontend::bridge::register(m)?;
         #[cfg(feature = "unit")]
@@ -277,6 +325,20 @@ mod binding {
         crate::unit::link::bridge::register(m)?;
         #[cfg(feature = "operations")]
         crate::unit::ops_bridge::register(m)?;
+        #[cfg(feature = "operations")]
+        m.add_function(wrap_pyfunction!(lint_input, m)?)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "operations")]
+    pub fn register_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        register_features(m)
+    }
+
+    #[pymodule]
+    fn skfd_analysis_baseline(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        register_review(m)?;
+        register_features(m)?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

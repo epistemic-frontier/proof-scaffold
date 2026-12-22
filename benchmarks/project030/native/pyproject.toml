@@ -12,5 +12,5 @@ license = "GPL-2.0-only"
 [tool.maturin]
 module-name = "proof_scaffold_native.skfd_rpn_experiment"
 python-source = "python"
-features = ["pyo3/abi3-py311", "review"]
+features = ["pyo3/abi3-py311", "kernel"]
 locked = true

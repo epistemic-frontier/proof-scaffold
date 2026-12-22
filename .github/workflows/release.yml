@@ -127,14 +127,17 @@ jobs:
         with:
           name: wheels-core
           path: dist
-      - name: Install the actual extra offline and compare both backends
+      - name: Assemble and test default and compatibility installations offline
         run: |
+          uv run --no-project --python 3.11 python tests/distribution/release_check.py --bundle dist
           tests/distribution/check-native.sh dist 3.11
           tests/distribution/check-native.sh dist 3.15
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.os }}
-          path: dist/proof_scaffold_native-*.whl
+          path: |
+            dist/proof_scaffold_native-*.whl
+            dist/proof_scaffold-*-cp311-abi3-*.whl
           if-no-files-found: error
 
   build:
@@ -210,9 +213,10 @@ jobs:
           name: python-distributions
           path: dist
 
-      - name: Stage the companion separately
+      - name: Stage companion, platform and portable distributions
         run: |
-          mkdir native-dist
+          mkdir native-dist platform-dist
+          mv dist/proof_scaffold-*-cp311-abi3-*.whl platform-dist/
           mv dist/proof_scaffold_native-*.whl native-dist/
 
       - name: Publish the native dependency first
@@ -220,7 +224,12 @@ jobs:
         with:
           packages-dir: native-dist/
 
-      - name: Publish package distributions to PyPI
+      - name: Publish the platform wheels
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: platform-dist/
+
+      - name: Publish the portable wheel and source archive
         uses: pypa/gh-action-pypi-publish@release/v1
 
   confirm:

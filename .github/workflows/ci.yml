@@ -72,10 +72,11 @@ jobs:
         if: matrix.python-version == '3.12'
         uses: ./.github/actions/build-native
 
-      - name: Resolve and exercise the native extra on both supported endpoints
+      - name: Test default installation, compatibility extra and rollback
         if: matrix.python-version == '3.12'
         run: |
           cp "$RUNNER_TEMP"/dist/*.whl dist/
+          uv run --no-project --python 3.11 python tests/distribution/release_check.py --bundle dist
           tests/distribution/check-native.sh dist 3.11
           tests/distribution/check-native.sh dist 3.15
           uv pip install --python .venv/bin/python dist/proof_scaffold_native-*.whl

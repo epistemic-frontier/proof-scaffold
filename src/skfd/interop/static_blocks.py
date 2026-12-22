@@ -16,9 +16,9 @@ from .static_index import ReaderIndex, Ref, View
 
 Scope = tuple[Path, int, set[str]]
 
-# On the full database sample, four requested names per block were near
-# parity and eight favored rows. This affects cost only (column_probe.py).
-_COLUMN_LIMIT = 4
+# On the full database sample, two requested names per block were near
+# parity and three favored tokens. This affects cost only (column_probe.py).
+_COLUMN_LIMIT = 2
 
 
 def _key(events: Sequence[Event]) -> bytes:
@@ -53,9 +53,8 @@ def _layout(events: Sequence[Event]) -> tuple[str, dict[str, str]]:
     return "".join(order), sites
 
 
-def _names(text: str) -> list[str]:
+def _names(parts: list[str]) -> list[str]:
     """Only called for previously checked syntax when rebuilding a transpose."""
-    parts = text.split()
     start = parts.index("$=") + 1
     if parts[start] == "(":
         return parts[start + 1 : parts.index(")", start + 1)]
@@ -63,7 +62,7 @@ def _names(text: str) -> list[str]:
 
 
 class _Readers:
-    """Use selected columns for failed guards and forward rows for structural edits."""
+    """Use selected columns or replay written names from the live token stream."""
 
     def __init__(
         self,
@@ -82,6 +81,7 @@ class _Readers:
         self.positions = positions
         self.digests: list[bytes] = []
         self.refs: dict[int, Ref] = {}
+        self.syntax: set[int] = set()
         self.rows: dict[int, list[str]] = {}
         self.cuts: list[int] = []
         self.due: dict[int, set[str]] = {}
@@ -92,20 +92,19 @@ class _Readers:
     def restore(
         self, proofs: list[tuple[str, str]], clean: bool, view: View | None
     ) -> None:
-        # Sequence evidence can outlive a row or an individual locator.
-        locations = view.rows() if view is not None else None
-        for i, (label, body) in enumerate(proofs):
-            digest = sha256((label + "\n" + body).encode()).digest()
-            self.digests.append(digest)
-            ref = locations[i] if locations is not None else self.index.locate(digest)
+        # A view already certifies every proof, including its syntax. Only
+        # compute individual digests when publishing a new proof sequence.
+        if view is not None:
+            self.refs = dict(enumerate(view.rows()))
+            return
+        self.digests = [
+            sha256((label + "\n" + body).encode()).digest() for label, body in proofs
+        ]
+        for i, ref in enumerate(self.index.locations(self.digests)):
             if ref is not None:
-                names = self.index.row(ref)
-                if names is not None:
-                    self.refs[i] = ref
-                    self.rows[i] = names
-                    continue
-            if ref is not None or clean or self.index.legacy(digest):
-                self.rows[i] = list(dict.fromkeys(_names(body)))
+                self.refs[i] = ref
+            elif clean or self.index.legacy(self.digests[i]):
+                self.syntax.add(i)
 
     def schedule(self, names: set[str]) -> None:
         if self.positions is None:
@@ -118,14 +117,23 @@ class _Readers:
                 if j < len(positions):
                     self.due.setdefault(positions[j], set()).add(name)
 
-    def advance(self, active: set[str], known: set[str]) -> tuple[bool, bool]:
+    def advance(
+        self, active: set[str], known: set[str], body: list[str]
+    ) -> tuple[bool, bool]:
         """Return (syntax reusable, run the ordered reference loop)."""
         i = self.next
         self.next += 1
         if self.positions is None:
-            row = self.rows.get(i)
-            if row is None:
+            if i not in self.refs and i not in self.syntax:
                 return False, True
+            # BlockReader has already split this exact proof. Reuse those
+            # tokens instead of decoding names from a second copy on disk.
+            row = self.rows[i] = list(dict.fromkeys(_names(body)))
+            stats = self.db.stats
+            stats.static_replayed_rows += 1
+            if i in self.refs:
+                stats.static_rows_reused += 1
+                stats.static_row_pairs += len(row)
             # Share a successful check until a live pop removes the name.
             # A failure must be checked again after a possible declaration.
             required = (
@@ -237,17 +245,15 @@ class StaticBlocks:
                 positions = self._index.select(view, suspect)
                 if positions is not None:
                     return _Readers(self._index, None, positions, groups)
-        readers = _Readers(self._index, key, None, None)
+        readers = _Readers(self._index, None if view is not None else key, None, None)
         readers.candidates = suspect
         readers.restore(proofs, clean, view)
-        if view is not None and len(readers.refs) == len(proofs):
-            readers.key = None
         return readers
 
-    def proof(self) -> tuple[bool, bool]:
+    def proof(self, body: list[str]) -> tuple[bool, bool]:
         if self._readers is None:
             return False, True
-        return self._readers.advance(self.active, self.known)
+        return self._readers.advance(self.active, self.known, body)
 
     def finish(self, db: _Session) -> None:
         if self._index is not None:

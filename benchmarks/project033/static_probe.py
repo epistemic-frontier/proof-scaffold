@@ -44,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r11":
+        if version != "r12":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -89,7 +89,7 @@ def observe(entry: Path, version: str) -> int:
                 return result
 
             stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
-        if version == "r11":
+        if version == "r12":
             from skfd.interop.static_index import ReaderIndex
 
             get = ReaderIndex._column
@@ -113,6 +113,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
     peers = parser.add_mutually_exclusive_group()
+    peers.add_argument(
+        "--r11-python", type=Path, help="Independently cached R11 control"
+    )
     peers.add_argument("--r8-python", type=Path, help="Uncached R8 control")
     peers.add_argument("--r9-python", type=Path, help="Independently cached R9 control")
     peers.add_argument(
@@ -125,14 +128,14 @@ def main() -> int:
         action="store_true",
         help="Also remove three widely used names separately",
     )
-    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11"])
+    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11", "r12"])
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    if not args.r8_python and not args.r9_python and not args.r10_python:
-        parser.error("Specify an R8, R9 or R10 reference interpreter")
-    peer = "r10" if args.r10_python else "r9" if args.r9_python else "r8"
-    reference = (args.r10_python or args.r9_python or args.r8_python).absolute()
+    peer = next((f"r{i}" for i in range(8, 12) if getattr(args, f"r{i}_python")), None)
+    if peer is None:
+        parser.error("Specify an R8, R9, R10 or R11 reference interpreter")
+    reference = Path(getattr(args, f"{peer}_python")).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
     env = dict(os.environ, PYTHONHASHSEED="7")
@@ -176,7 +179,7 @@ def main() -> int:
                 reference, peer, status
             )
             report, observed, bindings, _, _, columns, stats = invoke(
-                Path(sys.executable), "r11", status
+                Path(sys.executable), "r12", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -188,7 +191,7 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer == "r10":
+            if peer in ("r10", "r11"):
                 assert old_bindings == bindings
             if peer != "r8":
                 assert old == observed
@@ -238,7 +241,28 @@ def main() -> int:
                 if phase == "edit":
                     assert bindings == observed
                     assert stats["static_proofs_indexed"] == 4
-                    assert stats["static_rows_reused"] == 921
+                    assert (
+                        stats["static_rows_reused"]
+                        == stats["static_replayed_rows"]
+                        == 921
+                    )
+                    assert stats["static_predicted_rows"] >= 900
+                    assert stats["static_locator_entries"] < 500
+                    assert stats["static_row_pages"] == 0
+                    if peer == "r11":
+                        assert baseline["static_row_pages"] == 23
+                        assert baseline["static_locator_entries"] == 10525
+                        # Both runs also read the same 904 whole-block guards.
+                        assert (
+                            stats["static_blocks_reused"]
+                            == baseline["static_blocks_reused"]
+                            == 904
+                        )
+                        assert (
+                            baseline["static_read_bytes"] - stats["static_read_bytes"]
+                            >= 450000
+                        )
+                        assert not stats["static_budget_scans"]
                     assert stats["static_pairs_indexed"] == 225
                     assert stats["static_name_checks"] == 6728
                     if peer == "r10":
@@ -283,8 +307,9 @@ def main() -> int:
                         else len(old),
                         reference_pairs_decoded=decoded if peer == "r10" else None,
                         reference_indexed=baseline.get("static_proofs_indexed"),
+                        reference_read_bytes=baseline.get("static_read_bytes"),
                         requested_columns=columns,
-                        r11_checks=len(observed),
+                        r12_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(

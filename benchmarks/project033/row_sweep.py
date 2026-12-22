@@ -34,7 +34,9 @@ def program(rows: list[Row], removed: str) -> str:
     return "".join(parts)
 
 
-def run(root: Path, rows: list[Row], removed: str) -> AnalysisCache:
+def run(
+    root: Path, rows: list[Row], removed: str, *, pressure: bool = False
+) -> AnalysisCache:
     path = root / "edit.mm"
     path.write_text(program(rows, removed))
     cache = AnalysisCache(root / "cache")
@@ -55,8 +57,10 @@ def run(root: Path, rows: list[Row], removed: str) -> AnalysisCache:
         result.metamath(path, root, [], {}, True)
         assert [(d.code, d.line, d.message) for d in result.issues] == expected
         assert bool(result.reports) == (not expected)
-    assert not cache.stats.errors and not cache.stats.static_evictions
-    assert cache.stats.static_proofs_rebound == len(expected)
+    assert not cache.stats.errors
+    if not pressure:
+        assert not cache.stats.static_evictions
+        assert cache.stats.static_proofs_rebound == len(expected)
     return cache
 
 

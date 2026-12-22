@@ -25,7 +25,7 @@ from skfd.interop.static_index import (
     ReaderIndex,
     _column_key,
     _locator_key,
-    _page_key,
+    _digest_key,
     _prefix,
 )
 
@@ -91,8 +91,8 @@ def run(entry: Path) -> None:
         records = {
             "views": views,
             "guards": guards,
-            "rows": {
-                _page_key(segment, i // _PAGE) for i in range(0, len(digests), _PAGE)
+            "digest_pages": {
+                _digest_key(segment, i // _PAGE) for i in range(0, len(digests), _PAGE)
             },
             "columns": {_column_key(segment, name) for name in names},
             "locators": {_locator_key(_prefix(d)) for d in digests},

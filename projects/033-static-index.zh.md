@@ -1,6 +1,6 @@
 # 项目 033 · R11 静态名称反向索引的增量存储与按需读取
 
-[English](033-static-index.en.md) · [R10](033-static-visibility.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r11-static-index-storage)
+[English](033-static-index.en.md) · [R10](033-static-visibility.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r11-static-index-storage) · [R12 索引恢复](033-index-recovery.zh.md)
 
 2026 年 12 月 22 日 · 研究原型，继续显式启用 `--review-cache`。沿用现有语句流和 R10 的可见性判据。八条规则、公共查询、诊断格式与独立验证器保持不变，暂缓跨语言规则表示。
 

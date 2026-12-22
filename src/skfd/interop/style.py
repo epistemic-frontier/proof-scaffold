@@ -168,7 +168,7 @@ class Analysis:
                 syntax_reused = block_reused
                 check_names = not block_reused
                 if check_names and op == "$p" and blocks is not None:
-                    syntax_reused, check_names = blocks.proof()
+                    syntax_reused, check_names = blocks.proof(body)
                 if stats:
                     if syntax_reused:
                         stats.static_bodies_reused += 1

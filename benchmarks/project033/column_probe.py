@@ -17,16 +17,17 @@ from static_probe import _BASE
 from skfd.analysis import AnalysisCache
 from skfd.analysis.blocks import _pieces
 from skfd.interop.mm import stream_statements
-from skfd.interop.static_blocks import _reader_key
+from skfd.interop.static_blocks import _names, _reader_key
 from skfd.interop.static_index import ReaderIndex, View
 
 
-def sample(entry: Path, cache: AnalysisCache) -> list[tuple[View, list[str]]]:
+def sample(
+    entry: Path, cache: AnalysisCache
+) -> list[tuple[View, list[str], list[list[str]]]]:
     assert sha256(entry.read_bytes()).hexdigest() == _BASE
-    result: list[tuple[View, list[str]]] = []
+    result: list[tuple[View, list[str], list[list[str]]]] = []
     rng = Random(3311)
     with cache.session() as db, entry.open("rb") as chunks:
-        index = ReaderIndex(db)
         for i, raw in enumerate(_pieces(chunks)):
             if i % 8:
                 continue
@@ -39,14 +40,11 @@ def sample(entry: Path, cache: AnalysisCache) -> list[tuple[View, list[str]]]:
             data = db.read_block(_reader_key(proofs), table="static_v1")
             assert data is not None
             view = View.load(data)
-            keys: set[str] = set()
-            for ref in view.rows():
-                row = index.row(ref)
-                assert row is not None
-                keys.update(row)
+            tokens = [text.split() for _, text in proofs]
+            keys = {name for body in tokens for name in _names(body)}
             names = sorted(keys)
             rng.shuffle(names)
-            result.append((view, names))
+            result.append((view, names, tokens))
     assert len(result) == 118 and not cache.stats.errors
     return result
 
@@ -54,28 +52,27 @@ def sample(entry: Path, cache: AnalysisCache) -> list[tuple[View, list[str]]]:
 def compare(entry: Path, directory: Path, runs: int) -> None:
     assert runs > 0
     views = sample(entry, AnalysisCache(directory))
-    for width in (1, 4, 8, 16, 32, 64, 128, 512):
-        cases = [(view, set(names[:width])) for view, names in views]
-        times: dict[str, list[float]] = {"columns": [], "rows": []}
+    for width in (1, 2, 3, 4, 8, 16, 32, 64, 128, 512):
+        cases = [(view, set(names[:width]), bodies) for view, names, bodies in views]
+        times: dict[str, list[float]] = {"columns": [], "tokens": []}
         sizes: dict[str, int] = {}
         expected: list[set[int]] = []
         for i in range(runs):
-            for method in ("rows", "columns") if i % 2 else ("columns", "rows"):
+            for method in ("tokens", "columns") if i % 2 else ("columns", "tokens"):
                 cache = AnalysisCache(directory)
                 result: list[set[int]] = []
                 with cache.session() as db:
                     index = ReaderIndex(db)
                     start = process_time_ns()
-                    for view, suspect in cases:
+                    for view, suspect, bodies in cases:
                         if method == "columns":
                             hits = index.select(view, suspect)
                             assert hits is not None
                             result.append(set(chain.from_iterable(hits.values())))
                         else:
                             matches = set()
-                            for j, ref in enumerate(view.rows()):
-                                row = index.row(ref)
-                                assert row is not None
+                            for j, body in enumerate(bodies):
+                                row = list(dict.fromkeys(_names(body)))
                                 if not suspect.isdisjoint(row):
                                     matches.add(j)
                             result.append(matches)
@@ -90,7 +87,7 @@ def compare(entry: Path, directory: Path, runs: int) -> None:
                 dict(
                     blocks=len(cases),
                     cap=width,
-                    selected=sum(len(names) for _, names in cases),
+                    selected=sum(len(names) for _, names, _ in cases),
                     matched=sum(map(len, expected)),
                     cpu_ms=times,
                     medians_ms={k: median(v) for k, v in times.items()},

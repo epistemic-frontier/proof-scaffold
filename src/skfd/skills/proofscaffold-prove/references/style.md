@@ -43,10 +43,15 @@ Among the reused proofs, `static_proofs_rebound` entered the ordered name
 check, stopping at the first error. `static_proofs_guarded` shared checks
 through an index of written names, including unused compressed slots.
 `static_proofs_indexed` counts newly stored proof rows. A changed proof
-sequence can read existing rows (`static_rows_reused`) in a new order.
+sequence can reuse existing positions (`static_rows_reused`) in a new order.
+`static_predicted_rows` counts adjacent positions confirmed by full digests.
+`static_replayed_rows` counts proofs whose written names were extracted from
+current tokens. This includes proofs that reused a stored position.
 `static_column_reads` and `static_column_pairs` count retrieved name lists
 and their decoded positions, including old positions filtered out by the
-current input. Broad failures may scan forward rows (`static_dense_scans`).
+current input. Broad failures may scan tokens (`static_dense_scans`).
+`static_budget_scans` counts full static value-size reconciliations and
+`static_reclaimed_bytes` counts evicted values, excluding SQLite overhead.
 Whole-block checks and live scope handling still run. Review skips an entry
 on a static error. Omit the cache option for an independent run. Cache
 files are disposable.

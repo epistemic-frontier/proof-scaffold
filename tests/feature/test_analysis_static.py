@@ -1,4 +1,4 @@
-"""R9 through R11. Keep the original static checks as the fresh reference for every edit."""
+"""R9 through R12. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -51,8 +51,8 @@ def test_only_comment_or_line_change_never_rescans_codes(
     src = block("$c T $. a $a T $.") + block("$( See ~ a . $) p $p T $= ( a ) A $.")
     first = check(path, src)
     assert first.cache and first.cache.stats.static_proofs_checked == 1
-    # Two guards, one view, one column, one forward page and one locator bucket.
-    assert first.cache.stats.static_writes == 6
+    # Two guards, one view, one column, one locator bucket and no successor.
+    assert first.cache.stats.static_writes == 5
 
     def fail(code: str) -> bool:
         raise AssertionError(f"unexpected validation of {code}")
@@ -636,7 +636,7 @@ def test_move_split_then_delete_with_old_and_new_rows(tmp_path: Path) -> None:
 @pytest.mark.parametrize("damage", ["column", "both", "unused"])
 def test_eviction_or_damage_never_implies_absence(tmp_path: Path, damage: str) -> None:
     from skfd.interop.static_blocks import _reader_key
-    from skfd.interop.static_index import View, _column_key, _page_key
+    from skfd.interop.static_index import View, _column_key, _digest_key
 
     src = tmp_path / "entry.mm"
     lead = block("a $a T $. b $a T $.")
@@ -660,7 +660,7 @@ def test_eviction_or_damage_never_implies_absence(tmp_path: Path, damage: str) -
         if damage == "both":
             assert (
                 conn.execute(
-                    "DELETE FROM static_v1 WHERE key=?", (_page_key(segment, 0),)
+                    "DELETE FROM static_v1 WHERE key=?", (_digest_key(segment, 0),)
                 ).rowcount
                 == 1
             )
@@ -671,7 +671,12 @@ def test_eviction_or_damage_never_implies_absence(tmp_path: Path, damage: str) -
     stats = missing.cache.stats
     assert stats.errors == int(damage != "unused")
     assert stats.static_column_reads == int(damage == "unused")
-    assert stats.static_rows_reused == (3 if damage == "column" else 0)
+    assert (
+        stats.static_rows_reused
+        == stats.static_replayed_rows
+        == (0 if damage == "unused" else 3)
+    )
+    assert not stats.static_digest_pages and not stats.static_row_pages
     assert not stats.static_proofs_checked and not stats.static_proofs_indexed
     assert not check(src, lead + tail).issues
 
@@ -766,7 +771,7 @@ def test_batch_boundary_and_empty_rows(
     assert missing.cache and missing.cache.stats.static_column_reads == 2
 
 
-@pytest.mark.parametrize("width", [1, 4, 5, 8])
+@pytest.mark.parametrize("width", [1, 2, 3, 4, 5, 8])
 def test_sparse_and_broad_deletions_agree_with_ordered_loop(
     tmp_path: Path, width: int
 ) -> None:
@@ -785,7 +790,84 @@ def test_sparse_and_broad_deletions_agree_with_ordered_loop(
     stats = changed.cache.stats
     assert stats.static_proofs_rebound == 2 and stats.static_proofs_guarded == 1
     assert stats.static_name_checks == width + 1
-    assert stats.static_column_reads == (width if width <= 4 else 0)
-    assert stats.static_row_pages == int(width > 4)
-    assert stats.static_dense_scans == int(width > 4)
+    assert stats.static_column_reads == (width if width <= 2 else 0)
+    assert stats.static_replayed_rows == 3 * int(width > 2)
+    assert not stats.static_row_pages
+    assert stats.static_dense_scans == int(width > 2)
     assert not stats.static_proofs_indexed
+
+
+@pytest.mark.parametrize("damage", ["none", "missing", "corrupt"])
+def test_predict_only_exact_successors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damage: str
+) -> None:
+    from skfd.interop import static_index
+    from skfd.interop.static_blocks import _reader_key
+
+    monkeypatch.setattr(static_index, "_PAGE", 3)
+    path = tmp_path / "edit.mm"
+    lead = block("a $a T $. b $a T $.")
+    proofs = [(f"p{i}", "T $= a") for i in range(9)]
+
+    def tail(rows: list[tuple[str, str]]) -> str:
+        return block(" ".join(f"{label} $p {body} $." for label, body in rows))
+
+    cold = check(path, lead + tail(proofs))
+    assert cold.cache
+    if damage != "none":
+        with cold.cache.session() as db:
+            data = db.read_block(_reader_key(proofs), table="static_v1")
+            assert data is not None
+            segment, _ = static_index.View.load(data).rows()[0]
+        key = static_index._digest_key(segment, 1)
+        with closing(
+            sqlite3.connect(next(cold.cache.directory.glob("*.sqlite3")))
+        ) as conn:
+            sql = (
+                "DELETE FROM static_v1"
+                if damage == "missing"
+                else "UPDATE static_v1 SET value=x'00'"
+            )
+            assert conn.execute(sql + " WHERE key=?", (key,)).rowcount == 1
+            conn.commit()
+    # Same label in the expected slot, different body. The miss must
+    # validate syntax and the new reference even when the page was intact.
+    bad = proofs[:6] + [("p6", "T $= ( b ) ?")] + proofs[7:]
+    invalid = check(path, lead + tail(bad))
+    assert [d.code for d in invalid.issues] == ["MM004"]
+    assert invalid.cache and not invalid.cache.stats.static_writes
+    updated = proofs[:6] + [("p6", "T $= ( b ) A")] + proofs[7:]
+    ok = check(path, lead + tail(updated))
+    assert ok.cache and not ok.issues
+    stats = ok.cache.stats
+    assert stats.static_proofs_checked == stats.static_proofs_indexed == 1
+    assert stats.static_rows_reused == stats.static_replayed_rows == 8
+    assert stats.static_predicted_rows == (6 if damage == "none" else 3)
+    assert stats.static_digest_pages == (3 if damage == "none" else 2)
+    assert stats.errors == int(damage == "corrupt")
+    missing = check(path, block("a $a T $.") + tail(updated))
+    assert [d.message for d in missing.issues] == [
+        "p6 uses unknown or inactive label 'b'"
+    ]
+    assert not check(path, lead + tail(proofs)).issues
+
+
+def test_random_order_suspends_prediction_until_an_adjacent_pair(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from skfd.interop import static_index
+
+    monkeypatch.setattr(static_index, "_PAGE", 1)
+    path = tmp_path / "move.mm"
+
+    def source(order: list[int]) -> str:
+        return block("a $a T $. " + " ".join(f"p{i} $p T $= a $." for i in order))
+
+    check(path, source(list(range(10))))
+    result = check(path, source([1, 3, 0, 2, 5, 4, 6, 7, 8, 9]))
+    assert result.cache
+    stats = result.cache.stats
+    assert stats.static_replayed_rows == stats.static_rows_reused == 10
+    assert stats.static_digest_pages == 4
+    assert stats.static_predicted_rows == 2
+    assert not stats.static_proofs_checked and not stats.static_proofs_indexed

@@ -884,3 +884,190 @@ On `df-topgen` it fell from 2.930 to 1.029 ms. On #5436 it rose from
 These probes are individual observations outside the paired series.
 Results support selective lookup and row reuse. They do not show general
 CLI acceleration. Keep the cache optional.
+
+## R12 index recovery
+
+Use separate installed interpreters for R11 (`8c31c32`) and the R12
+candidate. Run the commands below from this directory with the same
+three pinned files as in R11. Historical commands above use scripts
+from their corresponding commits. Use fresh directories outside the
+checkout. The policy probes modify only temporary copies.
+
+```bash
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+work=$(mktemp -d)
+cp /data/before.mm "$work/set.mm"
+for rev in 11 12; do
+  python="$R11"
+  if test "$rev" = 12; then python="$R12"; fi
+  "$python" -m skfd.cli lint --review --json --review-cache "$work/seed$rev" "$work/set.mm" > "$work/out$rev"
+  "$python" restore_probe.py /data "$work/seed$rev" --runs 15
+  "$python" history_probe.py
+done
+cmp "$work/out11" "$work/out12"
+"$R12" restore_probe.py /data "$work/seed11" --runs 15
+for python in "$R11" "$R12"; do
+  "$python" reclaim_probe.py "$work/seed11"
+  "$python" reader_phases.py /data
+  "$python" reader_phases.py /data --edit
+done
+"$R12" aging_probe.py /data
+"$R12" aging_probe.py /data --r11-python "$R11"
+for policy in fifo guards queries fanout; do
+  "$R12" retention_probe.py /data "$work/seed12" "$policy"
+done
+"$R12" -m skfd.cli lint --review --json --review-cache "$work/columns" /data/set.mm > "$work/main"
+"$R12" column_probe.py /data/set.mm "$work/columns" --runs 9
+"$R12" reader_cost.py /data/set.mm
+"$R12" visibility_sweep.py
+"$R12" row_sweep.py
+"$R12" static_probe.py /data/set.mm --r11-python "$R11" --fanout
+"$R12" static_probe.py /data/before.mm --after /data/after.mm --r11-python "$R11"
+"$R12" repeat_edit.py "$R11" 5 /data
+"$R12" repeat_edit.py "$R11" 3 /data --deletions --warm-pairs 3
+```
+
+### Locate and recover
+
+`restore_probe.py` uses the nine changed blocks from the two complete
+#5436 files. Start every trial with a new SQLite connection and an empty
+application cache. Split fresh tokens before timing, as the native reader
+supplies them on all paths. Include hashing, lookups, integrity checks and
+name recovery. Exclude initial parsing, scope checks, publication and
+commit. Verify all 921 old positions and 27,493 distinct row/name pairs
+against the R11 sequence digest and each header against the source. The
+four new proofs still require ordinary checking in the actual lint run.
+
+| Order and method | Point entries | Page loads | Stored bytes read | Median CPU ms for digest / lookup / recovery | Total median ms |
+| --- | ---: | ---: | ---: | --- | ---: |
+| Edit, R11 points and name pages | 10,525 | 23 | 559,529 | 1.40 / 23.02 / 6.77 | 31.53 |
+| Edit, R12 forced points and tokens | 10,525 | 0 | 461,739 | 1.60 / 27.26 / 5.59 | 34.37 |
+| Edit, R12 prediction and tokens | 338 | 23 | 62,762 | 1.54 / 3.90 / 5.87 | 11.39 |
+| Edit, R12 on R11 records | 10,525 | 0 | 461,739 | 1.34 / 25.92 / 4.97 | 31.10 |
+| Shuffled, R11 points and name pages | 10,525 | 23 | 559,529 | 1.51 / 24.52 / 6.87 | 32.97 |
+| Shuffled, R12 prediction and tokens | 10,525 | 15 | 493,104 | 1.60 / 27.59 / 5.61 | 34.92 |
+
+Each median uses 15 samples. R12 alternates forced point lookups with
+production prediction. Shuffle each block independently using seed 3312.
+The production path confirmed 900 successors in the edit and zero after
+shuffling. R12 on R11 records has no digest pages. Token recovery alone
+does not establish a speedup. Total medians are computed separately.
+
+The actual edit loaded 25 point buckets and 23 digest pages. Both versions
+also read 1,545,331 bytes of other static values, including 904 successful
+guards. Total static reads fell from 2,104,860 to 1,608,093 bytes. Both
+versions appended four rows and 225 pairs, scheduled 6,728 name tests
+and restored the same 933 findings. Removing `wcel` from the edited file
+projected 35,923 positions to 35,919 ordered checks across two columns.
+
+On the main 48,618-proof sample the static table held 8,930,644 bytes
+of values. Its 760 digest pages took 1,588,456 bytes, replacing 3,654,007
+bytes of name pages. The whole SQLite file fell from 91,828,224 to
+90,738,688 bytes. The four separate deletions still required a single
+column each and exactly 1, 165, 11,651 and 36,588 ordered checks.
+
+`column_probe.py` uses the R11 sample of 118 blocks with views and token
+lists prepared outside timing. It compares the resulting position sets
+for each method. Nine alternating trials gave the following medians.
+
+| Candidate cap | Column CPU ms | Token CPU ms |
+| ---: | ---: | ---: |
+| 1 | 12.748 | 23.911 |
+| 2 | 25.917 | 22.400 |
+| 3 | 38.822 | 24.213 |
+| 4 | 60.085 | 23.317 |
+| 8 | 125.984 | 27.471 |
+
+Use two as a provisional upper bound for selective columns. The sample
+excludes subsequent live visibility checks and their scheduling costs.
+
+### Recurring maintenance and pressure
+
+`reclaim_probe.py` gives both interpreters identical copies of the R11
+seed with 49,451 records and 10,780,244 static value bytes. Use the
+production 24 MiB limit, random bytes from seed 3312 and one write per
+transaction. Check actual value sizes and the latest payload after every
+commit outside timing. The CPU interval from completion of the write
+through session exit includes maintenance, commit and connection close.
+The initial insert installs R12 accounting. A scan in R11 denotes the
+size window on every static write. A scan in R12 denotes exact reconciliation.
+
+| Trace, in order | R11 / R12 scans | R11 / R12 sessions evicting records | R11 / R12 median exit CPU ms | R11 / R12 total exit CPU ms |
+| --- | --- | --- | --- | --- |
+| First 512-byte insert | 1 / 1 | 0 / 0 | 109.02 / 27.21 | 109.02 / 27.21 |
+| 40 distinct 512-byte inserts | 40 / 0 | 0 / 0 | 79.37 / 0.14 | 3,290.69 / 5.69 |
+| 32 writes to one 512 KiB key | 32 / 1 | 0 / 0 | 81.08 / 0.37 | 2,675.89 / 31.59 |
+| 48 distinct 512 KiB inserts | 48 / 5 | 22 / 4 | 77.02 / 0.44 | 3,737.84 / 231.38 |
+
+Static-only writes also skip the unrelated slot table limit check.
+R12 removed 13,949,915 value bytes against R11's 11,851,971. The largest
+R12 exit in the pressure phase took 95.68 CPU ms. Amortization leaves
+occasional expensive passes. The workload is a storage stress test.
+
+`history_probe.py` runs 200 cycles of real lint on short blocks. Each cycle
+replaces one proof, shuffles, drops one and six names separately, revisits
+the previous revision or every twentieth time the oldest, then returns.
+Check all 1,001 inputs including the seed against uncached execution and
+a separate first-error oracle. Each series yielded 12,800 ordered errors.
+At 24 MiB both appended 232 rows with no eviction. At 64 KiB, R11 / R12
+observed 184 / 49 evicting sessions, 526 / 498 appended rows and 469 / 498
+fresh syntax checks. R12 saved writes but performed more syntax checks.
+
+### Recovery after eviction
+
+`aging_probe.py` edits the full #5436 input and revisits both revisions.
+Clean undo hit all 912 guards. Injecting incompressible unrelated values
+evicted 2,854 records. Undo could still use all 912 views but had to replay
+47,673 headers and schedule 451,011 checks. A second load removed every
+previous static record. Undo then rebuilt 47,673 proofs. Other cache tables
+remained warm. In all cases the normalized outputs matched the R3 digests.
+The separate R11 → R12 → R11 run used the original 921 old positions and
+one size reconciliation on the first R12 write.
+
+`retention_probe.py` uses a different initial state, the cold R12
+pre-edit table. Reorder only row IDs in disposable copies, reset the
+accounting to the same actual size and insert 32 independent 512 KiB
+values. Each resulting cache is copied separately for revisit, edit and
+each deletion. The inputs and pressure are identical across policies.
+All valid results matched R3 and each deletion matched uncached stdout
+at the same path. Only the first policy is the production order.
+
+| FIFO priority experiment | Evicted records | Revisit headers replayed | Edit fresh / replayed | Headers replayed on `wcel` / `df-topgen` deletion |
+| --- | ---: | ---: | ---: | ---: |
+| Unmodified publication order | 2,524 | 47,673 | 4 / 47,669 | 47,673 / 47,673 |
+| Keep guards last | 15,444 | 0 | 4 / 921 | 44,867 / 0 |
+| Evict digest pages, then points before columns | 4,559 | 0 | 869 / 56 | 0 / 0 |
+| Evict digest pages, then columns by ascending reader count | 40,295 | 0 | 4 / 921 | 0 / 243 |
+
+All four removed about 3.52 MB of stored values. The last policy retained
+3,236 of 42,786 columns. It favors popular names and makes some rare reads
+more expensive. Treat this as a comparison of surviving facts. The sorting
+work is outside timing and the input covers one cold publication order.
+
+### Full command
+
+Linux, CPython 3.12.16, seed 7. Fresh processes, separate caches,
+alternating pair order after cold builds and independent pre-edit copies
+outside timing. These runs shared the host with other work.
+
+| Case | Pairs | R11 median wall / CPU s | R12 median wall / CPU s | R12 earlier |
+| --- | ---: | --- | --- | ---: |
+| Cold main | 1 | 42.016 / 41.993 | 44.289 / 44.280 | 0 |
+| Warm main | 3 | 13.169 / 13.140 | 12.836 / 12.815 | 2 |
+| #5436 edit | 5 | 13.325 / 13.318 | 11.906 / 11.886 | 4 |
+| Remove `df-topgen` | 3 | 8.844 / 8.841 | 8.539 / 8.530 | 3 |
+| Remove `wcel` | 3 | 9.336 / 9.240 | 8.726 / 8.697 | 1 |
+
+The #5436 wall samples were 13.324 / 13.518 / 13.325 / 12.874 / 14.535
+seconds on R11 and 11.692 / 14.762 / 11.924 / 11.906 / 11.432 on R12.
+Do not attribute the entire difference to the isolated lookup change.
+A single cold run and a few pairs cannot establish general CLI acceleration.
+
+A separate `reader_phases.py` edit pass recorded 125.711 / 8.164 CPU ms
+for preparation, 14.551 / 19.764 for proof advancement, 5.468 / 5.899
+for publication and 6.795 / 6.551 for finalization (R11 / R12). These
+four regions total 152.525 / 40.378 ms. The same instrumented commands
+took 11.868 / 12.024 CPU seconds overall. The independent unused-root
+`$f` control again built no frames, scheduled no name checks and added
+no proof rows. Keep caching opt-in.

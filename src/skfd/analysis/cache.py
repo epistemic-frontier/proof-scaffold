@@ -77,6 +77,10 @@ class CacheStats:
     static_proofs_indexed: int = 0
     static_pairs_indexed: int = 0
     static_locator_entries: int = 0
+    static_locator_buckets: int = 0
+    static_digest_pages: int = 0
+    static_predicted_rows: int = 0
+    static_replayed_rows: int = 0
     static_segments_written: int = 0
     static_columns_written: int = 0
     static_column_reads: int = 0
@@ -91,6 +95,8 @@ class CacheStats:
     static_name_checks: int = 0
     static_writes: int = 0
     static_evictions: int = 0
+    static_budget_scans: int = 0
+    static_reclaimed_bytes: int = 0
 
 
 def _trim(
@@ -105,6 +111,47 @@ def _trim(
         f" FROM {table}) WHERE used > ?)",
         (budget,),
     ).rowcount
+
+
+def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
+    """Charge new values transactionally, including writes from older clients.
+
+    Deletes and overwrites can only overstate this upper bound. Reconcile
+    before evicting. Bootstrap on the first write, never on a read-only hit.
+    """
+    row = db.execute(
+        "SELECT charged FROM static_budget_v1 WHERE id=1 AND "
+        "(SELECT count(*) FROM sqlite_master WHERE type='trigger' AND "
+        "tbl_name='static_v1' AND name IN ('static_charge_INSERT','static_charge_UPDATE'))=2"
+    ).fetchone()
+    if row is not None and type(row[0]) is int and 0 <= row[0] <= _STATIC_BUDGET:
+        return 0, 0
+    for op in ("INSERT", "UPDATE"):
+        db.execute(
+            f"CREATE TRIGGER IF NOT EXISTS static_charge_{op} AFTER {op} ON static_v1 "
+            "BEGIN UPDATE static_budget_v1 SET charged=charged+length(new.value) "
+            "WHERE id=1; END"
+        )
+    stats.static_budget_scans += 1
+    used = db.execute(
+        "SELECT coalesce(sum(length(value)),0) FROM static_v1"
+    ).fetchone()[0]
+    freed = count = 0
+    if used > _STATIC_BUDGET:
+        # Leave some headroom for subsequent edits. Preserve a single
+        # unusually large newest record if it fits the hard limit.
+        target = _STATIC_BUDGET * 7 // 8
+        cursor = db.execute("SELECT rowid,length(value) FROM static_v1 ORDER BY rowid")
+        cutoff = None
+        for rowid, size in cursor:
+            if used - freed <= target or used - freed == size <= _STATIC_BUDGET:
+                break
+            cutoff = rowid
+            freed += size
+        cursor.close()
+        count = db.execute("DELETE FROM static_v1 WHERE rowid<=?", (cutoff,)).rowcount
+    db.execute("INSERT OR REPLACE INTO static_budget_v1 VALUES (1,?)", (used - freed,))
+    return count, freed
 
 
 @dataclass
@@ -146,6 +193,10 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS static_v1 "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS static_budget_v1 "
+                "(id INTEGER PRIMARY KEY, charged INTEGER NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -172,12 +223,14 @@ class AnalysisCache:
                 self.stats.static_writes,
             ):
                 try:
-                    removed = db.execute(
-                        "DELETE FROM slots WHERE rowid <= "
-                        "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
-                        (_LIMIT,),
-                    ).rowcount
-                    blocks = frames = pages = notes = checks = 0
+                    removed = 0
+                    if before[0] != self.stats.writes:
+                        removed = db.execute(
+                            "DELETE FROM slots WHERE rowid <= "
+                            "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
+                            (_LIMIT,),
+                        ).rowcount
+                    blocks = frames = pages = notes = checks = freed = 0
                     if before[1] != self.stats.block_writes:
                         blocks = _trim(db, "blocks_v1", _BLOCK_BUDGET)
                     if before[2] != self.stats.frame_writes:
@@ -187,7 +240,7 @@ class AnalysisCache:
                     if before[4] != self.stats.doc_writes:
                         notes = _trim(db, "docs_v1", _DOC_BUDGET)
                     if before[5] != self.stats.static_writes:
-                        checks = _trim(db, "static_v1", _STATIC_BUDGET)
+                        checks, freed = _trim_static(db, self.stats)
                     db.commit()
                     self.stats.evictions += removed
                     self.stats.block_evictions += blocks
@@ -195,6 +248,7 @@ class AnalysisCache:
                     self.stats.graph_evictions += pages
                     self.stats.doc_evictions += notes
                     self.stats.static_evictions += checks
+                    self.stats.static_reclaimed_bytes += freed
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:

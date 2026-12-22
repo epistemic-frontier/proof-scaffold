@@ -1,6 +1,6 @@
 # Project 033 · R11 incremental storage and selective reads of static names
 
-[中文](033-static-index.zh.md) · [R10](033-static-visibility.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r11-static-index-storage)
+[中文](033-static-index.zh.md) · [R10](033-static-visibility.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r11-static-index-storage) · [R12 index recovery](033-index-recovery.en.md)
 
 22 December 2026 · Keep `--review-cache` opt-in. Preserve R10 visibility,
 the shared statement stream, all eight rules, public queries, diagnostics

@@ -30,8 +30,10 @@ def _locator_key(prefix: int) -> bytes:
     return sha256(b"skfd.static.rows.2\0" + prefix.to_bytes(2, "big")).digest()
 
 
-def _page_key(segment: bytes, page: int) -> bytes:
-    return sha256(b"skfd.static.page.1\0" + segment + struct.pack("<I", page)).digest()
+def _digest_key(segment: bytes, page: int) -> bytes:
+    return sha256(
+        b"skfd.static.digests.1\0" + segment + struct.pack("<I", page)
+    ).digest()
 
 
 def _column_key(segment: bytes, name: str) -> bytes:
@@ -80,16 +82,16 @@ class ReaderIndex:
         self._legacy: dict[int, set[bytes]] = {}
         self._updated: set[int] = set()
         self._columns: OrderedDict[bytes, tuple[int, ...]] = OrderedDict()
-        self._pages: OrderedDict[bytes, list[bytes]] = OrderedDict()
+        self._pages: OrderedDict[bytes, bytes] = OrderedDict()
         self._pending: dict[bytes, View] = {}
         self._digests: list[bytes] = []
-        self._rows: list[bytes] = []
         self._bytes = 0
         self._postings: dict[str, list[int]] = {}
 
     def _bucket(self, prefix: int) -> dict[bytes, Ref]:
         if prefix not in self._locations:
             data = self.db.read_block(_locator_key(prefix), table="static_v1") or b""
+            self.db.stats.static_locator_buckets += 1
             self.db.stats.static_locator_entries += len(data) // 66
             self._locations[prefix] = {
                 digest: (segment, i)
@@ -100,6 +102,46 @@ class ReaderIndex:
     def locate(self, digest: bytes) -> Ref | None:
         return self._bucket(_prefix(digest)).get(digest)
 
+    def locations(self, digests: list[bytes]) -> list[Ref | None]:
+        """Use a point lookup as an anchor. Order alone is never evidence."""
+        result: list[Ref | None] = []
+        previous: Ref | None = None
+        misses = 0
+        for digest in digests:
+            if misses < 2 and previous is not None:
+                segment, i = previous
+                i += 1
+                key = _digest_key(segment, i // _PAGE)
+                page = self._pages.get(key)
+                if page is None:
+                    page = self.db.read_block(key, table="static_v1") or b""
+                    self.db.stats.static_digest_pages += bool(page)
+                    self._pages[key] = page
+                    if len(self._pages) > 8:
+                        self._pages.popitem(last=False)
+                else:
+                    self._pages.move_to_end(key)
+                if page.startswith(digest, (i % _PAGE) * 32):
+                    self.db.stats.static_predicted_rows += 1
+                    misses = 0
+                    previous = (segment, i)
+                    result.append(previous)
+                    continue
+                misses += 1
+            current = self.locate(digest)
+            # After two mismatches wait for two adjacent point hits before
+            # trying again. A random permutation rarely benefits from pages.
+            if (
+                misses
+                and current
+                and previous
+                and current == (previous[0], previous[1] + 1)
+            ):
+                misses = 0
+            previous = current
+            result.append(current)
+        return result
+
     def legacy(self, digest: bytes) -> bool:
         """The R9 syntax buckets remain valid on an upgrade."""
         prefix = digest[0]
@@ -108,25 +150,6 @@ class ReaderIndex:
             data = self.db.read_block(key, table="static_v1") or b""
             self._legacy[prefix] = {data[i : i + 32] for i in range(0, len(data), 32)}
         return digest in self._legacy[prefix]
-
-    def row(self, ref: Ref) -> list[str] | None:
-        segment, i = ref
-        key = _page_key(segment, i // _PAGE)
-        page = self._pages.get(key)
-        if page is None:
-            raw = self.db.read_block(key, table="static_v1")
-            if raw is None:
-                return None
-            self.db.stats.static_row_pages += 1
-            page = self._pages[key] = raw.split(b"\n")
-            if len(self._pages) > 8:
-                self._pages.popitem(last=False)
-        else:
-            self._pages.move_to_end(key)
-        names = page[i % _PAGE].decode().split()
-        self.db.stats.static_rows_reused += 1
-        self.db.stats.static_row_pairs += len(names)
-        return names
 
     def _column(self, segment: str, name: str) -> tuple[int, ...] | None:
         key = _column_key(bytes.fromhex(segment), name)
@@ -182,19 +205,17 @@ class ReaderIndex:
     ) -> None:
         """Append only unavailable rows. A view can select any order or subset."""
         count = len(digests) - len(refs)
-        if self._bytes >= _BATCH_BYTES or len(self._rows) + count > _LIMIT:
+        if self._bytes >= _BATCH_BYTES or len(self._digests) + count > _LIMIT:
             self._flush()
         spans: list[Span] = []
         stats = self.db.stats
         for i, digest in enumerate(digests):
             if i not in refs:
                 names = rows[i]
-                ordinal = len(self._rows)
+                ordinal = len(self._digests)
                 refs[i] = (b"", ordinal)
                 self._digests.append(digest)
-                data = " ".join(names).encode()
-                self._rows.append(data)
-                self._bytes += len(data)
+                self._bytes += len(" ".join(names).encode())
                 for name in names:
                     self._postings.setdefault(name, []).append(ordinal)
                 stats.static_proofs_indexed += 1
@@ -225,12 +246,13 @@ class ReaderIndex:
         for i, digest in enumerate(self._digests):
             self._bucket(_prefix(digest))[digest] = (segment, i)
             self._updated.add(_prefix(digest))
-        for i in range(0, len(self._rows), _PAGE):
-            self.db.write_block(
-                _page_key(segment, i // _PAGE),
-                b"\n".join(self._rows[i : i + _PAGE]),
-                table="static_v1",
-            )
+        if len(self._digests) > 1:
+            for i in range(0, len(self._digests), _PAGE):
+                self.db.write_block(
+                    _digest_key(segment, i // _PAGE),
+                    b"".join(self._digests[i : i + _PAGE]),
+                    table="static_v1",
+                )
         for name, values in self._postings.items():
             # Increasing positions fit in 16 bits. Small gaps compress
             # particularly well for the most frequently written names.
@@ -245,7 +267,6 @@ class ReaderIndex:
         self.db.stats.static_segments_written += 1
         self.db.stats.static_columns_written += len(self._postings)
         self._pending.clear()
-        self._rows.clear()
         self._digests.clear()
         self._postings.clear()
         self._bytes = 0

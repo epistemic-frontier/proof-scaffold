@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R11
+# Shared Metamath analysis · R12
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -295,13 +295,19 @@ On a narrow failure, read the suspect names' columns. Each column contains
 positions in an immutable segment of previously checked proof rows. The
 current view maps only its selected positions to the current order. First
 use, expiry and a previous failed use trigger a new visibility test. For
-more than four suspect names in a block the prototype uses forward rows
-and filters to the candidates. If any required column is missing, use
-forward rows for the entire block. An absent column is never evidence
-that no proof uses a name.
+more than two suspects, replay names from the proof tokens already supplied
+by the statement reader. A missing required column also selects this path
+for the entire block. Never infer absence from a missing column.
 
 On split, merge, reorder or replacement, locate unchanged rows by the
-full digest of the proof label and body. Check them at their new sites.
+full digest of the proof label and body. A point hit suggests the next
+ordinal. A digest page can confirm it without another bucket lookup.
+A mismatch or missing page falls back to point lookup. Two failed
+predictions suspend speculation until two point hits are adjacent.
+A stored sequence view supplies its own ordinals and syntax evidence.
+Recover the distinct written names from current tokens only on the paths
+that need them, including unused compressed header slots. Recheck at the
+current proof sites.
 Remember success only until a live scope exit drops that name. Rebuild
 missing rows from known syntax or take the ordinary path if syntax evidence
 is unavailable. A missing name invokes the original loop in source order
@@ -325,21 +331,33 @@ own checks.
 | `static_segments_written`, `static_columns_written` | Segments and segment/name columns submitted to the cache. Check errors and evictions separately for persistence. |
 | `static_column_reads`, `static_column_pairs` | Column loads and positions decoded before filtering through current spans. In-memory hits add neither. |
 | `static_column_bytes` | Stored value lengths for those loads including checksums, a subset of `static_read_bytes`. |
-| `static_locator_entries` | All digest and location entries unpacked in the requested buckets. |
-| `static_row_pages`, `static_rows_reused`, `static_row_pairs` | Forward pages loaded, selected rows restored and distinct names in those rows. A page may contain unselected rows. |
-| `static_dense_scans` | Blocks switching to rows because more than four names failed. Structural misses also use rows without incrementing this counter. |
+| `static_locator_buckets`, `static_locator_entries` | Distinct point buckets requested per index, including misses and publication, and complete entries unpacked from them. |
+| `static_digest_pages`, `static_predicted_rows` | Successful digest page loads and exact successor matches. The latter are a subset of reused positions. |
+| `static_rows_reused`, `static_row_pairs` | Positions reused on the row path and distinct written names in them. |
+| `static_replayed_rows` | Proofs whose names are recovered from live tokens using existing syntax evidence. Includes reused positions and syntax-only hits. |
+| `static_row_pages` | Retained for comparing older versions. R12 loads no forward name pages. |
+| `static_dense_scans` | Blocks switching to tokens because more than two names failed. Structural misses also use tokens without incrementing this counter. |
 | `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
 | `static_writes`, `static_evictions` | Records written or evicted across the static table. |
+| `static_budget_scans` | Exact passes over static value sizes, including bootstrap and reconciliation after replacements. |
+| `static_reclaimed_bytes` | Stored value bytes evicted on commit. Excludes overwritten values, keys and SQLite overhead. |
 
 The private `static_v1` table keeps its 24 MiB value budget and 2 MiB
-per-record limits. Existing clean body guards and R9/R10 syntax evidence
-remain usable. A cache carried forward from R10 can lack R11 segments.
+per-record limits. On first static publication, reconcile sizes and install
+transactional insert and update charges. Each charge counts the entire new
+value. Replacements and deletes can overstate the total. Reconcile before
+evicting, then remove oldest records to leave roughly one eighth free if
+the actual total exceeded the budget. This does not compact the database.
+Existing clean body guards and R9/R10 syntax evidence
+remain usable. R11 views, columns and point lookups also work. Old name
+pages age out with the rest of the table. Old segments lack digest pages.
 A whole-body pass does not backfill them. Damaged, missing or oversize
 records can increase work. Use a fresh private directory to measure a cold
 build, or omit caching to check a result independently. See
 [entry conditions](../projects/033-static-checks.en.md),
-[reader invalidation](../projects/033-static-visibility.en.md) and
-[storage and projection](../projects/033-static-index.en.md).
+[reader invalidation](../projects/033-static-visibility.en.md),
+[storage and projection](../projects/033-static-index.en.md) and
+[recovery and eviction](../projects/033-index-recovery.en.md).
 
 ## Evolution
 

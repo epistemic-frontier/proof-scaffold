@@ -17,6 +17,26 @@ ruff check .
 mypy
 ```
 
+## Review rules
+
+Start with [Reference 018](references/018-deterministic-review.en.md)
+([中文](references/018-deterministic-review.zh.md)) and
+[Project 033](projects/033-deterministic-review.en.md)
+([中文](projects/033-deterministic-review.zh.md)).
+Before changing review behavior, include the following in the proposal or PR.
+
+| Item | What to record |
+| --- | --- |
+| Claim | Stable ID, intended reader, exact predicate, applicable dialect and scope. Give the observation and the decision left to the author. |
+| Evidence | Minimal queries, primary and related locations, and the outcome when a fact is unavailable. |
+| Controls | One match, a near miss, a missing-evidence case and the expected output. For inherited rules include provider, merge key, conflict and local exclusion. |
+| Compatibility | Previous behavior, expected differences, migration or withdrawal and cost on relevant inputs. Explain any change to the fixed report. |
+
+Run the [review checks](benchmarks/project033/README.md) and the ordinary
+project checks. Keep generated proof files in temporary directories. A review
+finding alone cannot authorize changing a theorem, approving an axiom or
+marking a proof verified.
+
 ## Dev mode vs. user mode
 
 **Dev mode (multi-repo / local path deps)**

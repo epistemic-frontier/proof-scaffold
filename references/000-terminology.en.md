@@ -105,7 +105,14 @@ A digest does not imply verification, and equal names do not imply equal content
 
 ## 4. Provisional Terms Requiring Focused Review
 
-All terms identified for focused review in this round have been settled and moved into the normative tables below. New ambiguities should be added here as they arise.
+Addendum of 22 December 2026. These [Reference 018](018-deterministic-review.en.md) terms are provisional. Proof state, diagnostic and verification report retain their meanings in sections 8 and 9.
+
+| English term / code | Preferred Chinese | Meaning | Role |
+| --- | --- | --- | --- |
+| Analysis snapshot (`skfd.analysis.Snapshot`) | 分析快照 | Read-only observations about an entry and its resolved environment, with unavailable facts identified. | Shares facts among checks independently of proof construction state. |
+| Review rule (`skfd.lint.Rule`) | 审查规则 | An identified check with required facts and a deterministic predicate. | Offers review advice without adding an inference rule to the calculus. |
+| Review finding (`Finding`) | 审查意见 | One match with rule ID, location and explanation. | Informs the author without conferring a verifier verdict. |
+| Inherited rule | 继承的审查规则 | A declarative check obtained from a resolved dependency and composed by the consumer. | Retains origin and consumer authority without expanding proof visibility. |
 
 ## 5. Layer 1: Architectural and Representation Stages
 
@@ -407,6 +414,8 @@ historical or compatibility contracts until separately versioned migrations.
 - [Reference 012: Semantic Definition of Structures, Axioms, and Proofs](012-defining-structures-axioms-and-proofs.en.md)
 - [Reference 013: Proof API for Verification, Construction, Search, and Exchange](013-proof-api-for-verification-construction-search-and-exchange.en.md)
 - [Reference 017: Ontology Before Dependency](017-ontology-first-knowledge-organization.md)
+- [Reference 018 · Evidence and authority in deterministic review](018-deterministic-review.en.md)
+- [Project 033 · Shared analysis and deterministic review](../projects/033-deterministic-review.en.md)
 - [Project 024: First-Class Language Refactor](../projects/024-first-class-language-refactor.en.md)
 - [Project 026: Package Evolution Standard](../projects/026-package-evolution-standard.en.md)
 - [Project 027: Prelude Boundary RFC](../projects/027-prelude-boundary-rfc.en.md)

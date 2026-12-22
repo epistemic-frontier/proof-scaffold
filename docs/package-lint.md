@@ -1,5 +1,7 @@
 # Inherited review rules · experimental version 1
 
+[Review principles](../references/018-deterministic-review.en.md) · [Compatibility and tests](../projects/033-deterministic-review.en.md)
+
 A native Metamath proof package can publish deterministic advice. A consumer
 running `skfd lint --review` obtains that advice from its installed dependency
 graph. Ordinary `lint`, `format` and `verify` do not run inherited rules. Only

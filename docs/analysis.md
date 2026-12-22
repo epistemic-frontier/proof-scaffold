@@ -1,5 +1,7 @@
 # Shared Metamath analysis · R3
 
+[Review principles](../references/018-deterministic-review.en.md) · [Engineering record](../projects/033-deterministic-review.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.

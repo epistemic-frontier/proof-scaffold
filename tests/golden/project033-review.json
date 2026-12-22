@@ -1,0 +1,148 @@
+{
+  "ok": true,
+  "files": 1,
+  "changed": [],
+  "diagnostics": [],
+  "review": [
+    {
+      "entry": "review.mm",
+      "imports": {},
+      "compared_imports": [],
+      "skipped": {},
+      "theorems": 3,
+      "axiomatic_statements": [
+        {
+          "path": "review.mm",
+          "line": 4,
+          "label": "prem"
+        },
+        {
+          "path": "review.mm",
+          "line": 7,
+          "label": "law"
+        },
+        {
+          "path": "review.mm",
+          "line": 12,
+          "label": "pair"
+        },
+        {
+          "path": "review.mm",
+          "line": 14,
+          "label": "spare"
+        }
+      ],
+      "findings": [
+        {
+          "path": "review.mm",
+          "line": 8,
+          "label": "step",
+          "code": "RV005",
+          "message": "Nested implication with a conjunctive input. Sole local caller result (2 calls). Check whether separate $e premises fit that caller.",
+          "related": {
+            "path": "review.mm",
+            "line": 16,
+            "label": "result"
+          }
+        },
+        {
+          "path": "review.mm",
+          "line": 14,
+          "label": "spare",
+          "code": "RV001",
+          "message": "No leading description",
+          "related": null
+        },
+        {
+          "path": "review.mm",
+          "line": 14,
+          "label": "spare",
+          "code": "RV007",
+          "message": "$a in Bob contains K, declared by $c in Ada",
+          "related": {
+            "path": "review.mm",
+            "line": 3,
+            "label": "K"
+          }
+        },
+        {
+          "path": "review.mm",
+          "line": 14,
+          "label": "spare",
+          "code": "RV008",
+          "message": "Outside selected proof closures. Direct local callers: 0",
+          "related": null
+        },
+        {
+          "path": "review.mm",
+          "line": 15,
+          "label": "result",
+          "code": "RV002",
+          "message": "Unpaired math backtick",
+          "related": null
+        },
+        {
+          "path": "review.mm",
+          "line": 15,
+          "label": "result",
+          "code": "RV003",
+          "message": "Unresolved description reference ~ absent",
+          "related": null
+        },
+        {
+          "path": "review.mm",
+          "line": 16,
+          "label": "result",
+          "code": "RV006",
+          "message": "Proof in Bob uses prem from Ada",
+          "related": {
+            "path": "review.mm",
+            "line": 4,
+            "label": "prem"
+          }
+        },
+        {
+          "path": "review.mm",
+          "line": 18,
+          "label": "backup",
+          "code": "RV004",
+          "message": "Same literal theorem frame as result",
+          "related": {
+            "path": "review.mm",
+            "line": 16,
+            "label": "result"
+          }
+        }
+      ],
+      "usage": {
+        "targets": [
+          {
+            "label": "backup",
+            "theorems": 3,
+            "axiomatic_statements": 3,
+            "additional": 6
+          }
+        ],
+        "callers": {
+          "prem": {
+            "result": 2
+          },
+          "law": {
+            "step": 1
+          },
+          "step": {
+            "result": 2
+          },
+          "pair": {
+            "result": 1
+          },
+          "spare": {},
+          "result": {
+            "backup": 1
+          },
+          "backup": {}
+        }
+      }
+    }
+  ]
+}

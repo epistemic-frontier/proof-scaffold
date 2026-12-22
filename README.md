@@ -428,6 +428,7 @@ Start here:
 
 * [Project 031 · Proof engineering and program verification](projects/031-program-verification-boundary.en.md) ([中文](projects/031-program-verification-boundary.zh.md)) — how downstream projects use ProofScaffold and own their application claims.
 * [Project 032 · Choosing and refactoring proofs by cost](projects/032-proof-cost.en.md) ([中文](projects/032-proof-cost.zh.md)) — optional rule ranking, reuse proposals and downstream impact checks with `skfd proof-cost`. See [automatic lemma extraction](projects/032-lemma-extraction.en.md) ([中文](projects/032-lemma-extraction.zh.md)) for the checked refactoring workflow.
+* [Reference 018 · Evidence and authority in deterministic review](references/018-deterministic-review.en.md) ([中文](references/018-deterministic-review.zh.md)) explains which observations a rule may report. [Project 033](projects/033-deterministic-review.en.md) ([中文](projects/033-deterministic-review.zh.md)) records the R3 prototype, compatibility limits and [regression checks](benchmarks/project033/README.md).
 * `projects/009-logic_driver.md` — driver design, IR, and the Transient Monolith strategy.
 * `examples/` — minimal and larger proof examples.
 * `src/skfd/` — core toolchain implementation.

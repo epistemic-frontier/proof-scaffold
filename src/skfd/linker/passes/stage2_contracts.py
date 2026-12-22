@@ -14,7 +14,7 @@ from skfd.core.lir import (
 )
 from skfd.core.symbols import SymbolDef, SymbolId
 from skfd.core.unit import ProofUnitIR
-from skfd.verifier.mmverify import compressed_indices
+from skfd.core.proof_steps import named_steps
 
 
 @dataclass(frozen=True)
@@ -116,13 +116,7 @@ def run(units: list[ProofUnitIR], symtab: dict[SymbolId, SymbolDef]) -> Contract
                             sorted(needed, key=hyp_order.__getitem__)
                             + st.compressed.table
                         )
-                        used = {
-                            slots[i]
-                            for i in compressed_indices(
-                                [st.compressed.code], len(slots)
-                            )
-                            if i is not None and i < len(slots)
-                        }
+                        used = set(named_steps(slots, [st.compressed.code]))
                     details[st.label] = TheoremDetails(
                         label=st.label, direct_dependencies=used
                     )

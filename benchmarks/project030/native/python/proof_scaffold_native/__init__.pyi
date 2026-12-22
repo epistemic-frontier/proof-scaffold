@@ -1,0 +1,6 @@
+"""Public single-file review API. Results contain status, JSON bytes and stage times."""
+
+def lint(path: str, targets: list[str]) -> tuple[int, bytes, list[float]]: ...
+
+class Resident:
+    def lint(self, path: str, targets: list[str]) -> tuple[int, bytes, list[float]]: ...

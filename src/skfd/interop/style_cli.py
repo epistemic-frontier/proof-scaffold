@@ -13,7 +13,7 @@ from pathlib import Path
 from skfd.lint import RULES, Report
 from skfd.lint.model import Finding
 
-from .project import read_project
+from .project import read_project, validate_rule_id
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -48,6 +48,8 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
         raise ValueError(f"Use a regular source path, not a symlink: {path}")
     path = path.resolve()
     lint = args.cmd == "lint"
+    for code in a.ignore_inherited:
+        validate_rule_id(code)
     imports = (
         [validate_name(k) for k in args.require] if lint and args.require else None
     )
@@ -70,16 +72,18 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
     if not path.exists():
         raise ValueError(f"Source not found: {path}")
     folder = path if path.is_dir() else path.parent
-    project = read_project(folder)
+    project = read_project(folder, review=a.review and not a.review_rules)
     if project is None and folder != a.root and folder.is_relative_to(a.root):
-        project = read_project(a.root)
+        project = read_project(a.root, review=a.review and not a.review_rules)
     if imports is None and project:
         imports = project.imports
     if path.is_dir() and project and project.entry:
         entry = folder / project.entry
         if entry.resolve() != entry or not entry.is_file():
             raise ValueError(f"Invalid project entry {entry}")
-        a.metamath(entry, folder, imports or [], project.pins, lint)
+        a.metamath(
+            entry, folder, imports or [], project.pins, lint, project.ignored_rules
+        )
         return
     sources = _sources(path) if path.is_dir() else [path]
     if not sources:
@@ -89,7 +93,12 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             continue
         if source.suffix == ".mm":
             a.metamath(
-                source, folder, imports or [], project.pins if project else {}, lint
+                source,
+                folder,
+                imports or [],
+                project.pins if project else {},
+                lint,
+                project.ignored_rules if project else (),
             )
         elif source.suffix == ".py":
             if lint:
@@ -107,6 +116,10 @@ def _print_review(report: Report) -> None:
     )
     for code, reason in report.skipped.items():
         print(f"  Skipped {code} ({reason})")
+    for code, item in report.inherited.items():
+        print(
+            f"  {code} ({item['status']}) {item['kind']}={item['value']} @{item['sha256'][:12]}"
+        )
     if report.usage:
         for t in report.usage.targets:
             print(
@@ -154,7 +167,11 @@ def _run(args: argparse.Namespace) -> int:
     rules = tuple(args.review_rule) if args.cmd == "lint" else ()
     a = Analysis(
         (args.root or Path.cwd()).resolve(),
-        review=args.cmd == "lint" and (args.review or bool(targets) or bool(rules)),
+        review=args.cmd == "lint"
+        and (
+            args.review or bool(targets) or bool(rules) or bool(args.ignore_inherited)
+        ),
+        ignore_inherited=tuple(args.ignore_inherited) if args.cmd == "lint" else (),
         review_rules=rules,
         review_targets=targets,
     )
@@ -208,7 +225,9 @@ def _run(args: argparse.Namespace) -> int:
                     "files": len(a.files),
                     "changed": [str(p) for p in changed],
                     "diagnostics": [asdict(d) for d in a.issues],
-                    **({"review": [asdict(r) for r in a.reports]} if a.review else {}),
+                    **(
+                        {"review": [r.to_dict() for r in a.reports]} if a.review else {}
+                    ),
                 }
             )
         )
@@ -265,6 +284,13 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         metavar="CODE",
         choices=[r.code for r in RULES],
         help="Select a built-in review rule (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--ignore-inherited",
+        action="append",
+        default=[],
+        metavar="UNIT::ID",
+        help="Ignore a specific package advisory in this review (repeatable)",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from skfd.analysis import Declaration, Fact, Queries, Site
 
@@ -39,6 +39,13 @@ class Report:
     axiomatic_statements: list[Site] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     usage: Usage | None = None
+    inherited: dict[str, dict[str, str]] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        raw = asdict(self)
+        if not self.inherited:
+            del raw["inherited"]
+        return raw
 
     def sort(self) -> None:
         self.findings.sort(key=lambda f: (f.path, f.line, f.label, f.code))

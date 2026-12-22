@@ -7,7 +7,13 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from .store import validate_name
+from .store import NAME, validate_name
+
+
+def validate_rule_id(code: str) -> str:
+    if not isinstance(code, str) or not re.fullmatch(NAME + r"::[A-Za-z0-9_.-]+", code):
+        raise ValueError("Expected a unit::rule ID for inherited lint rules")
+    return code
 
 
 @dataclass(frozen=True)
@@ -17,9 +23,10 @@ class Project:
     imports: list[str] | None
     pins: dict[str, str]
     requires_dist: list[str]
+    ignored_rules: tuple[str, ...] = ()
 
 
-def read_project(root: Path) -> Project | None:
+def read_project(root: Path, *, review: bool = False) -> Project | None:
     path = root / "pyproject.toml"
     if not path.is_file():
         return None
@@ -51,8 +58,21 @@ def read_project(root: Path) -> Project | None:
         raise ValueError(
             "Expected tool.skfd.dependency-sha256 to map direct imports to SHA-256 digests"
         )
+    lint = spec.get("lint", {}) if review else {}
+    if not isinstance(lint, dict):
+        raise ValueError("Expected a tool.skfd.lint table")
+    ignored = lint.get("ignore-inherited", [])
+    if not isinstance(ignored, list):
+        raise ValueError(
+            "Expected tool.skfd.lint.ignore-inherited to list unit::rule IDs"
+        )
     return Project(
-        pkg.get("name", ""), entry, imports, pins, pkg.get("dependencies", [])
+        pkg.get("name", ""),
+        entry,
+        imports,
+        pins,
+        pkg.get("dependencies", []),
+        tuple(map(validate_rule_id, ignored)),
     )
 
 

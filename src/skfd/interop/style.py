@@ -13,6 +13,7 @@ from pathlib import Path
 
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
+from skfd.lint.packages import Inherited, resolve
 from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
@@ -39,6 +40,7 @@ class Analysis:
     reports: list[Report] = field(default_factory=list)
     providers: dict[str, Library] = field(default_factory=dict)
     review_rules: tuple[str, ...] = ()
+    ignore_inherited: tuple[str, ...] = ()
 
     def review_plan(self) -> Plan:
         return plan(select=self.review_rules, targets=self.review_targets)
@@ -80,6 +82,7 @@ class Analysis:
         imports: list[str],
         pins: dict[str, str],
         lint: bool,
+        ignored: tuple[str, ...] = (),
     ) -> None:
         graph = IncludeGraph(base)
         known: set[str] = set()
@@ -94,6 +97,14 @@ class Analysis:
                     known.update(f"{name}::{label}" for label in labels)
         before = len(self.issues)
         selection = self.review_plan() if lint and self.review else None
+        inherited = Inherited()
+        if selection and not self.review_rules and imports:
+            inherited = resolve(
+                self.root,
+                {k: self.providers[k].manifest for k in imports},
+                (*self.ignore_inherited, *ignored),
+            )
+            selection = Plan((*selection.rules, *inherited.rules), selection.targets)
         collector = (
             Source(path, {k: self.providers[k] for k in imports}, selection.requires)
             if selection
@@ -182,7 +193,9 @@ class Analysis:
                 current = graph.active[-1]
             error("MM001", str(exc))
         if selection and collector and len(self.issues) == before:
-            self.reports.append(selection.run(collector.snapshot()))
+            report = selection.run(collector.snapshot())
+            inherited.annotate(report)
+            self.reports.append(report)
         self.files.update(graph.seen)
 
     def python(self, path: Path, imports: list[str] | None) -> None:

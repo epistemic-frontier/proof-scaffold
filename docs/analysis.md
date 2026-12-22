@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R6
+# Shared Metamath analysis · R7
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -106,7 +106,7 @@ An unavailable capability causes the affected rules to be recorded in
 relations needed during construction. For instance, RV006 reads calls and
 owners. It needs names and frames during construction. The CLI projects
 each contract while scanning and can discard it immediately for this plan.
-For RV005, `callers_for(q, labels)` performs one restricted reverse scan
+For RV005, `callers_for(q, labels)` queries a restricted reverse relation
 after selecting candidates. It also works on R3 backends with only `callers`.
 RV008 requests a full reverse graph.
 
@@ -139,7 +139,8 @@ skfd lint --review-cache "$HOME/.cache/skfd-review" --review-cache-stats --json 
 
 The cache flag implies review. Statistics go to stderr. The Python counters
 accumulate for the lifetime of the handle. `hits` and `misses` count compressed
-proof requests, including reuse within a run. `writes` counts successful row
+slot histogram requests, including reuse within a run. Restored call rows
+bypass these requests. `writes` counts successful slot row
 inserts, `evictions` counts rows removed at commit, and `errors` counts cache
 problems. `provider_hits` and `provider_misses` concern direct MM summaries.
 For an independent run omit the cache flag or Python argument.
@@ -185,6 +186,40 @@ remain usable. The extra private table is disposable.
 The counters are operational observations. A lexical hit with a scope miss
 contributes to **both** counts. A newly projected contract may equal the old
 one. A rule finding may stay unchanged even if its input contracts changed.
+
+### Interpreting call graph statistics
+
+When a plan needs `Fact.CALLS` and a database is available, R7 enables
+graph reuse at the first local proof if the entry is at least 16 KiB or
+more than one file has already entered the include graph. Smaller entries
+that start with a local proof still use the slot cache. This is a cost
+heuristic. It never determines whether an existing fact is valid.
+
+The unit of reuse is a caller's ordered row of explicit assertion counts.
+Check proof tokens, the implicit prefix length in compressed proofs and
+the current resolution of every explicit reference. This includes unused
+header entries and proof-only hypotheses. A row contains spellings.
+Resolve providers, owners, source locations and traversal boundaries live.
+
+| Counter | Unit |
+| --- | --- |
+| `calls_reused`, `calls_built` | Validated rows and freshly computed rows, including ordinary proofs. Only successful rows count. |
+| `binding_misses` | Rows whose proof inputs matched but an explicit reference had changed class or disappeared. |
+| `graph_reused`, `graph_built` | Ordered reverse pages restored intact or transposed from current rows. |
+| `graph_writes`, `graph_evictions` | Successful SQLite writes and records evicted at commit, including entry directories. Oversize pages can be built without being written. |
+
+A directory for the previous entry path locates candidates even if callers
+have moved between pages. The ordered labels of a page determine its key.
+A different entry path, a lost directory or an evicted page can cost reuse.
+The directory never establishes that a candidate is still valid.
+
+For example, a warm run can have `calls_reused = 48618` and `hits = 0`.
+An edit to one header can require one new row, one reused histogram and
+one reverse page rebuild. Counters include work completed before a failure.
+An unavailable call relation never exposes a partial index. A released
+relation drops both orientations together. Queries for up to 128 labels
+use the indexed pages when present. Dense queries still scan the forward
+rows. Reachability is computed on demand for the current goals.
 
 ## Evolution
 

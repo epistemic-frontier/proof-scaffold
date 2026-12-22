@@ -99,9 +99,9 @@ def paired(
     unused_root: bool,
 ) -> None:
     """Independent caches, same entry path, alternating warm process order."""
-    versions = [baseline, ("r6", Path(sys.executable))]
+    versions = [baseline, ("r7", Path(sys.executable))]
     original: bytes | None = measure(
-        Path(sys.executable), entry, "r6-uncached", 1, False
+        Path(sys.executable), entry, "r7-uncached", 1, False
     )
     for i in range(pairs + 1 + int(after is not None or unused_root)):
         if i > pairs and unused_root:
@@ -144,17 +144,20 @@ def main() -> None:
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
     baselines.add_argument(
-        "--r4-python", type=Path, help="Pair cached R4 with R6 in separate directories"
+        "--r4-python", type=Path, help="Pair cached R4 with R7 in separate directories"
     )
     baselines.add_argument(
-        "--r5-python", type=Path, help="Pair cached R5 with R6 in separate directories"
+        "--r5-python", type=Path, help="Pair cached R5 with R7 in separate directories"
+    )
+    baselines.add_argument(
+        "--r6-python", type=Path, help="Pair cached R6 with R7 in separate directories"
     )
     parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
-    peer = args.r5_python or args.r4_python
+    peer = args.r6_python or args.r5_python or args.r4_python
     if peer and args.runs != 1:
         parser.error("Use --warm-pairs to repeat the cached comparison")
     if args.unused_root and (
@@ -169,7 +172,8 @@ def main() -> None:
             entry = Path(tmp).resolve() / "set.mm"
             if peer:
                 shutil.copyfile(args.database, entry)
-                baseline = ("r5" if args.r5_python else "r4", peer.absolute())
+                name = "r6" if args.r6_python else "r5" if args.r5_python else "r4"
+                baseline = (name, peer.absolute())
                 paired(entry, baseline, args.warm_pairs, args.after, args.unused_root)
                 return
             for phase, path in (("initial", args.database), ("edit", args.after)):

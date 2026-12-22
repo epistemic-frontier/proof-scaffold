@@ -17,6 +17,7 @@ from skfd.interop.store import Manifest, locate
 from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
+from . import usage
 from .blocks import BlockReader, Projections, compact_note
 from .cache import AnalysisCache, _Session
 from .dependencies import Dependencies, bindings, frame_key
@@ -332,6 +333,8 @@ class Source:
         self.entry = entry
         self.cache = cache
         self._blocks: BlockReader | None = None
+        self._graph: usage.CallGraph | None = None
+        self._postings: tuple[usage.Postings, ...] = ()
         self.retain = requirements(requested) if retain is None else frozenset(retain)
         self.imports = {n: p.manifest.sha256 for n, p in providers.items()}
         self.missing = {
@@ -396,8 +399,11 @@ class Source:
             self._blocks = BlockReader(self, decoder) if decoder else None
             try:
                 yield from self._collect(graph, decoder)
+                if self._graph and Fact.CALLS not in self.missing:
+                    self._postings = self._graph.finish()
             finally:
                 self._blocks = None
+                self._graph = None
         self.first.clear()
         self.indexes.clear()
         self._import_names.clear()
@@ -426,7 +432,35 @@ class Source:
                 site = Site(str(path), line, label)
                 self.boxes.declare(site, op, body)
                 if op != "$c":
+                    if (
+                        op == "$p"
+                        and not self.calls
+                        and decoder
+                        and decoder.db is not None
+                        and Fact.CALLS not in self.missing
+                        and (
+                            len(graph.seen) > 1
+                            or self.entry.stat().st_size >= usage._MIN_BYTES
+                        )
+                    ):
+                        self._graph = usage.CallGraph(
+                            decoder, self.entry, self.exports, self.imported_f
+                        )
+                        self._graph.assertions.update(
+                            k for k, d in self.declarations.items() if d.kind == "$a"
+                        )
+                    # Mirror the resolver's precedence. A proof cannot supply
+                    # its own label. Imported assertions remain visible.
+                    if self._graph:
+                        if op == "$p" and label in self.calls:
+                            # Raw analysis accepts duplicate callers. Use its
+                            # ordinary last-value semantics and scan in reverse queries.
+                            self._graph = None
+                        elif label not in self.exports:
+                            self._graph.assertions.discard(label)
                     self._declare(site, op, body, decoder)
+                    if self._graph and op in ("$a", "$p"):
+                        self._graph.assertions.add(label)
             yield path, line, label, op, body
 
     def _declare(
@@ -471,6 +505,13 @@ class Source:
             self.references[label] = References(packed, tuple(refs))
         if Fact.CALLS in self.missing or frame is None:
             return
+        if self._graph:
+            restored = self._graph.restore(
+                label, proof, len(frame.hypotheses) if packed else 0, self.frames.labels
+            )
+            if restored is not None:
+                self.calls[label] = restored
+                return
         try:
             if not proof or "?" in proof or (packed and end + 1 == len(proof)):
                 raise MMError("unfinished proof")
@@ -495,6 +536,10 @@ class Source:
             else:
                 counts = Counter(name for name in slots if name is not None)
             self.calls[label] = tuple(counts), tuple(counts.values())
+            if decoder:
+                decoder.stats.calls_built += 1
+            if self._graph:
+                self._graph.record(label, refs, self.calls[label])
         except MMError as exc:
             self.missing[Fact.CALLS] = f"{label}: {exc}"
 
@@ -520,6 +565,7 @@ class Source:
             self.references = {}
         if Fact.CALLS in retired:
             self.calls = {}
+            self._postings = ()
 
     def snapshot(self) -> Snapshot:
         if not self._complete:
@@ -538,6 +584,7 @@ class Source:
             MappingProxyType(self.boxes.constants),
             MappingProxyType(self.references),
             MappingProxyType(self.calls),
+            self._postings,
         )
 
 

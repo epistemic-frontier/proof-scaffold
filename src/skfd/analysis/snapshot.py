@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from types import MappingProxyType
 
 from skfd.proof.slice import Contract
 
 from .facts import Declaration, Fact, Origin, References, Site, Unavailable, Words
+from .usage import Postings
 
 # Parallel tuples preserve first-use order without a hash table per theorem.
 CallRow = tuple[tuple[str, ...], tuple[int, ...]]
@@ -31,6 +32,7 @@ class Snapshot:
     _constants: Mapping[str, Origin]
     _references: Mapping[str, References]
     _calls: Mapping[str, CallRow]
+    _postings: tuple[Postings, ...] = field(default=(), compare=False, repr=False)
 
     def _require(self, fact: Fact) -> None:
         if fact in self.unavailable:
@@ -97,10 +99,15 @@ class Snapshot:
             rows[label] = {}
         if not rows:
             return {}
-        for caller, calls in self._calls.items():
-            for name, count in zip(*calls, strict=True):
-                if name in rows:
-                    rows[name][caller] = count
+        # For dense requests a sequential traversal wins over repeated seeks.
+        if self._postings and len(rows) <= 128:
+            for page in self._postings:
+                page.collect(rows, self._calls)
+        else:
+            for caller, calls in self._calls.items():
+                for name, count in zip(*calls, strict=True):
+                    if name in rows:
+                        rows[name][caller] = count
         return MappingProxyType({k: MappingProxyType(v) for k, v in rows.items()})
 
     def callers(self, label: str) -> Mapping[str, int]:

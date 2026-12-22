@@ -55,3 +55,5 @@ Use the same opt-in `--review-cache DIR`. The block key version changes. R5 slot
 Undo restored five changed contracts directly from the original lexical block. The 25 fresh labels were all in the affected set. The unused root float required individual checks only in the first block. The remaining 942 needed none. The ordered projected labels exactly matched the changed labels on the local edit and root swap. Only `f1resrcmplf1dlem` and `f1resfz0f1d` required fresh projections on #5436. One conclusion changed key and one individual check failed. The swap tests ordering. Its compressed proofs have not been re-encoded or verified.
 
 On this host the single unused-root CLI pair fell from 20.653 s to 16.504 s. The median of three unedited warm runs rose from 16.878 s to 17.911 s. The single #5436 pair rose from 16.452 s to 17.045 s. Initial population time and disk use increased too. Keep reuse opt-in and measure storage overhead, static checks and global reconstruction separately before further optimization.
+
+[R7](033-call-graph.en.md) measures the remaining warm work and maintains the local call graph across edits.

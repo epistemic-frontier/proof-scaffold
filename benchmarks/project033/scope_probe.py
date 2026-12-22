@@ -147,6 +147,7 @@ def main() -> None:
     parser.add_argument("database", type=Path)
     parser.add_argument("--after", type=Path, help="Compare the pinned #5436 pair")
     parser.add_argument(
+        "--r6-python",
         "--r5-python",
         "--r4-python",
         dest="baseline",

@@ -355,3 +355,93 @@ projections in the 256-file case were restored, including 702 through
 individual checks. These observations support narrower invalidation. The
 unmodified warm median and the #5436 pair show no general latency gain.
 Keep caching optional.
+
+## R7 ordered call graph · 22 December 2026
+
+[Design](../../projects/033-call-graph.en.md) · [中文](../../projects/033-call-graph.zh.md) · [Counters](../../docs/analysis.md)
+
+Use the same three immutable inputs and R6 wheel above. Install the R7
+experimental wheel separately, or use its source checkout for the candidate.
+Run both processes on the same host. The pair driver uses new processes,
+independent directories, and alternating order after cold population.
+Its R3 comparison substitutes only the quoted absolute path. Time includes
+startup, static checks, rule execution and stdout. The extra probes are
+correctness and attribution controls. Keep their times separate.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_usage.py
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r6-python /env/r6/bin/python --warm-pairs 3 --unused-root
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r6-python /env/r6/bin/python
+uv run --frozen python benchmarks/project033/usage_probe.py /data/set.mm \
+  --r6-python /env/r6/bin/python
+uv run --frozen python benchmarks/project033/usage_probe.py /data/before.mm \
+  --after /data/after.mm --r6-python /env/r6/bin/python
+```
+
+For CPU sampling, use an existing warm private cache of the candidate for
+the same entry path. Repeat with the R6 interpreter and its own warm cache.
+The sampler uses a Linux CPU timer with a 3 ms interval and one attribution
+per delivered sample. Deferred delivery, interpreter overhead and shared CPU
+load limit precision. Compare stdout to the original invocation.
+
+```sh
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+python -m skfd.cli lint --json --review-cache /tmp/my-private-cache /data/set.mm > baseline.json
+python benchmarks/project033/phase_probe.py --review-cache /tmp/my-private-cache /data/set.mm > sampled.json
+cmp baseline.json sampled.json
+```
+
+### What the graph probe checks
+
+The [probe](usage_probe.py) runs an uncached reference and a cached candidate
+at the same temporary path. For every input compare first-use-ordered outgoing
+counts, the transpose in caller order, explicit references, literal predecessor
+sites, declaration line numbers, formulas, label owners, one selected closure
+and the default report. Compare all page postings to the dense reverse query.
+Track each call to `_Session.counts` and its current declaration independently
+of the cache counters. These inputs have compressed proofs throughout.
+
+Change only `( wl-dfclel.basic ) ACDF $.` to `( dfclel ) ACDF $.` at
+`wl-dfclel.just` in the temporary copy. The earlier literal frame is a
+controlled way to change one edge. The test makes no claim about a suitable
+replacement, axiom constraints, author intent or proof acceptance. The
+default report stays the same while the two orientations and the closure
+of `wl-dfclel` change. The assertions in that closure fall from 278 to
+276. Reverting restores the original relation digests.
+
+### Results on the experimental wheel
+
+R7 wheel `0.2.1+review.7` has SHA-256
+`112b96b06620db01e68f84d12b7d8a528a39020f4416804a3072b411308e9023`.
+The pinned R6 wheel is identified above. Linux, CPython 3.12.16, hash seed 7,
+shared CPUs, other checks running concurrently, filesystem cache retained.
+
+| Operation | R6 wall time (s) | R7 wall time (s) | R7 rows computed | R7 pages rebuilt |
+| --- | ---: | ---: | ---: | ---: |
+| Initial population | 35.104 | 36.897 | 48,618 | 446 |
+| Warm runs | 17.076 / 17.167 / 19.576 | 14.769 / 15.311 / 17.883 | 0 | 0 |
+| Unused root float | 18.251 | 15.079 | 0 | 0 |
+| Complete #5436 edit | 17.000 | 15.223 | 4 | 10 |
+
+The warm median fell by 10.8% on this run. Median warm peak RSS rose from
+217.8 to 240.2 MiB. Cold database size rose from 62,484,480 to 72,364,032
+bytes. Uncached R7 took 24.068 s. A single measurement after each kind of
+edit cannot establish a general latency gain. Retain opt-in caching.
+
+The two sampled runs gave 3,611 and 3,464 samples. Compressed slots, call
+graph work and the residual `_declare` bucket together took 25.3% and
+19.7% respectively. Static checks took 20.5% and 21.1%. Sparse reverse
+queries fell from 1.16% to 0.14%. These categories reflect the nearest
+recognized stack frame. They include data movement and bookkeeping.
+
+All 11 outputs on 4117c0ce and its unused-root variant matched R3 with
+975 findings. The seven outputs covering #5436 matched the two pinned R3
+digests with 934 then 933 findings. On that real edit, four outgoing rows
+changed. The four observed slot requests were for exactly those proofs,
+including the relocated `f1resfz0f1d`. Ten of 440 reverse pages changed,
+including changes of caller order. On the four external workspaces,
+uncached, cold and warm outputs still matched the stored R3 reports.
+The 256-file workload reused all 2,302 caller rows and 20 reverse pages.

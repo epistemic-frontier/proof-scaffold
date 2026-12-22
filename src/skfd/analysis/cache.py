@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from itertools import chain
 from pathlib import Path
+from typing import Literal
 
 from skfd.core.proof_steps import named_steps
 
@@ -22,6 +23,7 @@ _MAX_RECORD = 256 * 1024
 _MAX_BLOCK = 2 * 1024 * 1024
 _BLOCK_BUDGET = 128 * 1024 * 1024
 _FRAME_BUDGET = 64 * 1024 * 1024
+_GRAPH_BUDGET = 32 * 1024 * 1024
 
 
 @dataclass
@@ -45,6 +47,27 @@ class CacheStats:
     frames_rebound: int = 0
     frame_writes: int = 0
     frame_evictions: int = 0
+    calls_reused: int = 0
+    calls_built: int = 0
+    binding_misses: int = 0
+    graph_reused: int = 0
+    graph_built: int = 0
+    graph_writes: int = 0
+    graph_evictions: int = 0
+
+
+def _trim(
+    db: sqlite3.Connection,
+    table: Literal["blocks_v1", "frames_v1", "graph_v1"],
+    budget: int,
+) -> int:
+    return db.execute(
+        f"DELETE FROM {table} WHERE rowid IN ("
+        "SELECT id FROM (SELECT rowid AS id,"
+        " sum(length(value)) OVER (ORDER BY rowid DESC) AS used"
+        f" FROM {table}) WHERE used > ?)",
+        (budget,),
+    ).rowcount
 
 
 @dataclass
@@ -74,6 +97,10 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS frames_v1 "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS graph_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -82,12 +109,18 @@ class AnalysisCache:
             db = None
 
         try:
-            before = self.stats.writes, self.stats.block_writes, self.stats.frame_writes
+            before = (
+                self.stats.writes,
+                self.stats.block_writes,
+                self.stats.frame_writes,
+                self.stats.graph_writes,
+            )
             yield _Session(db, self.stats)
             if db is not None and before != (
                 self.stats.writes,
                 self.stats.block_writes,
                 self.stats.frame_writes,
+                self.stats.graph_writes,
             ):
                 try:
                     removed = db.execute(
@@ -95,28 +128,18 @@ class AnalysisCache:
                         "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
                         (_LIMIT,),
                     ).rowcount
-                    evicted = 0
+                    blocks = frames = pages = 0
                     if before[1] != self.stats.block_writes:
-                        evicted = db.execute(
-                            "DELETE FROM blocks_v1 WHERE rowid IN ("
-                            "SELECT id FROM (SELECT rowid AS id,"
-                            " sum(length(value)) OVER (ORDER BY rowid DESC) AS used"
-                            " FROM blocks_v1) WHERE used > ?)",
-                            (_BLOCK_BUDGET,),
-                        ).rowcount
-                    dropped = 0
+                        blocks = _trim(db, "blocks_v1", _BLOCK_BUDGET)
                     if before[2] != self.stats.frame_writes:
-                        dropped = db.execute(
-                            "DELETE FROM frames_v1 WHERE rowid IN ("
-                            "SELECT id FROM (SELECT rowid AS id,"
-                            " sum(length(value)) OVER (ORDER BY rowid DESC) AS used"
-                            " FROM frames_v1) WHERE used > ?)",
-                            (_FRAME_BUDGET,),
-                        ).rowcount
+                        frames = _trim(db, "frames_v1", _FRAME_BUDGET)
+                    if before[3] != self.stats.graph_writes:
+                        pages = _trim(db, "graph_v1", _GRAPH_BUDGET)
                     db.commit()
                     self.stats.evictions += removed
-                    self.stats.block_evictions += evicted
-                    self.stats.frame_evictions += dropped
+                    self.stats.block_evictions += blocks
+                    self.stats.frame_evictions += frames
+                    self.stats.graph_evictions += pages
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:
@@ -177,12 +200,14 @@ class _Session:
             self.stats.errors += 1
             self.db = None
 
-    def read_block(self, key: bytes) -> bytes | None:
+    def read_block(self, key: bytes, *, graph: bool = False) -> bytes | None:
         if self.db is None:
             return None
         try:
             row = self.db.execute(
-                "SELECT value FROM blocks_v1 WHERE key=? AND length(value)<=?",
+                "SELECT value FROM graph_v1 WHERE key=? AND length(value)<=?"
+                if graph
+                else "SELECT value FROM blocks_v1 WHERE key=? AND length(value)<=?",
                 (key, _MAX_BLOCK + 32),
             ).fetchone()
             if row is None:
@@ -203,7 +228,7 @@ class _Session:
         self.stats.errors += 1
         return None
 
-    def write_block(self, key: bytes, raw: bytes) -> None:
+    def write_block(self, key: bytes, raw: bytes, *, graph: bool = False) -> None:
         if self.db is None or len(raw) > _MAX_BLOCK:
             return
         payload = zlib.compress(raw, level=1)
@@ -211,10 +236,15 @@ class _Session:
             return
         try:
             self.db.execute(
-                "INSERT OR REPLACE INTO blocks_v1(key, value) VALUES (?, ?)",
+                "INSERT OR REPLACE INTO graph_v1(key, value) VALUES (?, ?)"
+                if graph
+                else "INSERT OR REPLACE INTO blocks_v1(key, value) VALUES (?, ?)",
                 (key, sha256(key + payload).digest() + payload),
             )
-            self.stats.block_writes += 1
+            if graph:
+                self.stats.graph_writes += 1
+            else:
+                self.stats.block_writes += 1
         except sqlite3.Error:
             self.stats.errors += 1
             self.db = None

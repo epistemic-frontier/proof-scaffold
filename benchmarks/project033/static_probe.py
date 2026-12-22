@@ -44,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r12":
+        if version != "r13":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -89,7 +89,7 @@ def observe(entry: Path, version: str) -> int:
                 return result
 
             stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
-        if version == "r12":
+        if version == "r13":
             from skfd.interop.static_index import ReaderIndex
 
             get = ReaderIndex._column
@@ -116,6 +116,9 @@ def main() -> int:
     peers.add_argument(
         "--r11-python", type=Path, help="Independently cached R11 control"
     )
+    peers.add_argument(
+        "--r12-python", type=Path, help="Independently cached R12 control"
+    )
     peers.add_argument("--r8-python", type=Path, help="Uncached R8 control")
     peers.add_argument("--r9-python", type=Path, help="Independently cached R9 control")
     peers.add_argument(
@@ -128,13 +131,13 @@ def main() -> int:
         action="store_true",
         help="Also remove three widely used names separately",
     )
-    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11", "r12"])
+    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13"])
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    peer = next((f"r{i}" for i in range(8, 12) if getattr(args, f"r{i}_python")), None)
+    peer = next((f"r{i}" for i in range(8, 13) if getattr(args, f"r{i}_python")), None)
     if peer is None:
-        parser.error("Specify an R8, R9, R10 or R11 reference interpreter")
+        parser.error("Specify an R8, R9, R10, R11 or R12 reference interpreter")
     reference = Path(getattr(args, f"{peer}_python")).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
@@ -179,7 +182,7 @@ def main() -> int:
                 reference, peer, status
             )
             report, observed, bindings, _, _, columns, stats = invoke(
-                Path(sys.executable), "r12", status
+                Path(sys.executable), "r13", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -191,7 +194,7 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer in ("r10", "r11"):
+            if peer in ("r10", "r11", "r12"):
                 assert old_bindings == bindings
             if peer != "r8":
                 assert old == observed
@@ -211,6 +214,10 @@ def main() -> int:
             if removed:
                 assert not result["review"]
                 assert columns == [removed]
+                if removed != "df-topgen":
+                    assert not stats["static_pack_reads"]
+                else:
+                    assert stats["static_pack_hits"] == 1
                 assert (
                     not stats["static_row_pages"] and not stats["static_proofs_indexed"]
                 )
@@ -247,7 +254,15 @@ def main() -> int:
                         == 921
                     )
                     assert stats["static_predicted_rows"] >= 900
-                    assert stats["static_locator_entries"] < 500
+                    assert stats["static_route_hits"] == 21
+                    assert stats["static_locator_entries"] == 0
+                    assert stats["static_route_reads"] <= 25
+                    if peer == "r12":
+                        assert baseline["static_locator_entries"] == 338
+                        assert (
+                            baseline["static_predicted_rows"]
+                            == stats["static_predicted_rows"]
+                        )
                     assert stats["static_row_pages"] == 0
                     if peer == "r11":
                         assert baseline["static_row_pages"] == 23
@@ -309,7 +324,7 @@ def main() -> int:
                         reference_indexed=baseline.get("static_proofs_indexed"),
                         reference_read_bytes=baseline.get("static_read_bytes"),
                         requested_columns=columns,
-                        r12_checks=len(observed),
+                        r13_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(

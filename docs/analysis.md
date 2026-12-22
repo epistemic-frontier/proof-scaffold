@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R12
+# Shared Metamath analysis · R13
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -299,11 +299,20 @@ more than two suspects, replay names from the proof tokens already supplied
 by the statement reader. A missing required column also selects this path
 for the entire block. Never infer absence from a missing column.
 
+Large segments keep costly columns individually and store the rest on
+bounded pages grouped by estimated recovery work. A direct miss can
+probe up to four pages. Compare the complete label before decoding
+positions. A page miss may trigger token replay even on later visits.
+
 On split, merge, reorder or replacement, locate unchanged rows by the
 full digest of the proof label and body. A point hit suggests the next
 ordinal. A digest page can confirm it without another bucket lookup.
 A mismatch or missing page falls back to point lookup. Two failed
 predictions suspend speculation until two point hits are adjacent.
+Small batches and old segments keep exact point entries. For large
+batches a short tag suggests one or more positions. Every candidate
+needs a full digest match on its page before use. A missing page
+disables the corresponding route.
 A stored sequence view supplies its own ordinals and syntax evidence.
 Recover the distinct written names from current tokens only on the paths
 that need them, including unused compressed header slots. Recheck at the
@@ -330,15 +339,20 @@ own checks.
 | `static_proofs_indexed`, `static_pairs_indexed` | New proof rows and distinct written names per new row staged from clean blocks. Repeated names count once within a proof. |
 | `static_segments_written`, `static_columns_written` | Segments and segment/name columns submitted to the cache. Check errors and evictions separately for persistence. |
 | `static_column_reads`, `static_column_pairs` | Column loads and positions decoded before filtering through current spans. In-memory hits add neither. |
-| `static_column_bytes` | Stored value lengths for those loads including checksums, a subset of `static_read_bytes`. |
+| `static_column_bytes` | Value bytes read during successful column loads, including checksums and other pages considered in a successful packed search. |
+| `static_columns_packed`, `static_packs_written` | Logical names assigned to packs and physical pages submitted to the cache. The first is included in `static_columns_written`. |
+| `static_pack_reads`, `static_pack_bytes`, `static_pack_hits` | Loaded pages, their stored value bytes and exact label hits. Includes pages searched unsuccessfully. Byte counts overlap `static_column_bytes`. |
+| `static_routes_written` | Compact route buckets submitted for publication. |
+| `static_route_reads`, `static_route_entries`, `static_route_hits` | Nonempty compact route buckets loaded, entries in those buckets and positions confirmed via full digest comparison. Includes bucket reads for publication. |
 | `static_locator_buckets`, `static_locator_entries` | Distinct point buckets requested per index, including misses and publication, and complete entries unpacked from them. |
 | `static_digest_pages`, `static_predicted_rows` | Successful digest page loads and exact successor matches. The latter are a subset of reused positions. |
 | `static_rows_reused`, `static_row_pairs` | Positions reused on the row path and distinct written names in them. |
 | `static_replayed_rows` | Proofs whose names are recovered from live tokens using existing syntax evidence. Includes reused positions and syntax-only hits. |
-| `static_row_pages` | Retained for comparing older versions. R12 loads no forward name pages. |
+| `static_row_pages` | Retained for comparing older versions. R12 and R13 load no forward name pages. |
 | `static_dense_scans` | Blocks switching to tokens because more than two names failed. Structural misses also use tokens without incrementing this counter. |
 | `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
 | `static_writes`, `static_evictions` | Records written or evicted across the static table. |
+| `static_pack_evictions`, `static_eviction_batches` | Physical pack rows removed and nonempty static DELETE statements on commit. One statement may remove many rows. |
 | `static_budget_scans` | Exact passes over static value sizes, including bootstrap and reconciliation after replacements. |
 | `static_reclaimed_bytes` | Stored value bytes evicted on commit. Excludes overwritten values, keys and SQLite overhead. |
 
@@ -346,18 +360,25 @@ The private `static_v1` table keeps its 24 MiB value budget and 2 MiB
 per-record limits. On first static publication, reconcile sizes and install
 transactional insert and update charges. Each charge counts the entire new
 value. Replacements and deletes can overstate the total. Reconcile before
-evicting, then remove oldest records to leave roughly one eighth free if
-the actual total exceeded the budget. This does not compact the database.
+evicting. On actual overflow, remove packed pages in increasing recovery
+bands, oldest first within each band. Aim for one eighth free within the
+last necessary band. Stop before entering another band just for headroom.
+If all packs are exhausted, take the required oldest core records. When
+no packs were removed in the transaction, retain the one-eighth target
+only until 128 FIFO rows have been removed. Enforce the hard byte limit
+even if that requires more rows. SQLite may reuse freed pages without
+shrinking the file.
 Existing clean body guards and R9/R10 syntax evidence
 remain usable. R11 views, columns and point lookups also work. Old name
-pages age out with the rest of the table. Old segments lack digest pages.
+pages age out with the rest of the table. R11 segments lack digest pages.
 A whole-body pass does not backfill them. Damaged, missing or oversize
 records can increase work. Use a fresh private directory to measure a cold
 build, or omit caching to check a result independently. See
 [entry conditions](../projects/033-static-checks.en.md),
 [reader invalidation](../projects/033-static-visibility.en.md),
-[storage and projection](../projects/033-static-index.en.md) and
-[recovery and eviction](../projects/033-index-recovery.en.md).
+[storage and projection](../projects/033-static-index.en.md),
+[recovery and eviction](../projects/033-index-recovery.en.md) and
+[retention costs](../projects/033-index-retention.en.md).
 
 ## Evolution
 

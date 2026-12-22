@@ -20,13 +20,13 @@ from replay import R3
 from skfd.analysis.blocks import Event
 from skfd.cli import main
 from skfd.interop.static_blocks import _Readers
+from skfd.interop.static_storage import _route_key
+from skfd.analysis.cache import _PACK_PREFIX
 from skfd.interop.static_index import (
     _PAGE,
     ReaderIndex,
     _column_key,
-    _locator_key,
     _digest_key,
-    _prefix,
 )
 
 
@@ -88,17 +88,23 @@ def run(entry: Path) -> None:
         )
         assert stats["static_columns_written"] == len(names)
         segment = sha256(b"skfd.static.segment.1\0" + b"".join(digests)).digest()
+        with closing(sqlite3.connect(next(Path(folder).glob("*.sqlite3")))) as db:
+            sizes = dict(db.execute("SELECT key,length(value) FROM static_v1"))
         records = {
             "views": views,
             "guards": guards,
             "digest_pages": {
                 _digest_key(segment, i // _PAGE) for i in range(0, len(digests), _PAGE)
             },
-            "columns": {_column_key(segment, name) for name in names},
-            "locators": {_locator_key(_prefix(d)) for d in digests},
+            "direct": {_column_key(segment, name) for name in names}.intersection(
+                sizes
+            ),
+            "packs": {key for key in sizes if key.startswith(_PACK_PREFIX)},
+            "routes": {_route_key(d) for d in digests},
         }
-        with closing(sqlite3.connect(next(Path(folder).glob("*.sqlite3")))) as db:
-            sizes = dict(db.execute("SELECT key,length(value) FROM static_v1"))
+        assert len(records["packs"]) == stats["static_packs_written"]
+        assert len(records["direct"]) + stats["static_columns_packed"] == len(names)
+        assert len(records["routes"]) == stats["static_routes_written"]
         stored = {k: sum(sizes[key] for key in keys) for k, keys in records.items()}
         assert (
             sum(stored.values()) == sum(sizes.values()) == stats["static_write_bytes"]

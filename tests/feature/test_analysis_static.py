@@ -1,4 +1,4 @@
-"""R9 through R12. Keep the original static checks as the fresh reference for every edit."""
+"""R9 through R13. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -871,3 +871,35 @@ def test_random_order_suspends_prediction_until_an_adjacent_pair(
     assert stats.static_digest_pages == 4
     assert stats.static_predicted_rows == 2
     assert not stats.static_proofs_checked and not stats.static_proofs_indexed
+
+
+@pytest.mark.parametrize("drop", [False, True])
+def test_packed_recovery_preserves_the_first_bad_name(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drop: bool
+) -> None:
+    from skfd.analysis import cache
+    from skfd.interop import static_index, static_storage
+
+    monkeypatch.setattr(static_index, "_LARGE", 2)
+    monkeypatch.setattr(static_storage, "_LARGE", 2)
+    entry = tmp_path / "example.mm"
+    prefix = block("$c T $. a $a T $. b $a T $. c $a T $.")
+    proof = block("x $p T $= c $. y $p T $= ( b a c ) C $.")
+    first = check(entry, prefix + proof)
+    assert first.cache and first.cache.stats.static_columns_packed == 3
+    if drop:
+        with closing(sqlite3.connect(tmp_path / "cache" / cache._DATABASE)) as db:
+            assert db.execute("DELETE FROM static_v1 WHERE length(key)>32").rowcount > 0
+            db.commit()
+    broken = check(entry, block("$c T $. c $a T $.") + proof)
+    assert [i.message for i in broken.issues] == [
+        "y uses unknown or inactive label 'b'"
+    ]
+    assert broken.cache and broken.cache.stats.static_replayed_rows == (
+        2 if drop else 0
+    )
+    assert broken.cache.stats.static_pack_hits == (0 if drop else 2)
+    assert not check(entry, prefix + proof).issues
+    moved = check(entry, prefix + block("y $p T $= ( b a c ) C $. x $p T $= c $."))
+    assert moved.cache and moved.cache.stats.static_route_hits == 2
+    assert not moved.cache.stats.static_proofs_checked

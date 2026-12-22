@@ -8,16 +8,24 @@ from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
-from itertools import accumulate, pairwise
+from itertools import accumulate
 
 from skfd.analysis.cache import _Session
+
+from .static_storage import (
+    _LARGE,
+    Ref as Ref,
+    Routes,
+    _column_key as _column_key,
+    packed_column,
+    write_columns,
+)
 
 # A segment is the ordered sequence of new, clean proof digests in a batch.
 # Native blocks are bounded to 512 KiB and always fit in one fresh batch.
 _LIMIT = 1 << 16
 _BATCH_BYTES = 16 * 1024 * 1024
 _PAGE = 64
-Ref = tuple[bytes, int]
 Span = tuple[str, int, int]
 
 
@@ -34,10 +42,6 @@ def _digest_key(segment: bytes, page: int) -> bytes:
     return sha256(
         b"skfd.static.digests.1\0" + segment + struct.pack("<I", page)
     ).digest()
-
-
-def _column_key(segment: bytes, name: str) -> bytes:
-    return sha256(b"skfd.static.column.2\0" + segment + name.encode()).digest()
 
 
 @dataclass
@@ -78,6 +82,10 @@ class ReaderIndex:
 
     def __init__(self, db: _Session) -> None:
         self.db = db
+        self._routes = Routes(db)
+        self._guards: dict[bytes, bytes] = {}
+        self._guard_bytes = 0
+        self._costs: dict[str, int] = {}
         self._locations: dict[int, dict[bytes, Ref]] = {}
         self._legacy: dict[int, set[bytes]] = {}
         self._updated: set[int] = set()
@@ -100,7 +108,28 @@ class ReaderIndex:
         return self._locations[prefix]
 
     def locate(self, digest: bytes) -> Ref | None:
-        return self._bucket(_prefix(digest)).get(digest)
+        point = self._bucket(_prefix(digest)).get(digest)
+        if point is not None:
+            return point
+        for candidate in self._routes.candidates(digest):
+            if self._matches(candidate, digest):
+                self.db.stats.static_route_hits += 1
+                return candidate
+        return None
+
+    def _matches(self, ref: Ref, digest: bytes) -> bool:
+        segment, i = ref
+        key = _digest_key(segment, i // _PAGE)
+        page = self._pages.get(key)
+        if page is None:
+            page = self.db.read_block(key, table="static_v1") or b""
+            self.db.stats.static_digest_pages += bool(page)
+            self._pages[key] = page
+            if len(self._pages) > 8:
+                self._pages.popitem(last=False)
+        else:
+            self._pages.move_to_end(key)
+        return page.startswith(digest, (i % _PAGE) * 32)
 
     def locations(self, digests: list[bytes]) -> list[Ref | None]:
         """Use a point lookup as an anchor. Order alone is never evidence."""
@@ -111,17 +140,7 @@ class ReaderIndex:
             if misses < 2 and previous is not None:
                 segment, i = previous
                 i += 1
-                key = _digest_key(segment, i // _PAGE)
-                page = self._pages.get(key)
-                if page is None:
-                    page = self.db.read_block(key, table="static_v1") or b""
-                    self.db.stats.static_digest_pages += bool(page)
-                    self._pages[key] = page
-                    if len(self._pages) > 8:
-                        self._pages.popitem(last=False)
-                else:
-                    self._pages.move_to_end(key)
-                if page.startswith(digest, (i % _PAGE) * 32):
+                if self._matches((segment, i), digest):
                     self.db.stats.static_predicted_rows += 1
                     misses = 0
                     previous = (segment, i)
@@ -152,7 +171,8 @@ class ReaderIndex:
         return digest in self._legacy[prefix]
 
     def _column(self, segment: str, name: str) -> tuple[int, ...] | None:
-        key = _column_key(bytes.fromhex(segment), name)
+        source = bytes.fromhex(segment)
+        key = _column_key(source, name)
         values = self._columns.get(key)
         if values is not None:
             self._columns.move_to_end(key)
@@ -161,7 +181,9 @@ class ReaderIndex:
         before = stats.static_read_bytes
         raw = self.db.read_block(key, table="static_v1")
         if raw is None:
-            return None
+            raw = packed_column(self.db, source, name)
+            if raw is None:
+                return None
         values = tuple(accumulate(struct.unpack(f"<{len(raw) // 2}H", raw)))
         stats.static_column_reads += 1
         stats.static_column_pairs += len(values)
@@ -207,7 +229,9 @@ class ReaderIndex:
         count = len(digests) - len(refs)
         if self._bytes >= _BATCH_BYTES or len(self._digests) + count > _LIMIT:
             self._flush()
+            self._write_guards()
         spans: list[Span] = []
+        touched: set[str] = set()
         stats = self.db.stats
         for i, digest in enumerate(digests):
             if i not in refs:
@@ -216,6 +240,7 @@ class ReaderIndex:
                 refs[i] = (b"", ordinal)
                 self._digests.append(digest)
                 self._bytes += len(" ".join(names).encode())
+                touched.update(names)
                 for name in names:
                     self._postings.setdefault(name, []).append(ordinal)
                 stats.static_proofs_indexed += 1
@@ -227,6 +252,10 @@ class ReaderIndex:
                 spans[-1] = (s, start, size + 1)
             else:
                 spans.append((s, first, 1))
+        # A missing column forces recovery of all proofs in each affected
+        # block, even if several of its readers share that same block.
+        for name in touched:
+            self._costs[name] = self._costs.get(name, 0) + len(digests)
         owners: dict[str, list[str]] = {}
         if len({s for s, _, _ in spans}) > 1:
             sources: dict[str, set[str]] = {}
@@ -239,13 +268,29 @@ class ReaderIndex:
         else:
             self.db.write_block(key, view.encode(b""), table="static_v1")
 
+    def guard(self, key: bytes, data: bytes) -> None:
+        """Publish guards after reader data, within a bounded staging window."""
+        if self._guard_bytes + len(data) > _BATCH_BYTES or len(self._guards) >= _LIMIT:
+            self._write_guards()
+        self._guards[key] = data
+        self._guard_bytes += len(data)
+
+    def _write_guards(self) -> None:
+        for key, data in self._guards.items():
+            self.db.write_block(key, data, table="static_v1")
+        self._guards.clear()
+        self._guard_bytes = 0
+
     def _flush(self) -> None:
         if not self._digests:
             return
         segment = sha256(b"skfd.static.segment.1\0" + b"".join(self._digests)).digest()
-        for i, digest in enumerate(self._digests):
-            self._bucket(_prefix(digest))[digest] = (segment, i)
-            self._updated.add(_prefix(digest))
+        if len(self._digests) >= _LARGE:
+            self._routes.publish(segment, self._digests)
+        else:
+            for i, digest in enumerate(self._digests):
+                self._bucket(_prefix(digest))[digest] = (segment, i)
+                self._updated.add(_prefix(digest))
         if len(self._digests) > 1:
             for i in range(0, len(self._digests), _PAGE):
                 self.db.write_block(
@@ -253,19 +298,11 @@ class ReaderIndex:
                     b"".join(self._digests[i : i + _PAGE]),
                     table="static_v1",
                 )
-        for name, values in self._postings.items():
-            # Increasing positions fit in 16 bits. Small gaps compress
-            # particularly well for the most frequently written names.
-            gaps = [values[0], *(b - a for a, b in pairwise(values))]
-            self.db.write_block(
-                _column_key(segment, name),
-                struct.pack(f"<{len(gaps)}H", *gaps),
-                table="static_v1",
-            )
+        write_columns(self.db, segment, self._postings, self._costs)
         for key, view in self._pending.items():
             self.db.write_block(key, view.encode(segment), table="static_v1")
         self.db.stats.static_segments_written += 1
-        self.db.stats.static_columns_written += len(self._postings)
+        self._costs.clear()
         self._pending.clear()
         self._digests.clear()
         self._postings.clear()
@@ -282,3 +319,4 @@ class ReaderIndex:
                 b"".join(struct.pack("<32s32sH", d, s, i) for d, (s, i) in latest),
                 table="static_v1",
             )
+        self._write_guards()

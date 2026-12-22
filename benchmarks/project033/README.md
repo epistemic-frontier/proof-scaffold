@@ -1071,3 +1071,180 @@ four regions total 152.525 / 40.378 ms. The same instrumented commands
 took 11.868 / 12.024 CPU seconds overall. The independent unused-root
 `$f` control again built no frames, scheduled no name checks and added
 no proof rows. Keep caching opt-in.
+
+## R13 index retention
+
+[Design](../../projects/033-index-retention.en.md) · [中文](../../projects/033-index-retention.zh.md) · [Counters](../../docs/analysis.md#interpreting-static-checks)
+
+Run these R13 scripts from this directory. Use separate installed interpreters
+for R12 (`f504963`) and R13, the three pinned inputs from R11, and an empty
+work directory. Use each earlier revision's scripts for its historical commands.
+Use Linux, CPython 3.12.16 for the recorded runs, with assertions enabled.
+
+```bash
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH
+work=$(mktemp -d)
+cp /data/before.mm "$work/set.mm"
+for rev in 12 13; do
+  python="$R12"
+  if test "$rev" = 13; then python="$R13"; fi
+  "$python" -m skfd.cli lint --review --json --review-cache "$work/seed$rev" "$work/set.mm" > "$work/out$rev"
+  "$python" restore_probe.py /data "$work/seed$rev" --runs 15
+  "$python" history_probe.py
+  "$python" -m skfd.cli lint --review --json --review-cache "$work/main$rev" /data/set.mm > "$work/main-out$rev"
+  "$python" column_probe.py /data/set.mm "$work/main$rev" --runs 5
+done
+cmp "$work/out12" "$work/out13"
+cmp "$work/main-out12" "$work/main-out13"
+for policy in fifo fanout; do
+  "$R12" retention_probe.py /data "$work/seed12" "$policy"
+done
+"$R12" trim_probe.py /data "$work/seed12" fanout --runs 7
+"$R13" trim_probe.py /data "$work/seed13" recovery --runs 7
+for policy in same band matched tight severe steps fifo unbounded; do
+  "$R13" priority_probe.py /data "$work/seed13" "$policy"
+done
+"$R13" value_probe.py /data/before.mm "$work/seed13"
+"$R13" value_probe.py /data/set.mm "$work/main13"
+"$R13" reader_cost.py /data/set.mm
+"$R13" aging_probe.py /data
+"$R13" aging_probe.py /data --r12-python "$R12"
+"$R13" visibility_sweep.py
+"$R13" row_sweep.py
+"$R13" static_probe.py /data/set.mm --r12-python "$R12" --fanout
+"$R13" static_probe.py /data/before.mm --after /data/after.mm --r12-python "$R12"
+"$R13" repeat_edit.py "$R12" 5 /data
+"$R13" repeat_edit.py "$R12" 3 /data --deletions --warm-pairs 3
+"$R13" replay.py /data/set.mm --r12-python "$R12" --warm-pairs 1 --unused-root
+```
+
+### Physical cost and retained facts
+
+The pre-edit #5436 seed has 47,673 proofs and 42,786 names. R12 uses
+49,451 static records and 8,759,482 stored value bytes. R13 uses 4,872
+records and 5,702,133 bytes. These include 912 guards, 912 views, 1,024
+route buckets, 745 digest pages, 767 direct columns and 512 pages for
+42,019 packed columns. The main snapshot changes from 50,336 records
+and 8,930,644 bytes to 4,961 records and 5,820,678 bytes. The whole
+SQLite file changes from 90,738,688 to 83,992,576 bytes there.
+
+With the original 32 competing values (16,783,552 bytes), R13 stays
+below 24 MiB without a scan or eviction. R12 crosses the limit and
+seeks one eighth of free space. That leaves 5,236,544 bytes for old
+facts. For a second comparison use 19,929,280 competing bytes on R13,
+making that same allowance a hard limit. These are different loads.
+The extra inputs are seeded incompressible values. All real facts come
+from unmodified lint commands. Each post-pressure query starts from a
+separate copy. Valid outputs match the R3 digests. Both deletion reports
+must match uncached stdout at the same path including error order.
+
+| Seed and policy | Old value bytes retained | Physical rows lost | Guards reused on revisit | Fresh checks on edit | Header replays on removing `wcel` / `df-topgen` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| R12 FIFO | 5,236,541 | 2,524 | 0 | 4 | 47,673 / 47,673 |
+| R12 experimental reader order | 5,236,535 | 40,295 | 912 | 4 | 0 / 243 |
+| R13 same 32 values | 5,702,133 | 0 | 912 | 4 | 0 / 0 |
+| R13 allowance 5,500,000 | 5,431,270 | 128 | 912 | 4 | 0 / 0 |
+| R13 allowance 5,236,544 | 5,191,210 | 256 | 912 | 4 | 0 / 243 |
+| R13 same allowance, disable bands | 5,235,807 | 1,029 | 912 | 925 | 0 / 0 |
+| R13 allowance 4,710,870 | 4,654,556 | 512 | 912 | 4 | 0 / 243 |
+| R13 allowance 4,186,384 | 4,186,139 | 1,542 | 912 | 925 | 0 / 243 |
+
+R12 reader order drops 39,550 small columns and 745 digest pages in **one**
+SQL range deletion. R13 under matched allowance drops 35,326 logical columns
+in 256 physical rows with two range deletions. In `trim_probe.py`, seven
+fresh copies each gave median trim CPU of 130.954 and 8.282 ms respectively.
+The timed region includes reconciliation, selection and deletion. Exclude
+sorting the R12 experiment, copying the database, writing the competing
+values, committing and closing. Reclaimed bytes differ (3,522,947 and
+510,923). This measures the combined design under the stated limits.
+
+Holding the R13 layout, publication order and competing values fixed,
+`fifo` disables only pack priority. It loses all routes despite keeping
+more bytes. With priority, 21 exact route hits and 900 successor matches
+recover the 921 unchanged positions. Four fresh rows add 225 pairs.
+The `wcel` query decodes one column of 35,919 positions. At 4,186,384 bytes
+all 1,024 routes and six digest pages are gone after all 512 pack pages.
+
+`steps` repeats the strongest load as 40 transactions. The set of lost keys
+matches the single transaction in this trace. Without the FIFO reserve cap
+(`unbounded`), the first transactions exhaust the pages and a subsequent
+pass seeks 3 MiB free. Only 570 guards remain. Revisiting the original now
+costs 22,188 fresh checks. No general invariance under batching is assumed.
+
+### Why estimate replay work
+
+`value_probe.py` streams the pinned inputs separately, then checks each
+individual location, each complete column and every ordinal against source.
+The counts are 47,673 / 42,786 / 1,545,220 before #5436 and
+48,618 / 43,594 / 1,577,272 on main. On main, `ax-1` has 165 readers
+but touches blocks containing 9,131 proofs. `df-topgen` has one reader
+and a 243-proof fallback.
+
+Keep the expensive direct names fixed. Reassign the same number of names
+per band by estimated work, reader count with lexical ties or a seeded
+shuffle. Re-encode through the real writer and charge compressed sizes.
+Fill a fixed packed-byte limit from higher bands first, newest first within
+a band, skipping pages that do not fit. This is a selection model. Only
+the actual R13 order uses the precise surviving top two bands in the
+matched experiment. Count each missing name as an independent deletion.
+Simultaneous misses in the same block could share replays.
+
+| Snapshot and order | Limit / packed bytes kept | Estimated missing headers | Worst single miss | Missing pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Before, recovery | 536,654 / 536,654 | 4,603,778 | 511 | 132,829 |
+| Before, readers | 536,654 / 535,899 | 5,480,777 | 3,856 | 114,949 |
+| Before, shuffle | 536,654 / 534,040 | 8,941,858 | 8,185 | 251,707 |
+| Main, recovery | 543,999 / 543,999 | 4,626,164 | 511 | 135,755 |
+| Main, readers | 543,999 / 543,216 | 5,515,094 | 3,806 | 117,384 |
+| Main, shuffle | 543,999 / 543,169 | 8,836,375 | 8,158 | 249,502 |
+
+The recovery ordering reduces this proxy by about 16% versus reader order
+while losing more individual pairs. These are two versions of one project.
+We have no evidence that real name queries follow a uniform distribution.
+
+### Recovery cost, history and full commands
+
+An independent offline rerun of the seven-copy trim experiment gave
+95.109 / 6.020 CPU ms. The slowest R13 sample was 226.299 ms. Neither
+series supports a bound on tail latency. Do not use trim time as a
+prediction for the entire CLI.
+
+On the real nine edited blocks, predicting locations and restoring the
+old names cost 11.94 / 12.50 CPU ms in R12 / R13 (15 trials). Stored
+value reads fell from 62,762 to 59,410 bytes. Shuffling within each block
+gave 33.98 / 40.81 ms and no successor hits. On main, `df-topgen` now
+loads two packed pages totaling 4,372 bytes instead of 42 bytes. The
+`wcel` column remains direct at 7,370 bytes. Both return all positions
+in source order. On 118 sampled blocks, five trials at one name per
+block cost 21.17 / 29.66 ms by column and 32.11 / 27.90 ms via tokens.
+At two names per block, R13 cost 60.79 ms by column against 28.21 ms by
+tokens. These samples use different names across blocks. The production
+two-name cutoff was kept to separate read policy from this experiment.
+
+In `history_probe.py` each version saw 1,001 inputs per budget and
+12,800 ordered failures. Both checked 232 fresh proofs at 24 MiB.
+At 64 KiB R12 / R13 checked 498 / 529 proofs in total, with 49 / 50
+transactions evicting records. These small batches exercise guard order
+and FIFO fallback. On the full #5436 pair, partial eviction preserved
+912 / 913 guards across undo and return. After complete loss of static
+data the first undo rebuilt all 47,673 rows. An R12 → R13 → R12 run
+used the original exact positions with no mandatory migration.
+
+For fresh processes and independent starting copies, alternate version
+order after cold build. The table shows medians from `repeat_edit.py`.
+The host ran other work concurrently. In particular the three R13 warm
+wall samples were 20.284, 27.359 and 22.606 s.
+
+| Input | Pairs | R12 wall / CPU s | R13 wall / CPU s |
+| --- | ---: | ---: | ---: |
+| Cold main | 1 | 46.506 / 46.373 | 50.293 / 46.788 |
+| Warm main | 3 | 14.586 / 12.782 | 22.606 / 13.488 |
+| #5436 edit | 5 | 14.863 / 12.759 | 16.022 / 14.017 |
+| Remove `df-topgen` | 3 | 10.068 / 9.786 | 10.606 / 9.506 |
+| Remove `wcel` | 3 | 10.178 / 9.504 | 10.292 / 9.609 |
+
+The results support smaller indexes and cheaper median reclamation in
+these cases. They show no whole-command acceleration. Keep caching
+opt-in. Study read amplification and selective recovery of missing
+pages before changing thresholds.

@@ -1,6 +1,6 @@
 # Project 033 · R12 locating, recovering and evicting old indexes
 
-[中文](033-index-recovery.zh.md) · [R11](033-static-index.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r12-index-recovery)
+[中文](033-index-recovery.zh.md) · [R11](033-static-index.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r12-index-recovery) · [R13](033-index-retention.en.md)
 
 22 December 2026. Research prototype behind the existing `--review-cache`
 option. Preserve R10 visibility, R11 views and column projection, all eight

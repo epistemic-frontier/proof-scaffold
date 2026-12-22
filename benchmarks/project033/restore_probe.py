@@ -122,6 +122,9 @@ def run(corpus: Path, directory: Path, repeats: int) -> None:
                 details[method] = dict(
                     bytes=s.static_read_bytes,
                     entries=s.static_locator_entries,
+                    route_hits=getattr(s, "static_route_hits", 0),
+                    route_pages=getattr(s, "static_route_reads", 0),
+                    route_entries=getattr(s, "static_route_entries", 0),
                     name_pages=s.static_row_pages,
                     digest_pages=getattr(s, "static_digest_pages", 0),
                     predicted=getattr(s, "static_predicted_rows", 0),

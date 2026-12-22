@@ -47,11 +47,18 @@ sequence can reuse existing positions (`static_rows_reused`) in a new order.
 `static_predicted_rows` counts adjacent positions confirmed by full digests.
 `static_replayed_rows` counts proofs whose written names were extracted from
 current tokens. This includes proofs that reused a stored position.
+`static_route_hits` counts large-batch addresses verified against a full
+digest. A short route tag alone cannot certify a proof.
 `static_column_reads` and `static_column_pairs` count retrieved name lists
 and their decoded positions, including old positions filtered out by the
-current input. Broad failures may scan tokens (`static_dense_scans`).
+current input. A packed lookup can load several pages (`static_pack_reads`)
+while decoding just one name. `static_pack_hits` counts the names found.
+Broad failures may scan tokens (`static_dense_scans`).
 `static_budget_scans` counts full static value-size reconciliations and
 `static_reclaimed_bytes` counts evicted values, excluding SQLite overhead.
+`static_pack_evictions` counts discarded pages. `static_eviction_batches`
+counts nonempty static DELETE statements. One statement can remove many
+physical records, and one packed record can hold many logical names.
 Whole-block checks and live scope handling still run. Review skips an entry
 on a static error. Omit the cache option for an independent run. Cache
 files are disposable.

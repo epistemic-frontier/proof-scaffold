@@ -1,6 +1,6 @@
 # 项目 033 · R12 旧索引的定位、恢复与回收
 
-[English](033-index-recovery.en.md) · [R11](033-static-index.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r12-index-recovery)
+[English](033-index-recovery.en.md) · [R11](033-static-index.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r12-index-recovery) · [R13](033-index-retention.zh.md)
 
 2026 年 12 月 22 日。研究原型，继续显式启用 `--review-cache`。保持 R10 的可见性判据、R11 的视图与按名投影、八条规则、公共查询、诊断和独立验证器的边界。
 

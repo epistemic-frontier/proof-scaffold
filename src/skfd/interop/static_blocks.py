@@ -316,12 +316,11 @@ class StaticBlocks:
             if self._readers and len(self.issues) == before:
                 self._readers.publish(events, key)
                 if raw is None:
-                    db.write_block(
+                    self._readers.index.guard(
                         key,
                         json.dumps(
                             self._readers.groups(local), separators=(",", ":")
                         ).encode(),
-                        table="static_v1",
                     )
         finally:
             self.reuse = False

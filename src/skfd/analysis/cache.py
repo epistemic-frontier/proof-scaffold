@@ -26,6 +26,13 @@ _FRAME_BUDGET = 64 * 1024 * 1024
 _GRAPH_BUDGET = 32 * 1024 * 1024
 _DOC_BUDGET = 16 * 1024 * 1024
 _STATIC_BUDGET = 24 * 1024 * 1024
+# Keep recovery bands in the existing BLOB key index. All older keys
+# have length 32. No per-name metadata or schema migration is needed.
+_PACK_PREFIX = b"skfd.static.pack.1\0"
+_PACK_BANDS = 4
+# Bound the work done for headroom alone, including when a previous
+# transaction already shed the last pack. The hard byte limit always wins.
+_RESERVE_ROWS = 128
 _Table = Literal["blocks_v1", "graph_v1", "docs_v1", "static_v1"]
 
 
@@ -81,6 +88,17 @@ class CacheStats:
     static_digest_pages: int = 0
     static_predicted_rows: int = 0
     static_replayed_rows: int = 0
+    static_route_reads: int = 0
+    static_route_entries: int = 0
+    static_route_hits: int = 0
+    static_routes_written: int = 0
+    static_pack_reads: int = 0
+    static_pack_bytes: int = 0
+    static_pack_hits: int = 0
+    static_packs_written: int = 0
+    static_columns_packed: int = 0
+    static_pack_evictions: int = 0
+    static_eviction_batches: int = 0
     static_segments_written: int = 0
     static_columns_written: int = 0
     static_column_reads: int = 0
@@ -113,6 +131,34 @@ def _trim(
     ).rowcount
 
 
+def _shed_packs(db: sqlite3.Connection, band: int, limit: int) -> tuple[int, int]:
+    """Drop oldest pages in one band, with a single range delete."""
+    bounds = (
+        _PACK_PREFIX + bytes([band]),
+        _PACK_PREFIX + bytes([band + 1]),
+        len(_PACK_PREFIX) + 1 + 32,
+    )
+    clause = "key >= ? AND key < ? AND length(key)=?"
+    rows = db.execute(
+        f"SELECT rowid,length(value) FROM static_v1 WHERE {clause} ORDER BY rowid",
+        bounds,
+    )
+    cutoff = None
+    freed = 0
+    for rowid, size in rows:
+        cutoff = rowid
+        freed += size
+        if freed >= limit:
+            break
+    rows.close()
+    if cutoff is None:
+        return 0, 0
+    removed = db.execute(
+        f"DELETE FROM static_v1 WHERE {clause} AND rowid<=?", (*bounds, cutoff)
+    ).rowcount
+    return removed, freed
+
+
 def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
     """Charge new values transactionally, including writes from older clients.
 
@@ -137,19 +183,39 @@ def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
         "SELECT coalesce(sum(length(value)),0) FROM static_v1"
     ).fetchone()[0]
     freed = count = 0
+    target = _STATIC_BUDGET * 7 // 8
     if used > _STATIC_BUDGET:
         # Leave some headroom for subsequent edits. Preserve a single
         # unusually large newest record if it fits the hard limit.
-        target = _STATIC_BUDGET * 7 // 8
+        # Take the reserve only within the last necessary cost band.
+        # Never enter a more expensive band just to fill the reserve.
+        for band in range(_PACK_BANDS):
+            removed, size = _shed_packs(db, band, used - freed - target)
+            count += removed
+            freed += size
+            stats.static_pack_evictions += removed
+            stats.static_eviction_batches += bool(removed)
+            if used - freed <= _STATIC_BUDGET:
+                break
+    if used - freed > _STATIC_BUDGET:
+        if freed:
+            # Cheap pages were exhausted. Sacrifice only what is still
+            # required from the core, without another reserve.
+            target = _STATIC_BUDGET
         cursor = db.execute("SELECT rowid,length(value) FROM static_v1 ORDER BY rowid")
         cutoff = None
-        for rowid, size in cursor:
-            if used - freed <= target or used - freed == size <= _STATIC_BUDGET:
+        for removed_core, (rowid, size) in enumerate(cursor):
+            remaining = used - freed
+            if remaining <= target or (
+                remaining <= _STATIC_BUDGET
+                and (remaining == size or removed_core >= _RESERVE_ROWS)
+            ):
                 break
             cutoff = rowid
             freed += size
         cursor.close()
-        count = db.execute("DELETE FROM static_v1 WHERE rowid<=?", (cutoff,)).rowcount
+        count += db.execute("DELETE FROM static_v1 WHERE rowid<=?", (cutoff,)).rowcount
+        stats.static_eviction_batches += 1
     db.execute("INSERT OR REPLACE INTO static_budget_v1 VALUES (1,?)", (used - freed,))
     return count, freed
 
@@ -222,6 +288,8 @@ class AnalysisCache:
                 self.stats.doc_writes,
                 self.stats.static_writes,
             ):
+                packed = self.stats.static_pack_evictions
+                batches = self.stats.static_eviction_batches
                 try:
                     removed = 0
                     if before[0] != self.stats.writes:
@@ -250,6 +318,8 @@ class AnalysisCache:
                     self.stats.static_evictions += checks
                     self.stats.static_reclaimed_bytes += freed
                 except sqlite3.Error:
+                    self.stats.static_pack_evictions = packed
+                    self.stats.static_eviction_batches = batches
                     self.stats.errors += 1
         finally:
             if db is not None:

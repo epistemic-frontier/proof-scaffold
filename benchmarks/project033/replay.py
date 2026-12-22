@@ -113,9 +113,9 @@ def paired(
     descriptions: bool,
 ) -> None:
     """Independent caches, same entry path, alternating warm process order."""
-    versions = [baseline, ("r12", Path(sys.executable))]
+    versions = [baseline, ("r13", Path(sys.executable))]
     original: bytes | None = measure(
-        Path(sys.executable), entry, "r12-uncached", 1, False, descriptions=descriptions
+        Path(sys.executable), entry, "r13-uncached", 1, False, descriptions=descriptions
     )
     for i in range(pairs + 1 + int(after is not None or unused_root)):
         if i > pairs and unused_root:
@@ -158,39 +158,44 @@ def main() -> None:
     edits.add_argument(
         "--descriptions",
         action="store_true",
-        help="Time RV001–RV003 on the pinned input against R7 through R11",
+        help="Time RV001–RV003 on the pinned input against R7 through R12",
     )
     baselines = parser.add_mutually_exclusive_group()
     baselines.add_argument(
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
     baselines.add_argument(
-        "--r4-python", type=Path, help="Pair cached R4 with R12 in separate directories"
+        "--r4-python", type=Path, help="Pair cached R4 with R13 in separate directories"
     )
     baselines.add_argument(
-        "--r5-python", type=Path, help="Pair cached R5 with R12 in separate directories"
+        "--r5-python", type=Path, help="Pair cached R5 with R13 in separate directories"
     )
     baselines.add_argument(
-        "--r6-python", type=Path, help="Pair cached R6 with R12 in separate directories"
+        "--r6-python", type=Path, help="Pair cached R6 with R13 in separate directories"
     )
     baselines.add_argument(
-        "--r7-python", type=Path, help="Pair cached R7 with R12 in separate directories"
+        "--r7-python", type=Path, help="Pair cached R7 with R13 in separate directories"
     )
     baselines.add_argument(
-        "--r8-python", type=Path, help="Pair cached R8 with R12 in separate directories"
+        "--r8-python", type=Path, help="Pair cached R8 with R13 in separate directories"
     )
     baselines.add_argument(
-        "--r9-python", type=Path, help="Pair cached R9 with R12 in separate directories"
+        "--r9-python", type=Path, help="Pair cached R9 with R13 in separate directories"
     )
     baselines.add_argument(
         "--r10-python",
         type=Path,
-        help="Pair cached R10 with R12 in separate directories",
+        help="Pair cached R10 with R13 in separate directories",
     )
     baselines.add_argument(
         "--r11-python",
         type=Path,
-        help="Pair cached R11 with R12 in separate directories",
+        help="Pair cached R11 with R13 in separate directories",
+    )
+    baselines.add_argument(
+        "--r12-python",
+        type=Path,
+        help="Pair cached R12 with R13 in separate directories",
     )
     parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
@@ -198,7 +203,8 @@ def main() -> None:
     if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
     peer = (
-        args.r11_python
+        args.r12_python
+        or args.r11_python
         or args.r10_python
         or args.r9_python
         or args.r8_python
@@ -220,11 +226,12 @@ def main() -> None:
             or args.r9_python
             or args.r10_python
             or args.r11_python
+            or args.r12_python
         )
         or sha256(args.database.read_bytes()).hexdigest() != _BASE
     ):
         parser.error(
-            "--descriptions requires --r7-python through --r11-python and the 4117c0ce input"
+            "--descriptions requires --r7-python through --r12-python and the 4117c0ce input"
         )
     for path in (args.database, args.after):
         if path and sha256(path.read_bytes()).hexdigest() not in R3:
@@ -235,7 +242,7 @@ def main() -> None:
             if peer:
                 shutil.copyfile(args.database, entry)
                 name = next(
-                    f"r{i}" for i in range(4, 12) if getattr(args, f"r{i}_python")
+                    f"r{i}" for i in range(4, 13) if getattr(args, f"r{i}_python")
                 )
                 baseline = (name, peer.absolute())
                 paired(

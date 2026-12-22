@@ -67,7 +67,7 @@ def classify(entry: Path) -> tuple[dict[bytes, str], dict[bytes, int]]:
     return classes, {_column_key(segment, name): n for name, n in names.items()}
 
 
-def reorder(
+def prepare(
     directory: Path, policy: str, classes: dict[bytes, str], readers: dict[bytes, int]
 ) -> None:
     # Stable partitions of identical records. No index values are changed.
@@ -98,6 +98,12 @@ def reorder(
         )
         db.commit()
     assert inventory(directory)[:2] == (49451, 8759482)
+
+
+def reorder(
+    directory: Path, policy: str, classes: dict[bytes, str], readers: dict[bytes, int]
+) -> None:
+    prepare(directory, policy, classes, readers)
     trim = cache._trim_static
     elapsed = 0
 
@@ -124,12 +130,17 @@ def reorder(
 
 
 def run(corpus: Path, seed: Path, policy: str, root: Path) -> None:
-    python = Path(sys.executable)
-    entry = root / "set.mm"
     before = corpus / "before.mm"
     classes, readers = classify(before)
     base = copytree(seed, root / "aged")
     reorder(base, policy, classes, readers)
+    trials(corpus, base, policy, root)
+
+
+def trials(corpus: Path, base: Path, policy: str, root: Path) -> None:
+    """Run each query on an independent copy of the same aged snapshot."""
+    python = Path(sys.executable)
+    entry = root / "set.mm"
     for case in ("revisit", "edit", "wcel", "df-topgen"):
         trial = copytree(base, root / "cache")
         copyfile(corpus / ("after.mm" if case == "edit" else "before.mm"), entry)

@@ -1863,3 +1863,69 @@ Use `zig` in place of `host` with a Zig-enabled Maturin and Zig available
 for the prospective x86-64 manylinux 2.17 build. The script checks the
 requested tag and installed module, never uploads and never falls back to
 a different platform. Production releases remain with Project 030.
+
+## R20 resident memory
+
+[Engineering record](../../projects/033-memory-layout.en.md) · [中文](../../projects/033-memory-layout.zh.md)
+
+Use the Linux setup, installed R17 Python control, `cpu`, `py` and pinned
+`corpus` from R19. Use a disposable Python environment. The two resident
+executables must come from distinct builds. The same-process `full` control
+uses the new shared parser. Keep profiling separate from all timings.
+
+```sh
+set -euo pipefail
+bench="$PWD/benchmarks/project033"
+out=$(mktemp -d)
+export PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset GLIBC_TUNABLES MALLOC_MMAP_THRESHOLD_ SKFD_PATH PYTHONPATH
+git archive e27d831cbfd31bf5b8c6b1d42d8f482ed20762e5 benchmarks/project033/native | tar -xf - -C "$out"
+prior="$out/benchmarks/project033/native"
+(cd "$prior" && CARGO_TARGET_DIR="$out/old" cargo build --bin resident --locked --release)
+(
+  cd "$bench/native"
+  export CARGO_TARGET_DIR="$out/new"
+  cargo test --release --locked
+  cargo build --release --locked
+  maturin build --locked --release -i "$py" --out "$out/dist"
+)
+uv pip install --python "$py" --no-deps "$out/dist/"*.whl
+old="$out/old/release/resident"
+new="$out/new/release/resident"
+for task in matrix cycles facts; do
+  taskset -c "$cpu" "$py" "$bench/memory_bench.py" "$old" "$new" "$corpus" --task "$task" > "$out/$task.jsonl"
+done
+"$py" "$bench/memory_summary.py" "$out/matrix.jsonl" "$out/cycles.jsonl" > "$out/summary.json"
+"$py" "$bench/resident_bench.py" "$new" "$corpus" --task audit --python > "$out/audit.jsonl"
+"$py" "$bench/heap_probe.py" "$prior" "$out/heap19"
+"$py" "$bench/heap_probe.py" "$bench/native" "$out/heap20"
+"$py" "$bench/memory_bench.py" "$out/heap19" "$out/heap20" "$corpus" --task heap > "$out/heap.jsonl"
+```
+
+The matrix uses all six permutations of `full`, `r19` and `r20`, each
+starting from an empty worker. The first request stages `before.mm` and
+the next two stage `after.mm` and `before.mm` at the same path. The long
+series uses four pairs of independent workers in AB, BA, BA, AB order.
+Each worker sees the seed once and 16 edit/undo pairs. Take the median of
+the 16 sums within each process, then the median of the four medians.
+Compare the maximum request peak of each process. Report the largest of
+those maxima alongside the median. A report, status or work mismatch stops
+the runner. The summary rejects mixed measurement types, broken clocks,
+incorrect order, invalid high-water accounting, reset and fallback.
+
+`facts` compares all 33 complete resident fact exports against the frozen
+R18 digests. `audit` adds the R19 controls, a bytewise fresh comparison and
+the installed PyO3 session. Neither task contributes times or memory.
+
+`heap_probe.py` copies only the manifests and Rust source into a temporary
+directory, inserts checked markers, and builds offline using the Cargo
+cache or vendored dependencies. The separate single-threaded driver
+forwards allocations to `System`. Its `heap` array records requested live
+bytes at entry, after load, before retiring the prior state, before and
+after literal matching, after the report, then the maximum live bytes.
+The last three entries measure source, outer row and remap capacities
+immediately before retirement. They overlap the live count. An extra
+command after the last request drops the session and measures live bytes
+and process RSS. The probe excludes allocator bookkeeping, non-Rust
+allocations and short-lived internal copies during `realloc`. It is never
+linked into a normal worker, Python extension or published package.

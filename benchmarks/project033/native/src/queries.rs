@@ -20,7 +20,7 @@ impl<'s, 'input> Queries<'s, 'input> {
     }
 
     pub fn lookup(&self, name: &str) -> Option<Row> {
-        self.0.labels.get(&self.0.names.get(name)?).copied()
+        self.0.label_row(self.0.names.get(name)?)
     }
     pub fn assertion(&self, name: &str) -> Option<Row> {
         self.0.assertion(name)
@@ -49,6 +49,6 @@ impl<'s, 'input> Queries<'s, 'input> {
             .declarations
             .get(row)
             .and_then(|d| d.proof.as_ref())
-            .map(|p| p.calls.as_slice()))
+            .map(|p| p.calls.as_ref()))
     }
 }

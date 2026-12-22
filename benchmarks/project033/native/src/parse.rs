@@ -1,7 +1,7 @@
 pub(crate) mod resident;
 use crate::lexer::{Lexer, Note};
 use crate::{Contract, Declaration, Hypothesis, Issue, Proof, Row, Snapshot, Symbol};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 #[derive(Default)]
 struct Scope {
@@ -10,14 +10,41 @@ struct Scope {
     groups: Vec<Vec<Symbol>>,
 }
 
+// Symbols are dense within a session. "Closed" still forbids redeclaration.
+// The source length bound is stricter than the number of declaration rows.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Binding {
+    #[default]
+    Fresh,
+    Closed,
+    Hypothesis,
+    Assertion(u32),
+}
+
+#[derive(Default)]
+struct Bindings(Vec<Binding>);
+
+impl Bindings {
+    fn get(&self, id: Symbol) -> Binding {
+        self.0.get(id as usize).copied().unwrap_or_default()
+    }
+
+    fn set(&mut self, id: Symbol, value: Binding) -> Binding {
+        let i = id as usize;
+        if i >= self.0.len() {
+            self.0.resize(i + 1, Binding::Fresh);
+        }
+        std::mem::replace(&mut self.0[i], value)
+    }
+}
+
 #[derive(Default)]
 struct State<'a> {
     #[cfg(feature = "sections")]
     times: [std::time::Duration; 6],
     facts: Snapshot<'a>,
     scopes: Vec<Scope>,
-    declared: HashSet<Symbol>,
-    active: HashMap<Symbol, Option<Row>>,
+    bindings: Bindings,
     floats: HashMap<Symbol, Vec<Row>>,
     essentials: Vec<Row>,
     positions: Vec<usize>,
@@ -40,7 +67,7 @@ impl State<'_> {
         let closing = self.scopes.pop().unwrap();
         for row in closing.hypotheses.into_iter().rev() {
             let h = &self.facts.hypotheses[row];
-            self.active.remove(&h.label);
+            self.bindings.set(h.label, Binding::Closed);
             if h.kind == "$e" {
                 self.essentials.pop();
             } else {
@@ -88,6 +115,8 @@ impl State<'_> {
         let n = &self.facts.names;
         pairs.sort_unstable_by_key(|&(x, y)| (n.text(x), n.text(y)));
         pairs.dedup();
+        hyps.shrink_to_fit();
+        pairs.shrink_to_fit();
         Contract {
             hypotheses: hyps,
             disjoint: pairs,
@@ -164,12 +193,16 @@ impl<'a> State<'a> {
         for &w in written {
             let id = self.facts.names.intern(w);
             references.push(id);
-            let Some(&binding) = self.active.get(&id) else {
-                self.issue(
-                    "MM005",
-                    format!("{name} uses unknown or inactive label {}", quoted_label(w)),
-                );
-                return Proof::default();
+            let binding = match self.bindings.get(id) {
+                Binding::Hypothesis => None,
+                Binding::Assertion(row) => Some(row as usize),
+                _ => {
+                    self.issue(
+                        "MM005",
+                        format!("{name} uses unknown or inactive label {}", quoted_label(w)),
+                    );
+                    return Proof::default();
+                }
             };
             slots.push(binding);
         }
@@ -214,7 +247,7 @@ impl<'a> State<'a> {
         Proof {
             compressed,
             references,
-            calls,
+            calls: calls.into_boxed_slice(),
         }
     }
 
@@ -304,10 +337,15 @@ impl<'a> State<'a> {
                 }
             }
         } else if !name.is_empty() {
-            if !self.declared.insert(id) {
+            let binding = if frame.is_some() {
+                Binding::Assertion(index as u32)
+            } else {
+                Binding::Hypothesis
+            };
+            if self.bindings.set(id, binding) != Binding::Fresh {
                 self.issue("MM002", format!("Duplicate label '{name}'"));
             }
-            self.active.insert(id, frame.as_ref().map(|_| index));
+
             if op == "$e" || (op == "$f" && expr.len() == 2) {
                 let h = self.facts.hypotheses.len();
                 self.scopes[scope].hypotheses.push(h);
@@ -324,7 +362,7 @@ impl<'a> State<'a> {
             }
             if op != "$f" {
                 self.positions.push(usize::MAX);
-                self.facts.labels.insert(id, index);
+                self.facts.record_label(id);
                 self.facts.declarations.push(Declaration {
                     label: id,
                     kind: op,
@@ -444,24 +482,52 @@ fn walk<'a>(
     Ok(())
 }
 
+// Hash and compare a borrowed projection. Keep the statement and its
+// hypotheses in the snapshot, with no per-proof vector of borrowed pairs.
+struct Literal<'a>(&'a Snapshot<'a>, Row);
+
+impl Literal<'_> {
+    fn frame(&self) -> &Contract {
+        self.0.declarations[self.1].contract.as_ref().unwrap()
+    }
+
+    fn hypotheses(&self) -> impl Iterator<Item = (&'static str, &[Symbol])> {
+        self.frame().hypotheses.iter().map(|&id| {
+            let h = &self.0.hypotheses[id];
+            (h.kind, h.formula.as_slice())
+        })
+    }
+}
+
+impl std::hash::Hash for Literal<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.declarations[self.1].formula.hash(state);
+        self.frame().hypotheses.len().hash(state);
+        for pair in self.hypotheses() {
+            pair.hash(state);
+        }
+        self.frame().disjoint.hash(state);
+    }
+}
+
+impl PartialEq for Literal<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.declarations[self.1].formula == other.0.declarations[other.1].formula
+            && self.frame().disjoint == other.frame().disjoint
+            && self.hypotheses().eq(other.hypotheses())
+    }
+}
+impl Eq for Literal<'_> {}
+
 fn matches(facts: &mut Snapshot<'_>) {
-    // Full structural equality after hashing. Hypothesis names do not enter a literal frame.
-    let mut first = HashMap::new();
+    let mut first =
+        HashMap::with_capacity(facts.declarations.iter().filter(|d| d.kind == "$p").count());
     let mut earlier = Vec::new();
     for (i, d) in facts.declarations.iter().enumerate() {
         if d.kind != "$p" {
             continue;
         }
-        let c = d.contract.as_ref().unwrap();
-        let hyps: Vec<_> = c
-            .hypotheses
-            .iter()
-            .map(|&h| {
-                let hyp = &facts.hypotheses[h];
-                (hyp.kind, &hyp.formula)
-            })
-            .collect();
-        let key = (&d.formula, hyps, &c.disjoint);
+        let key = Literal(facts, i);
         let prior = *first.entry(key).or_insert(i);
         if prior != i {
             earlier.push((i, prior));

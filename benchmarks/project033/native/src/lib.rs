@@ -1,5 +1,7 @@
 //! Local review with independent full and single-writer resident requests.
 mod lexer;
+mod rows;
+use rows::Rows;
 mod output;
 mod parse;
 pub use parse::resident::{Session, Stats};
@@ -52,7 +54,7 @@ pub struct Contract {
 pub struct Proof {
     pub compressed: bool,
     pub references: Vec<Symbol>,
-    calls: Vec<(Row, usize)>,
+    calls: Box<[(Row, usize)]>,
 }
 
 #[derive(Default)]
@@ -77,11 +79,11 @@ pub struct Issue {
 #[derive(Default)]
 pub struct Snapshot<'a> {
     names: Names<'a>,
-    declarations: Vec<Declaration<'a>>,
-    hypotheses: Vec<Hypothesis>,
+    declarations: Rows<Declaration<'a>>,
+    hypotheses: Rows<Hypothesis>,
     owners: Vec<String>,
     constants: HashMap<Symbol, (Row, usize)>,
-    labels: HashMap<Symbol, Row>,
+    labels: Vec<u32>,
     issues: Vec<Issue>,
     unavailable_calls: Option<String>,
 }
@@ -90,8 +92,20 @@ impl<'a> Snapshot<'a> {
     fn name(&self, row: Row) -> &'a str {
         self.names.text(self.declarations[row].label)
     }
+    // Queries include closed essential hypotheses. Parser activity is separate.
+    fn record_label(&mut self, symbol: Symbol) {
+        let i = symbol as usize;
+        if i >= self.labels.len() {
+            self.labels.resize(i + 1, u32::MAX);
+        }
+        self.labels[i] = self.declarations.len() as u32;
+    }
+    fn label_row(&self, symbol: Symbol) -> Option<Row> {
+        let row = *self.labels.get(symbol as usize)?;
+        (row != u32::MAX).then_some(row as Row)
+    }
     fn assertion(&self, name: &str) -> Option<Row> {
-        let row = *self.labels.get(&self.names.get(name)?)?;
+        let row = self.label_row(self.names.get(name)?)?;
         (self.declarations[row].kind != "$e").then_some(row)
     }
 }

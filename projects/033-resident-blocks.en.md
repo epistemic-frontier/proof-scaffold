@@ -1,6 +1,6 @@
 # Project 033 · R19 Resident Rust snapshots and statement blocks
 
-[中文](033-resident-blocks.zh.md) · [R18](033-native-baseline.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r19-resident-histories)
+[中文](033-resident-blocks.zh.md) · [R18](033-native-baseline.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r19-resident-histories) · [R20](033-memory-layout.en.md)
 
 22 December 2026. Baseline `c26f2be`. Experimental code, tests and documentation only. The shipped CLI, Python package, Project 030 companion, caches and verifier stay unchanged.
 

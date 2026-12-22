@@ -1,6 +1,6 @@
 # 项目 033 · R19 Rust 常驻快照与语句块复用
 
-[English](033-resident-blocks.en.md) · [R18](033-native-baseline.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r19-resident-histories)
+[English](033-resident-blocks.en.md) · [R18](033-native-baseline.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r19-resident-histories) · [R20](033-memory-layout.zh.md)
 
 2026 年 12 月 22 日。基线 `c26f2be`。仅扩展 Project 033 的独立研究原型、测试和文档。现有 CLI、Python 核心包、Project 030 原生配套包、持久缓存与证明验证器保持原状。
 

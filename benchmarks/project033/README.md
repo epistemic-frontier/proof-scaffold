@@ -2096,3 +2096,46 @@ attempt and 255 further targets, in that order. The values are per operation.
 With `trace=false` use the median of three workers' private page deltas outside
 the mapping. With `trace=true` one worker reports retained Python allocations.
 Do not add those two measurements. `pss_kib` covers the mapped image alone.
+
+## R24 link planning and emission
+
+[Decision and measurements](../../projects/033-link-planning.en.md) · [中文](../../projects/033-link-planning.zh.md)
+
+Use the R22 corpus and a development install of **the current checkout**.
+Keep the 0.3.0 released native extension for Project 030. Point
+`METAMATH_KNIFE` at the independent executable. From the repository root
+in a fresh environment with the R22 prerequisites, run
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features link
+cargo clippy --locked --release --manifest-path "$manifest" --all-features --all-targets -- -D warnings
+maturin build --locked --release --manifest-path "$manifest" --features link,python -i "$(command -v python)" --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline-*.whl "$out/module"
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_R24_STRICT=1 PYTHONHASHSEED=7
+python -m pytest -q -o addopts= tests/linker/test_ordered_planning.py tests/feature/test_link_kernel.py
+export GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+python "$bench/link_bench.py" "$corpus" > "$out/links.jsonl"
+python -m benchmarks.project033.mm_frontend.link_workers
+```
+
+`link` includes `unit` and `frontend`. The isolated full-link comparison
+uses Linux peak RSS in KiB. Run serially with free space for the emitted
+database, the split copy and two verifier processes in succession.
+Select a single input with `--case set`, `--case before`, `--case after` or
+`--case split`. Check all fields except `metrics` across repeats. The split
+case must produce the same MM digest as the monolith when both run. Its
+source locations are compared against the corresponding split Python run.
+The two output modes for ordinary proofs, valid and invalid compressed
+slots and ordered access diagnostics are covered by the fixtures.
+
+The last command needs Linux memfd seals, `SKFD_RPN_EXPERIMENT` from the
+released native package and the existing `examples/agent_team` files.
+The host creates a fresh handoff and sends the sealed link and unit
+descriptors to three processes. Verify all three old replies are refused,
+the stale commit fails and the integrated output matches a cold rebuild.
+No network, model call, or remote publication is involved.

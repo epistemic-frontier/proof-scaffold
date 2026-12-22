@@ -270,6 +270,8 @@ mod binding {
         crate::frontend::bridge::register(m)?;
         #[cfg(feature = "unit")]
         crate::unit::bridge::register(m)?;
+        #[cfg(feature = "link")]
+        crate::unit::link::bridge::register(m)?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

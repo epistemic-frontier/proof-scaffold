@@ -7,15 +7,11 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import parse_qs, urlparse
 
-from skfd.core.context import Context
 from skfd.core.origin import OriginRecord, OriginTable
 from skfd.core.symbols import SymbolDef, SymbolId, SymbolInterner
 from skfd.core.unit import ProofUnitIR
 from skfd.knowledge.docs import ProofDocs
-from skfd.linker.api import LinkerV1
-from skfd.linker.passes.stage1_resolve import run as stage1_run
-from skfd.linker.passes.stage2_contracts import run as stage2_extract
-from skfd.linker.passes.stage3_disjoint import run as stage3_enrich
+from skfd.linker.api import LinkerV1, prepare
 
 
 AssertionKind = Literal["axiom", "theorem"]
@@ -83,24 +79,19 @@ def build_theorem_graph(
     project_root: Path | None = None,
     wiki_dir: Path | None = None,
 ) -> TheoremGraph:
-    ctx = Context(
-        origin_table=origin_table, interner=interner, symtab=interner.symbol_table()
-    )
-    units1 = stage1_run(ctx=ctx, units=units, conformance_level=conformance_level)
-    contracts = stage2_extract(units1, ctx.symtab)
-    contracts = stage3_enrich(units1, ctx.symtab, contracts)
-
-    symtab: dict[SymbolId, SymbolDef] = ctx.symtab
+    linked = prepare(units, origin_table, interner, conformance_level)
+    contracts = linked.contracts
+    symtab: dict[SymbolId, SymbolDef] = linked.ctx.symtab
     assertion_ids = set(contracts.contracts.keys())
     theorem_ids = set(contracts.details.keys())
 
     def origin_for_sid(sid: SymbolId) -> OriginRecord | None:
         d = symtab.get(sid)
-        if d is None:
+        if d is None or d.origin_ref < 0:
             return None
         try:
             return origin_table.get(d.origin_ref)
-        except Exception:
+        except IndexError:
             return None
 
     nodes: list[AssertionNode] = []
@@ -112,7 +103,7 @@ def build_theorem_graph(
         nodes.append(
             AssertionNode(
                 sid=int(sid),
-                label=sym_def.local_name,
+                label=linked.relocation[sid],
                 kind=kind,
                 origin_module_id=sym_def.origin_module_id,
                 origin=origin_for_sid(sid),
@@ -165,7 +156,7 @@ def build_theorem_graph(
                 nodes_by_id[n.sid] = nodes[i]
     docs = ProofDocs()
     for i, n in enumerate(nodes):
-        if doc := docs.lookup(n.origin, n.label):
+        if doc := docs.lookup(n.origin, symtab[n.sid].local_name):
             nodes[i] = replace(n, docstring=doc)
     return TheoremGraph(nodes=nodes, edges=edges, reverse_edges=reverse_edges)
 
@@ -185,22 +176,13 @@ def build_mm_context_bundle(
     )
     mm_lines = res.mm_text.splitlines()
 
-    label_to_line: dict[str, int] = {}
-    for idx, line in enumerate(mm_lines, start=1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("$("):
-            continue
-        first = stripped.split()[0]
-        if first and first not in label_to_line:
-            label_to_line[first] = idx
-
     line_to_origin_ref: dict[int, int] = {}
     for e in res.source_map.entries:
         line_to_origin_ref[int(e.line)] = int(e.origin)
 
     return MmContextBundle(
         mm_lines=mm_lines,
-        label_to_line=label_to_line,
+        label_to_line=res.label_lines,
         line_to_origin_ref=line_to_origin_ref,
         origin_table=origin_table,
     )

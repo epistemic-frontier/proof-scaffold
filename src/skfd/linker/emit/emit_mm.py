@@ -27,6 +27,7 @@ def emit_mm(
     plan: LinearPlan,
     reloc_table: dict[SymbolId, str] | None = None,
     compressed_contracts: ContractIndex | None = None,
+    label_lines: dict[str, int] | None = None,
 ) -> tuple[str, SourceMap]:
     """
     Emit a single .mm text stream from a LinearPlan.
@@ -62,6 +63,7 @@ def emit_mm(
         out.append(f"$v {' '.join(var_names)} $.")
 
     # 3. Body Frames
+    extra_lines = 0
     for frame in plan.frames:
         for st in frame.stmts:
             # ConstDecl/VarDecl handled in header (shouldn't differ here, but check just in case)
@@ -69,10 +71,12 @@ def emit_mm(
                 continue
 
             # Map the start of this statement to the current line (1-based)
-            start_line = len(out) + 1
+            start_line = len(out) + 1 + extra_lines
+            if label_lines is not None and isinstance(st, (Axiom, Theorem)):
+                label_lines[get_name(st.label)] = start_line
 
             # Origin tracking: most statements have origin_ref
-            if hasattr(st, "origin_ref") and st.origin_ref:
+            if hasattr(st, "origin_ref") and st.origin_ref >= 0:
                 map_entries.append(
                     SourceMapEntry(line=start_line, origin=st.origin_ref)
                 )
@@ -84,7 +88,9 @@ def emit_mm(
                 arity[st.label] = 0
 
             if isinstance(st, Comment):
-                out.append(f"$( {st.text} $)")
+                comment = f"$( {st.text} $)"
+                extra_lines += len(comment.splitlines()) - 1
+                out.append(comment)
             elif isinstance(st, FloatingHyp):
                 lab = get_name(st.label)
                 tc = get_name(st.typecode)

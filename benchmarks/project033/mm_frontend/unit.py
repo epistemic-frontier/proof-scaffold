@@ -85,8 +85,10 @@ def _instruction(stmt: lir.LIRStmt) -> Instruction:
     )
 
 
-def ordered(units: Sequence[ProofUnitIR], symbols: SymbolInterner) -> bytes:
-    """Accept an already resolved order. Preserve the interner's original IDs."""
+def batch(
+    units: Sequence[ProofUnitIR], symbols: SymbolInterner
+) -> tuple[list[Definition], list[Unit]]:
+    """Preserve the original IDs, unit order and proof representations."""
     table = symbols.symbol_table()
     defs: list[Definition] = []
     for i in range(len(table)):
@@ -110,4 +112,9 @@ def ordered(units: Sequence[ProofUnitIR], symbols: SymbolInterner) -> bytes:
         )
         for u in units
     ]
-    return kernel().lir_units(defs, rows)
+    return defs, rows
+
+
+def ordered(units: Sequence[ProofUnitIR], symbols: SymbolInterner) -> bytes:
+    """Accept an already resolved order. Preserve the interner's original IDs."""
+    return kernel().lir_units(*batch(units, symbols))

@@ -5,6 +5,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
 
+from skfd.core.context import Context
 from skfd.core.diag import Diagnostic, LinkerDiagError
 from skfd.core.lir import Axiom, ConstDecl, EssentialHyp, FloatingHyp, Theorem, VarDecl
 from skfd.core.symbols import SymbolId
@@ -34,7 +35,7 @@ def _raise(
 
 
 def run(
-    *, ctx, units: list[ProofUnitIR], conformance_level: int = 0
+    *, ctx: Context, units: list[ProofUnitIR], conformance_level: int = 0
 ) -> list[ProofUnitIR]:
     symtab = ctx.symtab
 
@@ -60,6 +61,14 @@ def run(
 
     for u in units:
         uid = u.unit_id
+        if uid in unit_exports:
+            _raise(
+                u,
+                u.origin_ref,
+                "E_DUPLICATE_UNIT",
+                f"Duplicate unit {uid}",
+                unit_id=uid,
+            )
         unit_exports[uid] = set(u.exports)
 
         for st in u.lir_stmts:
@@ -93,6 +102,22 @@ def run(
                 owner_kind=u.kind,
                 stmt_class=stmt_class,
             )
+
+    # Export lists do not transfer ownership of a proof label. Vocabulary
+    # may be shared, and is deliberately outside this check.
+    if conformance_level >= 1:
+        for unit in units:
+            for sid in unit.exports:
+                owner = label_defs.get(sid)
+                if owner is not None and owner.owner_unit_id != unit.unit_id:
+                    _raise(
+                        unit,
+                        unit.origin_ref,
+                        "E_FOREIGN_LABEL_EXPORT",
+                        f"Cannot export label {sid} defined by {owner.owner_unit_id}",
+                        symbol_id=sid,
+                        owner_unit_id=owner.owner_unit_id,
+                    )
 
     def _check_math_tokens(
         unit: ProofUnitIR,

@@ -149,7 +149,7 @@ pub(crate) fn label(w: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-fn valid_code(code: &[&str]) -> bool {
+pub(crate) fn valid_code(code: &[&str]) -> bool {
     let mut prev = 0;
     for b in code.iter().flat_map(|s| s.bytes()) {
         if !b.is_ascii_uppercase() || (b == b'Z' && !(b'A'..=b'T').contains(&prev)) {
@@ -161,7 +161,11 @@ fn valid_code(code: &[&str]) -> bool {
 }
 
 // A saved result has a slot but recalling it does not repeat any named call.
-fn decode(code: &[&str], size: usize, mut emit: impl FnMut(usize)) -> Result<(), &'static str> {
+pub(crate) fn decode(
+    code: &[&str],
+    size: usize,
+    mut emit: impl FnMut(usize),
+) -> Result<(), &'static str> {
     let mut bound = size;
     let mut prefix = 0;
     for b in code.iter().flat_map(|s| s.bytes()) {

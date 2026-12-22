@@ -10,6 +10,7 @@ name = "skfd_analysis_baseline"
 crate-type = ["rlib", "cdylib"]
 
 [features]
+link = ["unit"]
 unit = ["frontend"]
 frontend = []
 sections = []

@@ -3,6 +3,8 @@
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
 mod image;
+#[cfg(feature = "link")]
+pub mod link;
 mod native;
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,7 @@ struct Symbol {
     definition: u32,
     live: bool,
     exported: bool,
+    header_owner: u32,
 }
 
 impl Symbol {
@@ -54,6 +57,7 @@ impl Symbol {
             definition: NONE,
             live: false,
             exported: false,
+            header_owner: NONE,
         }
     }
     fn key(&self) -> (&str, &str) {
@@ -120,6 +124,8 @@ struct Statement<'a> {
 }
 
 struct Fold {
+    // F11 permits ambient DV on already-resolved non-standard foundations.
+    allow_ambient_d: bool,
     image: Image,
     // A persistent list of context-changing statements. A scope saves one
     // head. Restoring it drops exactly the active declarations in that scope.
@@ -133,6 +139,7 @@ struct Fold {
 impl Default for Fold {
     fn default() -> Self {
         Self {
+            allow_ambient_d: false,
             image: Image::default(),
             head: NONE,
             scopes: vec![],
@@ -279,13 +286,14 @@ impl Fold {
                 return Err(format!("invalid or duplicate label {}", sym.name));
             }
         }
-        if foundation && outer && matches!(op, E | D) {
+        if foundation && outer && (op == E || (op == D && !self.allow_ambient_d)) {
             return Err("top-level foundation $e/$d forbidden".into());
         }
         if matches!(op, D..=P) {
             for &id in expr {
                 let sym = im.symbol(id)?;
-                if sym.kind == LABEL || !sym.live && !sym.exported {
+                let imported_header = sym.header_owner != NONE && sym.header_owner != unit;
+                if sym.kind == LABEL || !sym.live && !sym.exported && !imported_header {
                     return Err(format!("inactive math token {}", sym.name));
                 }
                 if matches!(op, E..=P) && sym.kind == VAR && !self.floats.contains_key(&id) {
@@ -416,7 +424,18 @@ pub type Instruction = (u32, u32, u32, u32, Vec<u32>, Vec<u32>, String);
 pub type InputUnit = (String, String, u32, u32, Vec<u32>, Vec<Instruction>);
 
 pub fn from_lir(defs: Vec<Definition>, units: Vec<InputUnit>) -> Result<Image, String> {
-    let mut fold = Fold::default();
+    fold_lir(defs, units, false)
+}
+
+fn fold_lir(
+    defs: Vec<Definition>,
+    units: Vec<InputUnit>,
+    global_header: bool,
+) -> Result<Image, String> {
+    let mut fold = Fold {
+        allow_ambient_d: global_header,
+        ..Fold::default()
+    };
     let mut keys = HashSet::new();
     for (origin, name, kind, site) in &defs {
         if *kind > LABEL || name.is_empty() || !keys.insert((origin, name, kind)) {
@@ -425,6 +444,23 @@ pub fn from_lir(defs: Vec<Definition>, units: Vec<InputUnit>) -> Result<Image, S
         let mut sym = Symbol::new(origin.clone(), name.clone(), *kind, *site);
         sym.live = *kind != LABEL;
         fold.image.symbols.push(sym);
+    }
+    // The link plan hoists exported vocabulary into the header. A consumer
+    // can precede a provider when it needs only vocabulary. Do not activate
+    // hypotheses or change lexical scope inside the declaration's own unit.
+    if global_header {
+        for (i, (_, _, _, _, exports, _)) in units.iter().enumerate() {
+            for &id in exports {
+                let sym = fold
+                    .image
+                    .symbols
+                    .get_mut(id as usize)
+                    .ok_or("invalid export id")?;
+                if sym.kind != LABEL {
+                    sym.header_owner = pos(i)?;
+                }
+            }
+        }
     }
     // Explicit declarations retain their lexical lifetimes, including repeated
     // occurrences with the same interner key in sibling scopes.

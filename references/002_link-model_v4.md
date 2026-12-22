@@ -266,14 +266,20 @@ digest. Process-local `SymbolId` values are not a serializable module ABI.
 `ProofUnitIR` currently has exports but no declared imports, so level-1 access
 control can enforce owner/export visibility within the supplied closure but
 cannot yet prove that every reference follows a declared direct dependency
-edge. `LinkResult` currently returns emitted text, source map, and linker
-context, but does not persist its extracted assertion-contract table. Explicit
+edge. `LinkResult` currently returns emitted text, source map, relocated
+assertion line numbers and linker context. The extracted assertion-contract
+table remains transient. Explicit
 imports and a serializable contract-bearing result/interface are prerequisites
 for separate compilation, not current features.
 
 ---
 
 ## 5. Pipeline stages
+
+Stage numbers identify passes. The [semantic contract](019-semantic-kernel.en.md)
+requires the linker and theorem browser to resolve names and check access (1),
+order units (4), then extract contracts and project disjointness (2 and 3).
+Only that final scope order determines mandatory compressed slots.
 
 ### Stage 0 — Front-end IR construction
 
@@ -311,6 +317,8 @@ Required checks:
    - math tokens must be Const/Var ids.
 5. **Out-of-range / unresolved token ids** are rejected (no silent stringification).
 6. At conformance level 1 or higher, **cross-unit access control** is enforced:
+   - a label belongs to its defining unit. An export in another unit cannot
+     change that ownership (`E_FOREIGN_LABEL_EXPORT`).
    - referencing a non-exported assertion from another unit is an error.
    - referencing an ordinary unit’s `$f/$e` labels is an error, even if the
      owner attempted to export them.
@@ -354,9 +362,10 @@ provider's active relation into an ordinary consumer unit.
 
 ### Stage 4 — Dependency closure and topo sort
 
-Inputs:
-- `uses_assertions` graph from Stage 2.
-- ExportIndex from Stage 1.
+Use definition ownership and checked exports from Stage 1. Read every written
+ordinary proof reference or compressed table entry, including unused and
+duplicate entries. Deduplicate unit edges only. Preserve the table for later
+decoding and emission. The executed call graph becomes available in Stage 2.
 
 Outputs:
 - a deterministic topological order of units,
@@ -364,6 +373,10 @@ Outputs:
 
 Rules:
 - closure computation MUST be order-invariant w.r.t. input list ordering.
+- The foundation has no proof dependencies on ordinary units and emits
+  first, even for a consumer with no written references. Reject a foundation
+  that uses an ordinary proof label. Preserve first appearance in ready
+  batches for unrelated units. Changing the input can change independent ties.
 
 ### Stage 5 — Scope planning
 
@@ -590,16 +603,20 @@ Each test must enforce:
 - The input order is adversarial: units list is `[B, A]`.
 
 **Execution**:
-- Run Stage 1 → Stage 4.
+- Run Stage 1 → Stage 4 → Stages 2 and 3.
 
 **Expectations**:
-- Stage 2 extracts `uses_assertions(B.th)` including `A.th`.
 - Stage 4 topo-sorts units into `[A, B]` deterministically.
+- Stage 2 extracts `uses_assertions(B.th)` including `A.th` for an executed call.
+  Repeat with an unused compressed table slot. Retain the same unit order
+  and omit the unused assertion from the executed call set.
 - The final emitted stream is identical to the build with input `[A, B]`.
 
-**Failure mode**:
-- Missing closure edge or silent omission must be rejected with:
-  `E_CLOSURE_INCOMPLETE` at Stage 2/4 with details including the missing referenced label.
+**Failure mode**
+
+- At level 1, Stage 1 rejects a missing label with `E_LABEL_NOT_DEFINED`
+  and a private assertion with `E_SYMBOL_NOT_EXPORTED`. Both checks apply
+  even to an unused entry in a compressed table.
 
 ---
 

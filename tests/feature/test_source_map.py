@@ -78,4 +78,6 @@ def test_source_map_basic_mapping() -> None:
     # Verify JSON serialization
     json_data = res.source_map.to_json()
     assert isinstance(json_data, list)
-    assert json_data[0]["origin_ref"] == orig_2
+    # The generated outer scope points at the unit, whose valid origin is 0.
+    assert json_data[0] == {"line": 2, "origin_ref": orig_1}
+    assert {"line": ax_line_num, "origin_ref": orig_2} in json_data

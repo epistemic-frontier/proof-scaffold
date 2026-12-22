@@ -102,10 +102,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "skfd-rpn-experiment"
-version = "0.2.1"
+name = "skfd-analysis-baseline"
+version = "0.1.2"
 dependencies = [
  "pyo3",
+]
+
+[[package]]
+name = "skfd-rpn-experiment"
+version = "0.3.0"
+dependencies = [
+ "pyo3",
+ "skfd-analysis-baseline",
 ]
 
 [[package]]

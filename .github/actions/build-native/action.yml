@@ -1,11 +1,28 @@
-name: Build Project 030 native wheel
-description: Build the locked abi3 extension for Linux x86-64
+name: Build the native companion
+description: Test the Rust kernel and audit the host's PyO3 stable ABI wheel
 runs:
   using: composite
   steps:
-    - uses: PyO3/maturin-action@86b9d133d34bc1b40018696f782949dac11bd380 # v1.49.4
-      with:
-        maturin-version: v1.16.0
-        manylinux: "2_34"
-        target: x86_64
-        args: --release --locked --manifest-path benchmarks/project030/native/Cargo.toml -i python3.11 --out dist
+    - name: Test the single-file review kernel
+      shell: bash
+      run: cargo test --release --locked --manifest-path benchmarks/project033/native/Cargo.toml
+    - name: Build with Maturin on the target OS
+      shell: bash
+      run: |
+        set -euo pipefail
+        tools=(--with maturin==1.17.0)
+        flags=()
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          Linux/X64)
+            # Maturin --zig uses cargo-zigbuild to target glibc 2.17.
+            tools+=(--with ziglang==0.14.1)
+            flags+=(--zig --target x86_64-unknown-linux-gnu --compatibility manylinux_2_17)
+            ;;
+          macOS/ARM64) export MACOSX_DEPLOYMENT_TARGET=11.0 ;;
+          Windows/X64) ;; # Native MSVC
+          *) echo "Unsupported builder $RUNNER_OS/$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        uv run --no-project --isolated --python 3.11 "${tools[@]}" \
+          maturin build --release --locked "${flags[@]}" \
+          --manifest-path benchmarks/project030/native/Cargo.toml --interpreter python --out dist
+        uv run --no-project --python 3.11 python tests/distribution/release_check.py --native-dir dist

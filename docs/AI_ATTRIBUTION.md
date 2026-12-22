@@ -80,7 +80,7 @@ These sources identify tools and reported tests. They do not identify an indepen
 
 [e4f28ef3](https://github.com/epistemic-frontier/proof-scaffold/commit/e4f28ef3171cd376fa078b9365cae02f0733af4b) · [500a99a3](https://github.com/epistemic-frontier/proof-scaffold/commit/500a99a3d22c95fbcf52997927c2fa9071c32ff8) · [PR #110](https://github.com/epistemic-frontier/proof-scaffold/pull/110) · [ci.yml](../.github/workflows/ci.yml) · [action.yml](../.github/actions/install-knife/action.yml) · [test_proof_optimize.py](../tests/feature/test_proof_optimize.py)
 
-### PS10 · Which artifacts belong to this release?
+### PS10 · Which artifacts belong to 0.2.1?
 
 The tag, GitHub release, PyPI wheel, sdist and optional native wheel are pinned separately. All 194 files under skfd/ in the Python wheel match tagged src/skfd/ files.
 
@@ -88,6 +88,26 @@ The distribution metadata names Mingli Yuan. No individual AI attribution follow
 
 [500a99a3](https://github.com/epistemic-frontier/proof-scaffold/commit/500a99a3d22c95fbcf52997927c2fa9071c32ff8) · [PR #110](https://github.com/epistemic-frontier/proof-scaffold/pull/110) · [External source](https://pypi.org/project/proof-scaffold/0.2.1/) · [release.yml](../.github/workflows/release.yml) · [RELEASE.md](../RELEASE.md) · [pyproject.toml](../pyproject.toml) · [pyproject.toml](../benchmarks/project030/native/pyproject.toml)
 
+### PS11 · Which pre-submission checks can share the same Metamath facts?
+
+Project 033 adds eight deterministic review rules, package advice and incremental analysis. The optional Rust session reuses statement blocks for one UTF-8 file across edits and undo.
+
+Mingli Yuan directed the review, cache and Rust studies. OpenAI Codex implemented and tested the changes. Findings do not certify a proof. Project configuration, package rules and active includes use the Python review path.
+
+[PR #115](https://github.com/epistemic-frontier/proof-scaffold/pull/115) · [018-deterministic-review.en.md](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/references/018-deterministic-review.en.md) · [033-memory-layout.en.md](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/projects/033-memory-layout.en.md) · [analysis.md](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/docs/analysis.md) · [resident.rs](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/benchmarks/project033/native/src/parse/resident.rs)
+
+### PS12 · What was shipped in 0.3.0?
+
+The release contains a Python wheel, sdist and three cp311-abi3 companion wheels. All 213 skfd files in both core archives match the tag. All five PyPI file digests were checked after download.
+
+Mingli Yuan selected the release and platform strategy. OpenAI Codex implemented the workflow, acceptance checks and artifact comparison. Linux x86-64 uses cargo-zigbuild. Apple Silicon and Windows x64 use native builders. File comparisons do not establish reproducible native compilation.
+
+[PR #116](https://github.com/epistemic-frontier/proof-scaffold/pull/116) · [PR #117](https://github.com/epistemic-frontier/proof-scaffold/pull/117) · [release.yml](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/.github/workflows/release.yml) · [action.yml](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/.github/actions/build-native/action.yml) · [release_check.py](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/tests/distribution/release_check.py) · [check-native.sh](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/tests/distribution/check-native.sh) · [Publishing run](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51093534268)
+
+The [first main build](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51092151236/job/157765181533) failed during argument expansion in Bash 3.2 before tagging. PR #117 corrected it. Hosted runner capacity delayed the release. The [successful Apple Silicon job](https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51093534268/job/157795075148) exercised the installed wheel on CPython 3.11 and 3.15.
+
 ## This record
 
 OpenAI Codex prepared this candidate metadata, compared the source artifacts and ran local checks on 20 December 2026. The request came from Mingli Yuan. This later work is separate from the historical contributions. No approval of this draft by the named contributor is assumed.
+
+On 22 December 2026, OpenAI Codex appended the 0.3.0 snapshot after checking the published files and tagged sources. The previous ledger is [preserved at the release commit](https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/docs/provenance.json).

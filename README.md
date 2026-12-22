@@ -17,7 +17,7 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
-## Pre-submission review (unreleased)
+## Pre-submission review in 0.3.0
 
 Run `skfd lint --review .` to check Metamath descriptions, compare literal
 theorem frames and inspect proof interfaces and cross-mathbox references.
@@ -60,17 +60,36 @@ installed native dependencies. It records disagreements for the consumer.
 - The bundled verifier processes included files before resuming the parent line, preserves the parent's line numbers, and accepts comments around an included filename.
 - Malformed comments, invalid labels, unknown directives, empty declarations, and labels without a statement now produce explicit verification errors.
 
-## Optional native checker
+## Optional native checker and resident review
 
-On Linux x86-64 with glibc 2.34 or newer and standard GIL-enabled CPython
-3.11–3.15, the optional companion wheel installs alongside the core package:
+Install the optional companion on standard GIL-enabled CPython 3.11–3.15.
+Prebuilt wheels cover Linux x86-64 (glibc 2.17+), macOS 11+ on Apple Silicon
+and Windows x64.
 
 ```sh
-python -m pip install 'proof-scaffold[native]==0.2.1'
+python -m pip install "proof-scaffold[native]==0.3.0"
 ```
 
-From a checkout, use `uv sync --extra native` to build the companion locally with Cargo.
-For other platforms use `pip install proof-scaffold`.
+The core package works without Rust. Use `python -m pip install proof-scaffold`
+on other platforms, including Intel Macs. From a source checkout with Cargo,
+`uv sync --extra native` builds the companion locally.
+
+For repeated review of one UTF-8 Metamath file, keep a session alive across
+edits and pass the labels whose proof dependencies you want to inspect.
+
+```python
+import json
+from proof_scaffold_native import Resident
+
+session = Resident()
+status, report, timings = session.lint("set.mm", ["idi"])
+print(status, json.loads(report)["ok"])
+```
+
+The session keeps one previous input and returns JSON bytes with every call.
+Use `proof_scaffold_native.lint(path, targets)` for a one-shot request.
+Use `skfd lint --review` for includes, package rules and project-wide checks.
+See the [analysis guide](docs/analysis.md) for the scope of the native API.
 
 `ProofSession` and `check-stream` automatically use the packed checker for
 the first closed, unbudgeted edit against the original proof with prefix reuse.

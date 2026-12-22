@@ -9,9 +9,11 @@ trap 'rm -rf "$run"' EXIT
 cd "$run"
 unset PYTHONPATH PYTHONHOME
 uv venv --seed --python "$version" env
-env/bin/python -I -m pip install --no-index --only-binary=:all: --find-links "$wheels" 'proof-scaffold[native]'
-env/bin/python -I -m pip check
-env/bin/python -I - "$fixture" <<'PY'
+python=env/bin/python
+if [[ -f env/Scripts/python.exe ]]; then python=env/Scripts/python.exe; fi
+"$python" -I -m pip install --no-index --only-binary=:all: --find-links "$wheels" 'proof-scaffold[native]'
+"$python" -I -m pip check
+"$python" -I - "$fixture" <<'PY'
 import json
 import subprocess
 import sys
@@ -43,4 +45,37 @@ for options, backend in (([], "native"), (["--max-checked-steps", "128"], "pytho
         backend, "rejected", "invisible_reference", 0)
     assert (accept["backend"], accept["status"]) == (backend, "accepted_locally")
 print("Verified native and budgeted stream dispatch on", sys.version.split()[0])
+PY
+
+# Cross-check the installed analysis binding against the installed Python CLI.
+"$python" -I - <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+from proof_scaffold_native import Resident, lint
+
+db = Path("版本.mm").resolve()
+live = Resident()
+before = "a $a T $. $c T $. $( A sufficiently long description for block reuse. $) b $p T $= a $."
+for source, expected in [(before, 0), ("\n" + before, 0), (before, 0), (before.replace("a $a T $.", ""), 1), (before, 0)]:
+    db.write_text(source, encoding="utf-8")
+    cmd = subprocess.run(
+        [sys.executable, "-I", "-m", "skfd.cli", "lint", "--review", "--review-target", "b", "--json", str(db)],
+        capture_output=True,
+    )
+    assert cmd.returncode == expected, cmd.stderr
+    for status, report, stages in [lint(str(db), ["b"]), live.lint(str(db), ["b"])]:
+        assert (status, report) == (cmd.returncode, cmd.stdout.replace(b"\r\n", b"\n")), (report, cmd.stdout)
+        assert len(stages) == 5 and all(t >= 0 for t in stages)
+        assert json.loads(report)["ok"] == (expected == 0)
+db.write_text("$[ other.mm $]", encoding="utf-8")
+try:
+    live.lint(str(db), [])
+except ValueError as exc:
+    assert "resolver" in str(exc)
+else:
+    raise AssertionError("Active includes require the Python resolver")
+print("Verified installed one-shot and resident review on", sys.version.split()[0])
 PY

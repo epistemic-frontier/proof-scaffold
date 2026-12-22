@@ -4,13 +4,13 @@ build-backend = "maturin"
 
 [project]
 name = "proof-scaffold-native"
-version = "0.2.1"
+version = "0.3.0"
 requires-python = ">=3.11"
-description = "Optional packed Rust proof checker for ProofScaffold"
+description = "Optional Rust proof checking and single-file Metamath review for ProofScaffold"
 license = "GPL-2.0-only"
 
 [tool.maturin]
 module-name = "proof_scaffold_native.skfd_rpn_experiment"
 python-source = "python"
-features = ["pyo3/abi3-py311"]
+features = ["pyo3/abi3-py311", "review"]
 locked = true

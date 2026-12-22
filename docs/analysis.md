@@ -7,15 +7,30 @@ needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.
 Storage, object identities, and the order of dictionary allocations are private.
 
+## Native review in 0.3.0
+
+`proof-scaffold[native]` exposes `proof_scaffold_native.lint(path, targets)`
+and `proof_scaffold_native.Resident().lint(path, targets)`. Pass a UTF-8
+file path as a string and a list of labels (use `[]` for no target selection).
+Keep one session per writer. Both return a status, UTF-8 JSON bytes with
+a final LF and five nonnegative stage durations in seconds. Treat the timings
+as profiling data. Only ordinary diagnostics change the report status.
+The reader normalizes input newlines. I/O failures, invalid UTF-8 and active
+includes raise `ValueError`. Use the regular Python CLI for resolution,
+project configuration, package rules and disk caching. Installing the extra
+leaves the CLI review path and proof acceptance policy unchanged.
+
+## Research lineage
+
 The R18 Rust experiment implements a single-file subset under
 [benchmarks](../benchmarks/project033/README.md#r18-rust-baseline). Its integer
 identities expire with one input. Active includes still require Python. The
-experiment has no effect on the installed API, cache or verifier.
+standalone benchmark retains a private full-fact export for differential tests.
 
 R19 adds a single-writer Rust session for that same subset. Only the last
 accepted input supplies reusable blocks. The session rebinds rows and notes,
 reruns global review and rejects incomplete facts. PyO3 exposes one call per
-request through the private benchmark wheel. See the [controls](../benchmarks/project033/README.md#r19-resident-histories)
+request in the private benchmark wheel. See the [controls](../benchmarks/project033/README.md#r19-resident-histories)
 for full, overlapping replacement and moving block histories.
 
 R20 reuses one normalized source buffer and the declaration and hypothesis

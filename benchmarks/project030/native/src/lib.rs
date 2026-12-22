@@ -87,6 +87,8 @@ impl Kernel {
 
 #[pymodule]
 fn skfd_rpn_experiment(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    #[cfg(feature = "review")]
+    skfd_analysis_baseline::register_review(module)?;
     module.add_class::<packed::PackedKernel>()?;
     module.add_class::<Kernel>()
 }

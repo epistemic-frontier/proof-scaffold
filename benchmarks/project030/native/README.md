@@ -2,6 +2,11 @@
 
 This Linux benchmark loads a PyO3 extension into a dedicated worker process.
 The optional `proof-scaffold-native` wheel builds the same packed kernel. Its installed adapter handles independent seed edits in the public session and CLI. The worker below also exercises experimental checkpoint sharing and revision strategies.
+Maturin also enables the `review` feature to include the Project 033
+[single-file review API](../../../docs/analysis.md#native-review-in-030)
+in the same extension. The direct Cargo benchmark below keeps that feature off.
+See the [release matrix](../../../RELEASE.md) for supported wheel targets.
+
 Use the locked Rust dependencies and the same Python environment for building
 and running the experiment:
 

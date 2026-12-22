@@ -116,10 +116,30 @@ pub struct Run {
     pub stages: [Duration; 5],
 }
 
+// Windows canonicalization adds an extended-length prefix. Keep it for
+// filesystem operations but spell regular drive and UNC paths as Path.resolve()
+// does in Python JSON diagnostics.
+fn report_path(path: &Path) -> Result<std::borrow::Cow<'_, str>, String> {
+    let name = path.to_str().ok_or("non-UTF-8 path")?;
+    #[cfg(windows)]
+    {
+        if let Some(rest) = name.strip_prefix(r"\\?\UNC\") {
+            return Ok(format!(r"\\{rest}").into());
+        }
+        if let Some(drive) = name.strip_prefix(r"\\?\") {
+            if drive.as_bytes().get(1) == Some(&b':') {
+                return Ok(drive.into());
+            }
+        }
+    }
+    Ok(name.into())
+}
+
 pub fn run(path: &Path, targets: &[String], audit: bool) -> Result<Run, String> {
     let start = Instant::now();
     let path = path.canonicalize().map_err(|e| e.to_string())?;
-    let file = path.to_str().ok_or("non-UTF-8 path")?;
+    let name = report_path(&path)?;
+    let file = name.as_ref();
     let mut text = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
     if text.contains('\r') {
         text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -161,6 +181,9 @@ pub fn analyze<'a>(file: &str, text: &'a str) -> Result<Snapshot<'a>, String> {
     }
     parse::collect(file, text)
 }
+
+#[cfg(feature = "python")]
+pub use binding::register_review;
 
 #[cfg(feature = "python")]
 mod binding {
@@ -229,10 +252,16 @@ mod binding {
         }
     }
 
+    /// Register the two review entry points in the companion extension.
+    /// Keep full fact export confined to the separate benchmark module.
+    pub fn register_review(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_class::<Resident>()?;
+        m.add_function(wrap_pyfunction!(lint, m)?)
+    }
+
     #[pymodule]
     fn skfd_analysis_baseline(m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add_class::<Resident>()?;
-        m.add_function(wrap_pyfunction!(export_facts, m)?)?;
-        m.add_function(wrap_pyfunction!(lint, m)?)
+        register_review(m)?;
+        m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

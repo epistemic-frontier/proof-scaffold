@@ -488,7 +488,8 @@ impl Session {
     pub fn lint(&mut self, path: &Path, targets: &[String]) -> Result<(Run, Stats), String> {
         let start = Instant::now();
         let path = path.canonicalize().map_err(|e| e.to_string())?;
-        let file = path.to_str().ok_or("non-UTF-8 path")?;
+        let name = crate::report_path(&path)?;
+        let file = name.as_ref();
         let reader = std::fs::File::open(&path).map_err(|e| e.to_string())?;
         let hint = reader.metadata().map_or(0, |m| m.len() as usize);
         let opened = start.elapsed();

@@ -1,56 +1,68 @@
-# Release Policy
+# Release policy
 
-ProofScaffold releases are tag-driven. A release is published to PyPI by pushing
-a version tag that matches `pyproject.toml`.
+The `Release` workflow builds the pure Python distribution and its optional
+PyO3 companion together. Standard GIL-enabled CPython 3.11 through 3.15 is
+tested. The core remains installable without a Rust toolchain.
 
-## Version Policy
+| Distribution | Builder | Files |
+| --- | --- | --- |
+| `proof-scaffold` | Ubuntu, `uv build` | Python wheel built from the sdist, plus the sdist |
+| `proof-scaffold-native` | Ubuntu x86-64, Maturin with cargo-zigbuild | `cp311-abi3`, manylinux 2.17 x86-64 |
+| `proof-scaffold-native` | macOS arm64, native Apple toolchain | `cp311-abi3`, macOS 11+ arm64 |
+| `proof-scaffold-native` | Windows x64, native MSVC | `cp311-abi3`, win_amd64 |
 
-- Use PEP 440 versions in `pyproject.toml`.
-- Release tags must be exactly `v<version>`.
-  - Example: `pyproject.toml` version `0.0.6` must be tagged `v0.0.6`.
-- Do not reuse tags or PyPI versions. If a publish job fails after uploading
-  files, bump to the next version before retrying.
+The companion packages the packed checker and resident review in one extension.
+Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
 
-## Release Checklist
+## Prepare a release
 
-1. Make sure `main` is clean and up to date.
-2. Bump `project.version` in `pyproject.toml`.
-3. Update `uv.lock` if the version appears there.
-4. Run:
+1. Set the same stable `X.Y.Z` version in the root `pyproject.toml`, the exact
+   `native` extra pin, the fallback in `src/skfd/__init__.py` and the Project
+   030 native `pyproject.toml` and `Cargo.toml`. Refresh `uv.lock` and the
+   companion's `Cargo.lock`. Update the install examples.
+2. For automatic publication, put `vX.Y.Z` alone in `.github/release-version`.
+   A merge to `main` that changes this file is an explicit release request.
+   Ordinary pushes leave it alone. A manually pushed matching `vX.Y.Z` tag
+   is also supported. Choose one trigger per release.
+3. Run the local checks from a clean checkout with the pinned native verifier
+   available at `METAMATH_KNIFE`.
 
    ```bash
+   uv sync --locked --extra dev
    uv run --frozen ruff check .
    uv run --frozen mypy .
    uv run --frozen python -m pytest
+   cargo test --release --locked --manifest-path benchmarks/project033/native/Cargo.toml
+   uv run --frozen python tests/distribution/release_check.py --tag "$(cat .github/release-version)"
    uv build
    tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
    ```
 
-5. For releases with native support, set the core version, the `native` extra
-   pin and the companion version in `benchmarks/project030/native/pyproject.toml`
-   together. Run `uv lock`. The release workflow builds a Linux x86-64
-   manylinux_2_34 wheel using the CPython 3.11 stable ABI. It tests an offline
-   pip install of the extra on 3.11 and 3.15 and publishes the companion first.
-   For a first release, register a pending publisher for `proof-scaffold-native`
-   on PyPI using the identifiers below.
-6. Commit the version bump.
-7. Tag and push:
+4. Open a PR. The release rehearsal builds and tests all five files on
+   release-related PRs. Manual `workflow_dispatch` is also a dry run.
+   Neither event tags, publishes or receives the publishing identity.
+5. Review CI and the rehearsal before merging. On an automatic release,
+   the workflow rebuilds on `main`, waits for CI on that SHA and verifies the
+   branch tip before creating a fresh tag. That same run publishes the
+   tested artifacts. It does not depend on a second tag-triggered run.
 
-   ```bash
-   git tag v0.0.6
-   git push origin main
-   git push origin v0.0.6
-   ```
+## Distribution checks
 
-The `Release` GitHub Actions workflow validates the tag, runs the release gate
-on supported Python versions, and builds the wheel from the sdist. Before upload,
-the build job installs that wheel into a fresh Python 3.11 environment outside
-the checkout. It generates and verifies a standalone theorem with the installed
-`skfd init-proof` and `skfd verify` commands. It also exercises the bundled
-agent skill, the `skfd.proof.workspace.ProofWorkspace` Python API and the
-`python -m skfd.proof.agent_handoff` CLI. The two interfaces must reproduce the
-archived proof bytes, and both mmverify and metamath-knife must pass. For the
-local check, set `METAMATH_KNIFE` to the path of the native verifier.
+The core smoke test installs the wheel outside the checkout, verifies an
+example theorem, exercises the bundled guides, `ProofWorkspace` and the
+agent handoff CLI, and replays archived bytes with mmverify and Metamath
+Knife. Each native builder tests Rust and installs `proof-scaffold[native]`
+from the candidate wheels alone on 3.11 and 3.15. Test both proof dispatch
+and review after edits, undo, a diagnostic and repair. Check the filename,
+ABI, extension, metadata and complete target set before upload.
+
+Only the publish job requests an OIDC token. It publishes the companion
+first to avoid a broken core pin. A final job checks the filenames and
+SHA-256 digests of both projects on PyPI against the tested artifacts and
+records a GitHub release against the existing tag. If confirmation fails,
+inspect the published files before retrying. Never overwrite a tag or reuse
+a PyPI version after an upload. Retry only the confirmation job if both
+projects already match. A partial upload requires a fresh patch version.
 
 ## Cross-package verification for 0.1.0
 

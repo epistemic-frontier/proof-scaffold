@@ -20,7 +20,7 @@ Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
    `native` extra pin, the fallback in `src/skfd/__init__.py` and the Project
    030 native `pyproject.toml` and `Cargo.toml`. Refresh `uv.lock` and the
    companion's `Cargo.lock`. Update the install examples.
-2. For automatic publication, put `vX.Y.Z` alone in `.github/release-version`.
+2. For automatic publication, put one tag `vX.Y.Z` in `.github/release-version`.
    A merge to `main` that changes this file is an explicit release request.
    Ordinary pushes leave it alone. A manually pushed matching `vX.Y.Z` tag
    is also supported. Choose one trigger per release.
@@ -33,7 +33,7 @@ Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
    uv run --frozen mypy .
    uv run --frozen python -m pytest
    cargo test --release --locked --manifest-path benchmarks/project033/native/Cargo.toml
-   uv run --frozen python tests/distribution/release_check.py --tag "$(cat .github/release-version)"
+   uv run --frozen python tests/distribution/release_check.py --request .github/release-version
    uv build
    tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
    ```
@@ -45,6 +45,12 @@ Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
    the workflow rebuilds on `main`, waits for CI on that SHA and verifies the
    branch tip before creating a fresh tag. That same run publishes the
    tested artifacts. It does not depend on a second tag-triggered run.
+
+If a build fails before the tag exists and before any upload, include a
+`#` comment describing the retry in `.github/release-version` with the fix.
+This requests a fresh build on the corrected main commit with the same
+unpublished version. For a temporary runner shortage, rerun the queued
+job after cancellation without changing the request.
 
 ## Distribution checks
 

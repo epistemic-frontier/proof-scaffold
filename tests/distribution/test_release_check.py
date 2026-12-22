@@ -78,3 +78,15 @@ def test_version_alignment(tmp_path: Path) -> None:
     (tmp_path / src / "Cargo.toml").write_text('[package]\nversion = "0.0.0"\n')
     with pytest.raises(ValueError, match="Version mismatch"):
         version(tmp_path)
+
+
+def test_release_requests(tmp_path: Path) -> None:
+    from tests.distribution.release_check import requested_tag
+
+    marker = tmp_path / "release-version"
+    marker.write_text("v1.2.3\n# Retry after correcting the build before tagging.\n")
+    assert requested_tag(marker) == "v1.2.3"
+    for bad in ["# no version", "v1.2.3\nv1.2.4", "v1.2.3\nunexpected"]:
+        marker.write_text(bad)
+        with pytest.raises(ValueError):
+            requested_tag(marker)

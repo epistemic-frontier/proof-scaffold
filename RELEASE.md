@@ -1,6 +1,6 @@
 # Release policy
 
-For the next 0.3.x release the `Release` workflow builds eight files. A
+Starting with 0.3.1, the `Release` workflow builds eight files. A
 normal `pip install proof-scaffold` or `uv pip install proof-scaffold`
 selects the best compatible wheel. All four core wheels carry the same
 metadata, dependency declarations and Python sources. Unsupported targets

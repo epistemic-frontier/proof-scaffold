@@ -60,9 +60,9 @@ installed native dependencies. It records disagreements for the consumer.
 - The bundled verifier processes included files before resuming the parent line, preserves the parent's line numbers, and accepts comments around an included filename.
 - Malformed comments, invalid labels, unknown directives, empty declarations, and labels without a statement now produce explicit verification errors.
 
-## Native installation and resident review
+## Native installation and resident review in 0.3.1
 
-In the next 0.3.x release, install `proof-scaffold` normally. On standard
+Starting with 0.3.1, install `proof-scaffold` normally. On standard
 CPython 3.11–3.15, compatible platform wheels include the Rust kernel on
 Linux x86-64 (glibc 2.17+), macOS 11+ on Apple Silicon and Windows x64.
 Installers can select the same version's pure Python wheel on other targets,

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "proof-scaffold-native"
-version = "0.3.0"
+version = "0.3.1"
 requires-python = ">=3.11"
 description = "Optional Rust proof checking and single-file Metamath review for ProofScaffold"
 license = "GPL-2.0-only"

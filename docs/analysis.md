@@ -7,7 +7,7 @@ needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.
 Storage, object identities, and the order of dictionary allocations are private.
 
-## Native selection in the next 0.3.x release
+## Native selection in 0.3.1
 
 Install `proof-scaffold` normally. Supported CPython targets receive the
 extension in `skfd`. Other targets can use the same release's portable

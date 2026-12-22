@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R5
+# Shared Metamath analysis · R6
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -156,17 +156,29 @@ table](../projects/033-analysis-cache.en.md) and [replay instructions](../benchm
 
 ### Interpreting statement block statistics
 
-R5 reuses local blocks on the same opt-in path when the plan requires
-`Fact.FRAMES`. The regular reader handles files under 16 KiB. All local
-files are read on each run. Lexing and contract projection can be skipped
-independently. Process the entire expanded statement stream in order, including
-the effects of changed declarations on later names, links, matches and calls.
+On the same opt-in path, plans requiring `Fact.FRAMES` can reuse local
+blocks and individual assertion projections. All local files are read.
+The regular reader handles files under 16 KiB. Even those files and blocks
+containing includes can reuse individual projections. The full expanded
+statement stream still determines names, links, matches and calls.
+
+R6 first checks the entry stack restricted to the block's possible inputs.
+A match allows direct restoration. Otherwise each assertion can use a
+separate record of the floating lookups it made, including absent bindings,
+the ordered named hypotheses and mandatory disjoint pairs. Recheck these
+dependencies in the current scope. Project afresh if the record is missing
+or any dependency changed. The key for lexical blocks changed to encode
+new positional semantics. Existing slot histograms and import summaries
+remain usable. The extra private table is disposable.
 
 | Counter | Unit |
 | --- | --- |
 | `block_hits`, `block_misses` | Exact lexical keys found and missing. Relative lines are relocated at the current path. |
-| `scope_misses` | Lexical hits whose incoming frame stack has changed. Recompute projections until the next boundary with a matching stack. |
-| `frames_reused`, `frames_built` | Assertions restored from ordinals and disjoint pairs, or projected from active hypotheses. Includes and short files may require fresh projections. |
+| `scope_misses` | Lexical hits whose restricted incoming stack differs. Check individual assertions in the block. Blocks without assertions and blocks containing includes have no entry check. |
+| `frames_reused`, `frames_built` | All restored projections, or calls to `Contract.from_active` for local assertions. |
+| `frame_checks` | Candidates found and checked separately after the block path did not supply a projection. |
+| `frames_rebound` | Successful individual checks, included in `frames_reused`. The difference `frames_reused - frames_rebound` counts direct block restorations. |
+| `frame_writes`, `frame_evictions` | Successful writes of individual records and rows removed on commit. |
 | `block_writes`, `block_evictions` | Successful inserts or replacements, and rows evicted at commit. A rolled-back insert still counts as a write. |
 | `block_fallbacks` | File tails handed to the streaming reader after an uncertain cut or unsuccessful trial parse. |
 

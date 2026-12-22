@@ -279,3 +279,79 @@ The four historical extension workloads matched the saved reports. The
 all 163 eligible blocks hitting. Short files and blocks with includes
 preserve the ordinary projection path. These observations concern review
 and provide no proof verdict.
+
+## R6 dependency and propagation controls · 22 December 2026
+
+[Design](../../projects/033-frame-dependencies.en.md) · [中文](../../projects/033-frame-dependencies.zh.md) · [Counter definitions](../../docs/analysis.md)
+
+Use the three pinned inputs above. For matched measurements install R5
+from `e251442` in a separate environment and run the drivers with R6.
+The cached mode of [replay.py](replay.py) compares complete stdout at the
+same path and checks the normalized R3 digest. With `--unused-root` the last
+pair uses a temporary copy with a fresh variable and float on the `wph`
+line. Retain the same expected report as for the unchanged input.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_dependencies.py \
+  tests/feature/test_analysis_blocks.py tests/feature/test_analysis_cache.py \
+  tests/golden/test_project033_review.py
+uv run --frozen python benchmarks/project033/scope_probe.py /data/set.mm \
+  --r5-python /env/r5/bin/python
+uv run --frozen python benchmarks/project033/scope_probe.py /data/before.mm \
+  --after /data/after.mm --r5-python /env/r5/bin/python
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r5-python /env/r5/bin/python --warm-pairs 3 --unused-root
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r5-python /env/r5/bin/python
+```
+
+[scope_probe.py](scope_probe.py) runs in fresh processes, recording each
+`Contract.from_active` call under the current assertion's label. This
+instrumentation runs outside the CLI timings. Compare every named row,
+including its position, to uncached R5. The scope log's `changed_count` is
+relative to the original. Undo therefore has zero remaining differences.
+The before and after #5436 control ignores line shifts only when finding
+which assertions changed across versions. It checks all lines when comparing
+two implementations at the same version.
+
+| Workload | R5 fresh projections | R6 fresh projections | R6 direct restores | R6 restores after individual checks |
+| --- | ---: | ---: | ---: | ---: |
+| Local disjoint group | 85 | 30 | 51,623 | 55 |
+| Undo that edit | 62 | 25 | 51,646 | 37 |
+| Unused root float | 51,708 | 0 | 51,662 | 46 |
+| Exchange the declarations of `wph` and `wps` | 51,708 | 5,144 | 29,828 | 16,736 |
+| Complete replacement across #5436 | 953 | 2 | 49,728 | 951 |
+
+The unused float requires just one lexical write and zero downstream scope
+misses. Swapping the declarations reverses the first two hypotheses exactly
+where both occur. This is an analysis perturbation. Its proofs are not
+re-encoded or submitted to a verifier. On #5436 the only reprojected labels
+are `f1resrcmplf1dlem` and `f1resfz0f1d`. The former has a changed conclusion.
+The latter has the same conclusion, requiring dependency validation.
+
+### CLI observations
+
+Linux, CPython 3.12.16, `PYTHONHASHSEED=7` and shared CPUs. Same process and
+RSS protocol as R5. The R6 experimental wheel `0.2.1+review.6` has SHA-256
+`b25d72e8231e480429de700525711501eadf291ba81331b0bf1806fb943e1982`.
+The R5 wheel is identified above. All eleven outputs on the main input
+and its unused-float variant agreed byte for byte, with 975 findings.
+
+| Mode | Wall time (s) | Median or only sample (s) | Peak RSS, median or only sample (MiB) |
+| --- | --- | ---: | ---: |
+| R6 uncached | 22.683 | 22.683 | 204.5 |
+| R5 cold | 29.844 | 29.844 | 214.7 |
+| R6 cold | 36.340 | 36.340 | 214.7 |
+| R5 warm | 16.878 / 15.434 / 18.808 | 16.878 | 217.5 |
+| R6 warm | 17.471 / 17.911 / 17.966 | 17.911 | 217.6 |
+| R5 unused root | 20.653 | 20.653 | 216.3 |
+| R6 unused root | 16.504 | 16.504 | 217.5 |
+
+Storage after population grew from 45,191,168 bytes to 62,484,480 bytes.
+The single #5436 post-edit pair measured 16.452 s for R5 and 17.045 s for
+R6. Both gave 934 findings before and 933 after. The two-target report
+including RV008 and all four external workloads matched as well. All 2,302
+projections in the 256-file case were restored, including 702 through
+individual checks. These observations support narrower invalidation. The
+unmodified warm median and the #5436 pair show no general latency gain.
+Keep caching optional.

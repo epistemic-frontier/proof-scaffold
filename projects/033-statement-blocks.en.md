@@ -51,3 +51,5 @@ The [pinned input and measurement procedure](../benchmarks/project033/README.md)
 The local edit strengthened disjointness for 30 assertions including `cantnfs` and left all findings unchanged. Undo hit every lexical block and still required projection in two blocks. These cases separate report equivalence, lexical reuse and scope validity.
 
 Keep the implementation opt-in. Use the root case to evaluate any future narrowing of the scope key. Such a change must handle newly available floating hypotheses, variables introduced by essential hypotheses and rebinding of shifted positions. Retain the uncached control and defer cross-language rule exchange.
+
+[R6](033-frame-dependencies.en.md) addresses that root case and measures the cost of rechecking individual dependencies.

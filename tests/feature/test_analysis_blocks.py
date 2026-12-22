@@ -84,7 +84,8 @@ def test_scope_propagates_until_pop(tmp_path: Path, original: str, change: str) 
     path.write_text(path.read_text().replace(original, change))
     edit = compare(path)
     assert edit.stats.block_hits == 5 and edit.stats.block_misses == 1
-    assert edit.stats.scope_misses == 3
+    # The closing block contains no assertions. Only p and inner read the change.
+    assert edit.stats.scope_misses == edit.stats.frame_checks == 2
     assert edit.stats.frames_built == 2 and edit.stats.frames_reused == 2
     after = analyze(path)
     assert before.contract("p") != after.contract("p")
@@ -103,8 +104,9 @@ def test_unclosed_change_propagates_to_eof_and_slot_count(tmp_path: Path) -> Non
     compare(path)
     path.write_text(path.read_text().replace("fx $f T x", "fx $f T y"))
     changed = compare(path)
-    assert changed.stats.scope_misses == 2
-    assert changed.stats.frames_built == 2
+    # Only g reads x, and the loss of its mandatory slot breaks its proof.
+    assert changed.stats.scope_misses == changed.stats.frames_built == 1
+    assert changed.stats.frames_reused == 2
     assert changed.stats.misses == 1
     assert Fact.CALLS in analyze(path, cache=changed).unavailable
 
@@ -129,7 +131,8 @@ def test_global_bindings_are_live_on_local_hits(
         .replace("next $a", "other $a")
     )
     cache = compare(src)
-    assert cache.stats.frames_reused == 1
+    # a keeps its frame across an owner change. g retains its frame directly.
+    assert cache.stats.frames_reused == 2 and cache.stats.frames_rebound == 1
     report = check_cli(src, capsys)
     assert "RV003" in report and "RV006" not in report and "RV004" not in report
     src.write_text(src.read_text().replace("a $a", "b $a"))
@@ -146,7 +149,8 @@ def test_line_rebasing_and_cache_independent_paths(tmp_path: Path) -> None:
     q = tmp_path / "other.mm"
     q.write_bytes(("\r\n\r\n" + source).encode())
     cache = compare(q)
-    assert cache.stats.block_hits == cache.stats.frames_reused == 1
+    assert cache.stats.block_hits == cache.stats.frames_rebound == 1
+    assert cache.stats.frames_reused == 2
     facts = analyze(q, cache=cache)
     assert facts.description("g") == ((4, "See"), (6, "`"), (6, "math"))
     assert facts.declarations["g"].site.path == str(q)
@@ -173,7 +177,8 @@ def test_include_may_export_scope_and_shadow_an_earlier_path(
     shadow = sub / "vars.mm"
     shadow.write_text("${ $v x $. h $f T x $.")
     cache = compare(root)
-    assert cache.stats.scope_misses == 2
+    assert cache.stats.scope_misses == 1
+    assert cache.stats.frames_built == 2  # in and out see the new float
     assert cache.stats.frames_reused == 2
     assert analyze(root, cache=cache).contract("in").hypotheses[0].label == "h"
     shadow.write_text("$[ ch.mm $]")
@@ -271,7 +276,7 @@ def test_projection_keys_and_markers_across_relocated_comments(tmp_path: Path) -
         ("\n" + first.replace("Ada", "Bob") + second).replace("\n", "\r\n").encode()
     )
     reused = compare(src)
-    assert reused.stats.frames_reused == 1
+    assert reused.stats.frames_reused == 2 and reused.stats.frames_rebound == 1
     after = analyze(src, cache=cache)
     assert not any(f.code in ("RV006", "RV007") for f in plan().run(after).findings)
     assert after.description("g")[0][0] == 3

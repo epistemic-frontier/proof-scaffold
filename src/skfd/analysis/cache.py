@@ -21,6 +21,7 @@ _LIMIT = 65536
 _MAX_RECORD = 256 * 1024
 _MAX_BLOCK = 2 * 1024 * 1024
 _BLOCK_BUDGET = 128 * 1024 * 1024
+_FRAME_BUDGET = 64 * 1024 * 1024
 
 
 @dataclass
@@ -40,6 +41,10 @@ class CacheStats:
     scope_misses: int = 0
     frames_reused: int = 0
     frames_built: int = 0
+    frame_checks: int = 0
+    frames_rebound: int = 0
+    frame_writes: int = 0
+    frame_evictions: int = 0
 
 
 @dataclass
@@ -65,6 +70,10 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS blocks_v1 "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS frames_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -73,11 +82,12 @@ class AnalysisCache:
             db = None
 
         try:
-            before = self.stats.writes, self.stats.block_writes
+            before = self.stats.writes, self.stats.block_writes, self.stats.frame_writes
             yield _Session(db, self.stats)
             if db is not None and before != (
                 self.stats.writes,
                 self.stats.block_writes,
+                self.stats.frame_writes,
             ):
                 try:
                     removed = db.execute(
@@ -94,9 +104,19 @@ class AnalysisCache:
                             " FROM blocks_v1) WHERE used > ?)",
                             (_BLOCK_BUDGET,),
                         ).rowcount
+                    dropped = 0
+                    if before[2] != self.stats.frame_writes:
+                        dropped = db.execute(
+                            "DELETE FROM frames_v1 WHERE rowid IN ("
+                            "SELECT id FROM (SELECT rowid AS id,"
+                            " sum(length(value)) OVER (ORDER BY rowid DESC) AS used"
+                            " FROM frames_v1) WHERE used > ?)",
+                            (_FRAME_BUDGET,),
+                        ).rowcount
                     db.commit()
                     self.stats.evictions += removed
                     self.stats.block_evictions += evicted
+                    self.stats.frame_evictions += dropped
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:
@@ -122,6 +142,40 @@ class _Session:
     def __init__(self, db: sqlite3.Connection | None, stats: CacheStats) -> None:
         self.db = db
         self.stats = stats
+
+    def read_frame(self, key: bytes) -> bytes | None:
+        if self.db is None:
+            return None
+        try:
+            row = self.db.execute(
+                "SELECT value FROM frames_v1 WHERE key=? AND length(value)<=?",
+                (key, _MAX_RECORD),
+            ).fetchone()
+            if row is None:
+                return None
+            record = row[0]
+            if (
+                isinstance(record, bytes)
+                and sha256(key + record[32:]).digest() == record[:32]
+            ):
+                return record[32:]
+        except sqlite3.Error:
+            self.db = None
+        self.stats.errors += 1
+        return None
+
+    def write_frame(self, key: bytes, raw: bytes) -> None:
+        if self.db is None or len(raw) + 32 > _MAX_RECORD:
+            return
+        try:
+            self.db.execute(
+                "INSERT OR REPLACE INTO frames_v1(key, value) VALUES (?, ?)",
+                (key, sha256(key + raw).digest() + raw),
+            )
+            self.stats.frame_writes += 1
+        except sqlite3.Error:
+            self.stats.errors += 1
+            self.db = None
 
     def read_block(self, key: bytes) -> bytes | None:
         if self.db is None:

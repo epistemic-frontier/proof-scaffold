@@ -19,6 +19,7 @@ from skfd.verifier.mmverify import MMError
 
 from .blocks import BlockReader, Projections, compact_note
 from .cache import AnalysisCache, _Session
+from .dependencies import Dependencies, bindings, frame_key
 from .facts import Declaration, Fact, Origin, References, Site, requirements
 from .providers import Library as Library
 from .providers import ProviderCache
@@ -84,22 +85,32 @@ class _Frames:
             self._index(hyp)
         self._symbols: dict[str, str] = {}
         self._disjoint: dict[frozenset[Pair], frozenset[Pair]] = {}
+        self._group_stamp: bytes | None = None
 
     def _index(self, hyp: Hypothesis) -> None:
         rows = self._essential if hyp.kind == "$e" else self._floating[hyp.formula[1]]
         rows.append((len(self._active), hyp))
         self._active.append(hyp)
 
-    def signature(self) -> str:
-        """Only the ordered active frame inputs matter, including scope nesting."""
-        scopes = [
-            [
-                [(h.kind, h.label, h.formula) for h in scope.hypotheses],
-                [sorted(g) for g in scope.groups],
+    def entry(self, reads: list[str]) -> tuple[str, list[Hypothesis]]:
+        """Restrict the entry stack to the block's possible frame inputs."""
+        symbols = set(reads)
+        for _, h in self._essential:
+            symbols.update(h.formula)
+        incoming: list[Hypothesis] = []
+        scopes = []
+        for scope in self.scopes:
+            selected = [
+                h for h in scope.hypotheses if h.kind == "$e" or h.formula[1] in symbols
             ]
-            for scope in self.scopes
-        ]
-        return sha256(json.dumps(scopes, separators=(",", ":")).encode()).hexdigest()
+            incoming.extend(selected)
+            groups = [
+                sorted(part) for g in scope.groups if len(part := g & symbols) > 1
+            ]
+            # Boundaries, even empty ones, determine what a later $} removes.
+            scopes.append(([(h.kind, h.label, h.formula) for h in selected], groups))
+        encoded = json.dumps(scopes, separators=(",", ":")).encode()
+        return sha256(encoded).hexdigest(), incoming
 
     def formula(self, body: list[str]) -> Formula:
         # Entries contain millions of occurrences of a small vocabulary.
@@ -112,7 +123,10 @@ class _Frames:
         if op == "${":
             self.scopes.append(_Scope())
         elif op == "$}" and len(self.scopes) > 1:
-            for h in reversed(self.scopes.pop().hypotheses):
+            closed = self.scopes.pop()
+            if closed.groups:
+                self._group_stamp = None
+            for h in reversed(closed.hypotheses):
                 self._active.pop()
                 self.labels.discard(h.label)
                 if h.kind == "$e":
@@ -124,39 +138,111 @@ class _Frames:
                         del self._floating[h.formula[1]]
         elif op == "$d":
             scope.groups.append(frozenset(body))
+            self._group_stamp = None
         elif op == "$e" or (op == "$f" and len(body) == 2):
             self.labels.add(label)
             hyp = Hypothesis(op, label, self.formula(body))
             scope.hypotheses.append(hyp)
             self._index(hyp)
 
-    def frame(self, expr: Formula, projections: Projections | None = None) -> Contract:
+    def _groups(self) -> Iterator[frozenset[str]]:
+        return (group for scope in self.scopes for group in scope.groups)
+
+    def _group_signature(self) -> bytes:
+        if self._group_stamp is None:
+            groups = (" ".join(sorted(g)) for g in self._groups())
+            self._group_stamp = sha256("\n".join(groups).encode()).digest()
+        return self._group_stamp
+
+    def _candidates(self, variables: frozenset[str]) -> list[tuple[int, Hypothesis]]:
+        candidates = self._essential.copy()
+        for variable in variables:
+            candidates.extend(self._floating[variable])
+        candidates.sort()
+        return candidates
+
+    def _rebind(self, previous: Dependencies) -> list[tuple[int, Hypothesis]] | None:
+        # Include negative reads. A new $f can affect a symbol previously
+        # present only in an essential premise, even with no change to expr.
+        if not previous.absent.isdisjoint(self._floating):
+            return None
+        if not all(v in self._floating for v in previous.bound):
+            return None
+        candidates = self._candidates(previous.bound)
+        # All current essentials participate. If any changed, the previous
+        # partition of symbols into bound and absent is no longer evidence.
+        if bindings(h for _, h in candidates) != previous.ordered:
+            return None
+        if self._group_signature() != previous.groups and not previous.agrees(
+            self._groups()
+        ):
+            return None
+        return candidates
+
+    def frame(
+        self,
+        expr: Formula,
+        projections: Projections | None = None,
+        *,
+        session: _Session | None = None,
+        label: str = "",
+    ) -> Contract:
         if projections is not None and projections.previous is not None:
             positions, stored = next(projections.previous)
-            hypotheses = tuple(self._active[i] for i in positions)
+            hypotheses = tuple(
+                projections.incoming[i] if i >= 0 else self._active[i]
+                for i in positions
+            )
             pairs = frozenset((x, y) for x, y in stored)
+            if session:
+                session.stats.frames_reused += 1
             return Contract(hypotheses, expr, self._disjoint.setdefault(pairs, pairs))
+        key = None
+        if session and session.db is not None:
+            key = frame_key(label, expr)
+            raw = session.read_frame(key)
+            if raw is not None:
+                session.stats.frame_checks += 1
+                previous = Dependencies.decode(raw)
+                rebound = self._rebind(previous)
+                if rebound is not None:
+                    session.stats.frames_rebound += 1
+                    session.stats.frames_reused += 1
+                    pairs = previous.disjoint
+                    if projections:
+                        projections.record(rebound, len(self._active), pairs)
+                    return Contract(
+                        tuple(h for _, h in rebound),
+                        expr,
+                        self._disjoint.setdefault(pairs, pairs),
+                    )
         # Ignore only $f rows whose variables occur nowhere in the assertion
         # or its $e premises. Preserve interleaving and repeated declarations.
         symbols = set(expr)
         for _, h in self._essential:
             symbols.update(h.formula)
         variables = frozenset(symbols & self._floating.keys())
-        candidates = self._essential.copy()
-        for variable in variables:
-            candidates.extend(self._floating[variable])
-        candidates.sort()
+        candidates = self._candidates(variables)
         frame = Contract.from_active(
             tuple(h for _, h in candidates),
             expr,
             variables,
             frozenset(),
-            groups=(group for scope in self.scopes for group in scope.groups),
+            groups=self._groups(),
         )
-        if projections is not None:
-            projections.rows.append(
-                ([i for i, _ in candidates], sorted(frame.disjoint))
+        if session:
+            session.stats.frames_built += 1
+        if session and key is not None and session.db is not None:
+            record = Dependencies(
+                variables,
+                frozenset(symbols - variables),
+                bindings(frame.hypotheses),
+                self._group_signature(),
+                frame.disjoint,
             )
+            session.write_frame(key, record.encode())
+        if projections is not None:
+            projections.record(candidates, len(self._active), frame.disjoint)
         pairs = self._disjoint.setdefault(frame.disjoint, frame.disjoint)
         if pairs is frame.disjoint:
             return frame
@@ -355,12 +441,7 @@ class Source:
         frame = None
         if Fact.FRAMES not in self.missing:
             projections = self._blocks.projections if self._blocks else None
-            frame = self.frames.frame(expr, projections)
-            if decoder:
-                if projections and projections.previous is not None:
-                    decoder.stats.frames_reused += 1
-                else:
-                    decoder.stats.frames_built += 1
+            frame = self.frames.frame(expr, projections, session=decoder, label=label)
         if frame is not None and Fact.FRAMES in self.retain:
             self.contracts[label] = frame
         if op != "$p":

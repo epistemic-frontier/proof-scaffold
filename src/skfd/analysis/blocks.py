@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, BinaryIO
 
 from skfd.interop.mm import Comment, Statement, read_statements, stream_statements
+from skfd.proof.slice import Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
 from .cache import _Session
@@ -77,11 +78,26 @@ def _pieces(stream: BinaryIO) -> Iterator[bytes]:
 
 
 class Projections:
-    """Ordinals refer to the current active stack, never a previous object."""
+    """Entry bindings use filtered ordinals. Locals count from the stack top."""
 
-    def __init__(self, rows: list[Projection] | None) -> None:
+    def __init__(
+        self, incoming: list[Hypothesis], rows: list[Projection] | None
+    ) -> None:
+        self.incoming = incoming
+        # Hold incoming objects through any pop. Process-local identities
+        # distinguish equal redeclarations and never appear on disk.
+        self._index = {id(h): i for i, h in enumerate(incoming)} if rows is None else {}
         self.rows: list[Projection] = rows if rows is not None else []
         self.previous = iter(rows) if rows is not None else None
+
+    def record(
+        self,
+        candidates: list[tuple[int, Hypothesis]],
+        size: int,
+        disjoint: frozenset[Pair],
+    ) -> None:
+        positions = [self._index.get(id(h), i - size) for i, h in candidates]
+        self.rows.append((positions, sorted(disjoint)))
 
 
 class BlockReader:
@@ -90,12 +106,14 @@ class BlockReader:
         self.session = session
         self.describe = Fact.DESCRIPTIONS not in source.missing
         self.owners = Fact.OWNERS not in source.missing
-        self.salt = b"skfd.mm.block.1" + bytes((self.describe, self.owners))
+        # Populate independent per-assertion evidence even on an R5 upgrade.
+        self.salt = b"skfd.mm.block.3" + bytes((self.describe, self.owners))
         self.projections: Projections | None = None
 
-    def _parse(self, path: Path, raw: bytes) -> list[_Event]:
+    def _parse(self, path: Path, raw: bytes) -> tuple[list[_Event], list[str]]:
         # Stage all callbacks. On a speculative EOF nothing has been published.
         events: list[_Event] = []
+        reads: set[str] = set()
         note: Note = (0, "")
 
         def description(
@@ -115,9 +133,15 @@ class BlockReader:
                 describe=description if self.describe else None,
                 on_comment=marker if self.owners else None,
             ):
+                # Keep negative lookups too. A currently unbound symbol
+                # might acquire a floating hypothesis on a later run.
+                if op in ("$a", "$p"):
+                    reads.update(body[: body.index("$=")] if "$=" in body else body)
+                elif op == "$e":
+                    reads.update(body)
                 events.append((line, label, op, " ".join(body), *note))
                 note = (0, "")
-        return events
+        return events, sorted(reads)
 
     def _block(self, path: Path, raw: bytes, offset: int) -> Iterator[Statement]:
         key = sha256(self.salt + raw).digest()
@@ -129,25 +153,24 @@ class BlockReader:
         if packed is None:
             stats.block_misses += 1
             try:
-                events = self._parse(path, raw)
+                events, reads = self._parse(path, raw)
             except (MMError, ValueError) as exc:
                 raise _Retry from exc
         else:
             stats.block_hits += 1
-            events, scope, saved = json.loads(packed)
+            events, reads, scope, saved = json.loads(packed)
 
         # An include can change the environment in the middle of a block.
         # Expand it live and resume projection reuse at the next boundary.
-        current = (
-            None
-            if any(e[2] == "$[" for e in events)
-            else self.source.frames.signature()
-        )
+        current = None
         projections = None
-        if current is not None:
+        if any(e[2] in ("$a", "$p") for e in events) and not any(
+            e[2] == "$[" for e in events
+        ):
+            current, incoming = self.source.frames.entry(reads)
             if packed is not None and current != scope:
                 stats.scope_misses += 1
-            projections = Projections(saved if current == scope else None)
+            projections = Projections(incoming, saved if current == scope else None)
         self.projections = projections
         try:
             for line, label, op, text, start, note in events:
@@ -163,7 +186,7 @@ class BlockReader:
             self.session.write_block(
                 key,
                 json.dumps(
-                    [events, current, projections.rows if projections else None],
+                    [events, reads, current, projections.rows if projections else None],
                     ensure_ascii=False,
                     separators=(",", ":"),
                 ).encode(),

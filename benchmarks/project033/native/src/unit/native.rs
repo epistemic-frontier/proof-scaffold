@@ -54,6 +54,11 @@ impl Native {
         Ok(id)
     }
 
+    #[cfg(feature = "operations")]
+    pub(super) fn active(&self) -> Option<&Fold> {
+        self.error.is_none().then_some(&self.fold)
+    }
+
     pub fn event(&mut self, file: usize, event: Event<'_>) {
         if let Event::Statement {
             site,

@@ -9,8 +9,8 @@ name = "skfd_rpn_experiment"
 crate-type = ["cdylib"]
 
 [features]
-review = ["dep:skfd-analysis-baseline"]
+review = ["skfd-analysis-baseline/python"]
 
 [dependencies]
-skfd-analysis-baseline = { path = "../../project033/native", features = ["python"], optional = true }
+skfd-analysis-baseline = { path = "../../project033/native", features = ["rpn"] }
 pyo3 = { version = "=0.29.0", features = ["extension-module"] }

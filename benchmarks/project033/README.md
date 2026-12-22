@@ -2139,3 +2139,56 @@ The host creates a fresh handoff and sends the sealed link and unit
 descriptors to three processes. Verify all three old replies are refused,
 the stale commit fails and the integrated output matches a cold rebuild.
 No network, model call, or remote publication is involved.
+
+## R25 proof operations and local replay
+
+[Results](../../projects/033-proof-operations.en.md) · [中文](../../projects/033-proof-operations.zh.md)
+
+Use the R22 corpus, a development install of this checkout and the R24 Linux
+worker prerequisites. Build **both** wheels from this tree. Keep their local
+builds separate from any published wheels with the same versions.
+Set `METAMATH_KNIFE` to a verified executable. From the repository root run
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features operations
+cargo clippy --locked --release --manifest-path "$manifest" --all-features --all-targets -- -D warnings
+cargo build --locked --release --manifest-path "$manifest" --features operations --bins
+maturin build --locked --release --manifest-path benchmarks/project030/native/Cargo.toml -i "$(command -v python)" --out "$out"
+maturin build --locked --release --manifest-path "$manifest" --features operations,python -i "$(command -v python)" --out "$out"
+for whl in "$out"/*.whl; do python -m zipfile -e "$whl" "$out/module"; done
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_RPN_EXPERIMENT="$out/module/proof_scaffold_native/skfd_rpn_experiment.abi3.so"
+export SKFD_R21_NATIVE="$out/target/release/skfd-analysis-baseline"
+export SKFD_R25_STRICT=1 PYTHONHASHSEED=7 GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+python -m pytest -q -o addopts= tests/feature/test_proof_operations.py
+python -m benchmarks.project033.mm_frontend.link_workers --operations
+python "$bench/operation_controls.py" "$corpus"
+python "$bench/operation_edits.py"
+python "$bench/operation_bench.py" "$corpus" --commands
+python "$bench/operation_bench.py" "$corpus" --verify
+```
+
+Run the measurements serially. Use `--native` with the previous binary for
+an independent comparison of the ordered proof rows. The second run can
+use the new binary. Ignore only `metrics` when comparing these runs. The
+measurement process uses Linux `VmHWM` and returns no audit rows. A separate
+worker writes every proof row, which is checked against the fact stream
+and the pinned R18 digest. The split case checks the inclusion closure and
+uses the original monolith for lint. `--verify` first checks the selected monoliths with both independent
+commands, before allocating report buffers and trace files. A split selection
+verifies the pinned monolith once. `--commands` runs the Python CLI
+entry point with and without the private batch decoder and the standalone
+Rust review binary. It compares the full output before normalizing paths.
+
+`operation_edits.py` rotates the measured implementations after one warmup.
+It checks the 19 results and proof identities, records the actual backend
+for each call and reports medians in microseconds. The `installed` row
+follows the companion dispatch policy using the local build. The `eager`
+control differs from `operations` only in how much of the suffix is encoded
+before the first checkpoint comparison. `operation_controls.py` mutates
+temporary copies of the first 476 and 733 lines. It requires identical
+review bytes and opposite independent decisions on each pair.

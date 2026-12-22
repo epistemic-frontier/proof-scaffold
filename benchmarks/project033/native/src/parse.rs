@@ -149,49 +149,7 @@ pub(crate) fn label(w: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-pub(crate) fn valid_code(code: &[&str]) -> bool {
-    let mut prev = 0;
-    for b in code.iter().flat_map(|s| s.bytes()) {
-        if !b.is_ascii_uppercase() || (b == b'Z' && !(b'A'..=b'T').contains(&prev)) {
-            return false;
-        }
-        prev = b;
-    }
-    prev != 0 && !(b'U'..=b'Y').contains(&prev)
-}
-
-// A saved result has a slot but recalling it does not repeat any named call.
-pub(crate) fn decode(
-    code: &[&str],
-    size: usize,
-    mut emit: impl FnMut(usize),
-) -> Result<(), &'static str> {
-    let mut bound = size;
-    let mut prefix = 0;
-    for b in code.iter().flat_map(|s| s.bytes()) {
-        match b {
-            b'A'..=b'T' => {
-                let index = prefix * 20 + usize::from(b - b'A');
-                if index >= bound {
-                    return Err("unknown compressed proof reference");
-                }
-                if index < size {
-                    emit(index);
-                }
-                prefix = 0;
-            }
-            b'U'..=b'Y' => {
-                prefix = prefix * 5 + usize::from(b - b'U' + 1);
-                if 20 * prefix >= bound {
-                    return Err("unknown compressed proof reference");
-                }
-            }
-            b'Z' => bound += 1,
-            _ => return Err("invalid compressed proof encoding"),
-        }
-    }
-    Ok(())
-}
+use crate::operations::{named, valid_code};
 
 impl<'a> State<'a> {
     fn proof(&mut self, name: &str, proof: &[&'a str], mandatory: usize) -> Proof {
@@ -247,20 +205,18 @@ impl<'a> State<'a> {
                 calls.push((to, 1));
             }
         };
-        if !compressed {
-            for i in 0..slots.len() {
-                call(i);
-            }
-        } else if valid {
-            let result = decode(code, mandatory + slots.len(), |index| {
-                if index >= mandatory {
-                    call(index - mandatory);
+        if valid {
+            let implicit = if compressed { mandatory } else { 0 };
+            let result = named(compressed.then_some(code), implicit + slots.len(), |i| {
+                if i >= implicit {
+                    call(i - implicit);
                 }
             });
-            if let Err(reason) = result {
+            if let Err(fault) = result {
+                calls.clear();
                 self.facts
                     .unavailable_calls
-                    .get_or_insert_with(|| format!("{name}: {reason}"));
+                    .get_or_insert_with(|| format!("{name}: {}", fault.reason));
             }
         }
         #[cfg(feature = "sections")]

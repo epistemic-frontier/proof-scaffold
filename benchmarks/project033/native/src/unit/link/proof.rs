@@ -124,19 +124,22 @@ pub(super) fn calls(
             calls.push(id);
         }
     };
-    if code.is_empty() {
-        refs.iter().copied().for_each(visit);
-    } else {
-        if !crate::parse::valid_code(&[code]) {
-            return Err("invalid compressed proof encoding");
-        }
-        crate::parse::decode(&[code], mandatory.len() + refs.len(), |i| {
-            // Mandatory slots are all hypotheses.
-            if i >= mandatory.len() {
-                visit(refs[i - mandatory.len()]);
-            }
-        })?;
+    let compressed = !code.is_empty();
+    let implicit = if compressed { mandatory.len() } else { 0 };
+    if compressed && !crate::operations::valid_code(&[code]) {
+        return Err(crate::operations::ENCODING);
     }
+    let parts = [code];
+    crate::operations::named(
+        compressed.then_some(&parts[..]),
+        implicit + refs.len(),
+        |i| {
+            if i >= implicit {
+                visit(refs[i - implicit]);
+            }
+        },
+    )
+    .map_err(|e| e.reason)?;
     calls.sort_unstable();
     calls.dedup();
     Ok(calls)
@@ -152,7 +155,7 @@ mod tests {
             let mut code = String::new();
             encode(i, &mut code);
             let mut decoded = Vec::new();
-            crate::parse::decode(&[&code], i, |x| decoded.push(x)).unwrap();
+            crate::operations::named(Some(&[&code]), i, |x| decoded.push(x)).unwrap();
             assert_eq!(decoded, vec![i - 1]);
         }
     }

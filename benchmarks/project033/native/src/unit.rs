@@ -2,10 +2,16 @@
 //! symbol allocation order. No proof decoding, sorting of units or acceptance.
 #[cfg(feature = "python")]
 pub(crate) mod bridge;
+#[cfg(all(feature = "operations", feature = "python"))]
+mod edit;
 mod image;
 #[cfg(feature = "link")]
 pub mod link;
 mod native;
+#[cfg(all(feature = "operations", feature = "python"))]
+pub(crate) mod ops_bridge;
+#[cfg(feature = "operations")]
+pub mod replay;
 #[cfg(test)]
 mod tests;
 pub use native::Native;

@@ -1,7 +1,10 @@
 //! Local review with independent full and single-writer resident requests.
+#[cfg(feature = "rpn")]
+pub mod evaluate;
 #[cfg(feature = "frontend")]
 pub mod frontend;
 mod lexer;
+mod operations;
 mod rows;
 #[cfg(feature = "unit")]
 pub mod unit;
@@ -272,6 +275,8 @@ mod binding {
         crate::unit::bridge::register(m)?;
         #[cfg(feature = "link")]
         crate::unit::link::bridge::register(m)?;
+        #[cfg(feature = "operations")]
+        crate::unit::ops_bridge::register(m)?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)
     }
 }

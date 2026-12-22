@@ -18,6 +18,7 @@ from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
 from . import blocks, usage
+from ._calls import Batch
 from .blocks import BlockReader, Projections, compact_note
 from .cache import AnalysisCache, _Session
 from .dependencies import Dependencies, bindings, frame_key
@@ -385,6 +386,7 @@ class Source:
         self.contracts: dict[str, Contract] = {}
         self.references: dict[str, References] = {}
         self.calls: dict[str, CallRow] = {}
+        self._batch = Batch.current() if cache is None else None
         self._import_names: dict[str, str] = {}
         self._started = False
         self._complete = False
@@ -422,6 +424,7 @@ class Source:
             finally:
                 self._blocks = None
                 self._graph = None
+        self._flush_calls()
         self.first.clear()
         self.indexes.clear()
         self._import_names.clear()
@@ -517,6 +520,7 @@ class Source:
         proof = body[split + 1 :]
         packed = proof[:1] == ["("]
         if packed and ")" not in proof:
+            self._flush_calls()
             why = f"{label}: missing compressed header terminator"
             self.missing.setdefault(Fact.REFERENCES, why)
             self.missing.setdefault(Fact.CALLS, why)
@@ -550,6 +554,12 @@ class Source:
                     slots.append(None)
                 else:
                     raise MMError(f"unknown or inactive proof label {ref!r}")
+            if self._batch is not None:
+                if self._batch.append(
+                    label, slots, proof[end + 1 :] if packed else None
+                ):
+                    self._flush_calls()
+                return
             counts: dict[str, int]
             if packed and decoder:
                 counts = decoder.counts(slots, proof[end + 1 :])
@@ -563,7 +573,14 @@ class Source:
             if self._graph:
                 self._graph.record(label, refs, self.calls[label])
         except MMError as exc:
-            self.missing[Fact.CALLS] = f"{label}: {exc}"
+            self._flush_calls()
+            self.missing.setdefault(Fact.CALLS, f"{label}: {exc}")
+
+    def _flush_calls(self) -> None:
+        if self._batch is not None:
+            failure = self._batch.flush(self.calls)
+            if failure:
+                self.missing.setdefault(Fact.CALLS, failure)
 
     def release(self, facts: Set[Fact]) -> None:
         """Relinquish our references. Already issued snapshots keep their data."""

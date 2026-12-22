@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from contextlib import ExitStack, closing
+from contextlib import ExitStack, closing, nullcontext
 from dataclasses import asdict
 from hashlib import sha256
 from pathlib import Path
@@ -17,12 +17,13 @@ from skfd.proof.agent_handoff import publish as integrate
 
 from . import backend, capture
 from . import link, unit_store
+from .operations import OperationAttempt, selected
 
 ROOT = Path(__file__).resolve().parents[3]
 DEMO = ROOT / "examples" / "agent_team"
 
 
-def candidate() -> None:
+def candidate(operations: bool = False) -> None:
     request = json.loads(input())
     target = request["target"]
     with link.attach(
@@ -41,6 +42,11 @@ def candidate() -> None:
         attempt.replace_steps(0, len(session.proof_tokens), tuple(proof), revision=0)
         if attempt.check().status != "accepted_locally":
             raise ValueError("bad local candidate")
+        if operations and (
+            not isinstance(attempt, OperationAttempt)
+            or attempt.last_check_backend != "native"
+        ):
+            raise ValueError("worker did not use the operations feature")
         attempt.rollback()
         print(json.dumps(dict(request["template"], proof=proof)), flush=True)
         if (
@@ -51,7 +57,7 @@ def candidate() -> None:
             raise ValueError("older mapping changed")
 
 
-def run(root: Path, knife: Path) -> dict[str, object]:
+def run(root: Path, knife: Path, *, operations: bool = False) -> dict[str, object]:
     task = json.loads((DEMO / "task.json").read_bytes())
     original = task["base_sha256"]
     source, _ = capture(backend(), DEMO, DEMO / task["base"], audit=False)
@@ -80,6 +86,8 @@ def run(root: Path, knife: Path) -> dict[str, object]:
         unit = store.publish(pinned, expected=0).handle
         children = []
         rival = host.workspace.session(host.order[0]).start_attempt()
+        if operations and not isinstance(rival, OperationAttempt):
+            raise ValueError("coordinator did not use the operations feature")
         if rival.check().status != "accepted_locally":
             raise ValueError("unexpected sibling result")
         with link.publish(linked, binding=host.task_sha256.encode()) as image:
@@ -102,6 +110,7 @@ def run(root: Path, knife: Path) -> dict[str, object]:
                             "-m",
                             "benchmarks.project033.mm_frontend.link_workers",
                             "--child",
+                            *(["--operations"] if operations else []),
                         ],
                         pass_fds=(unit.fd, image.fd),
                         cwd=ROOT,
@@ -165,13 +174,24 @@ def run(root: Path, knife: Path) -> dict[str, object]:
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--child"]:
-        candidate()
-    else:
-        with TemporaryDirectory() as folder:
-            print(
-                json.dumps(
-                    run(Path(folder).resolve(), Path(os.environ["METAMATH_KNIFE"])),
-                    sort_keys=True,
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--operations", action="store_true")
+    parser.add_argument("--child", action="store_true")
+    args = parser.parse_args()
+    with selected() if args.operations else nullcontext():
+        if args.child:
+            candidate(args.operations)
+        else:
+            with TemporaryDirectory() as folder:
+                print(
+                    json.dumps(
+                        run(
+                            Path(folder).resolve(),
+                            Path(os.environ["METAMATH_KNIFE"]),
+                            operations=args.operations,
+                        ),
+                        sort_keys=True,
+                    )
                 )
-            )

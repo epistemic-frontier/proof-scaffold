@@ -11,6 +11,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from skfd.analysis import AnalysisCache
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
 from skfd.lint.packages import Inherited, resolve
@@ -18,6 +19,19 @@ from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
 from .store import Manifest, locate
+
+_ENCODED = re.compile("[A-Z]+")
+_MISPLACED_SAVE = re.compile(r"(?<![A-T])Z")
+
+
+def _valid_encoding(code: str) -> bool:
+    # A nonempty sequence of [U-Y]*[A-T]Z? groups. Avoid allocating a
+    # regex backtracking state per proof step on a long compressed proof.
+    return (
+        _ENCODED.fullmatch(code) is not None
+        and code[-1] not in "UVWXY"
+        and ("Z" not in code or _MISPLACED_SAVE.search(code) is None)
+    )
 
 
 @dataclass(frozen=True)
@@ -41,6 +55,7 @@ class Analysis:
     providers: dict[str, Library] = field(default_factory=dict)
     review_rules: tuple[str, ...] = ()
     ignore_inherited: tuple[str, ...] = ()
+    cache: AnalysisCache | None = None
 
     def review_plan(self) -> Plan:
         return plan(select=self.review_rules, targets=self.review_targets)
@@ -54,7 +69,7 @@ class Analysis:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
         base = directory / "files"
         if self.review and name not in self.providers:
-            lib = read_library(directory, m, self.review_plan().requires)
+            lib = read_library(directory, m, self.review_plan().requires, self.cache)
             self.providers[name] = lib
             if m.language == "mm":
                 self.exports[base] = set(lib.assertions).union(
@@ -106,7 +121,13 @@ class Analysis:
             )
             selection = Plan((*selection.rules, *inherited.rules), selection.targets)
         collector = (
-            Source(path, {k: self.providers[k] for k in imports}, selection.requires)
+            Source(
+                path,
+                {k: self.providers[k] for k in imports},
+                selection.requires,
+                cache=self.cache,
+                retain=selection.reads,
+            )
             if selection
             else None
         )
@@ -148,7 +169,7 @@ class Analysis:
                             continue
                         end = refs.index(")")
                         encoded = "".join(refs[end + 1 :])
-                        if not re.fullmatch(r"(?:[U-Y]*[A-T]Z?)+", encoded):
+                        if not _valid_encoding(encoded):
                             error("MM006", "Invalid compressed proof encoding")
                         refs = refs[1:end]
                     for ref in refs:
@@ -193,7 +214,7 @@ class Analysis:
                 current = graph.active[-1]
             error("MM001", str(exc))
         if selection and collector and len(self.issues) == before:
-            report = selection.run(collector.snapshot())
+            report = selection.consume(collector)
             inherited.annotate(report)
             self.reports.append(report)
         self.files.update(graph.seen)

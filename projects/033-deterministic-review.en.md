@@ -56,3 +56,5 @@ Installing a directory or a wheel with a descriptor includes `skfd-lint.toml` in
 Before changing behavior, provide a [rule proposal](../CONTRIBUTING.md#review-rules) with impact and expected differences. Never reassign an old ID to a different meaning. Document the last applicable version and alternatives on withdrawal. Preserve counterexamples and account for each change to fixed output.
 
 A separate cache proposal should compare cold and reused results while perturbing source, includes, dependency content, target order and policy individually. A separate backend proposal should identify available facts and pass the same query controls. Releases continue under the [existing policy](../RELEASE.md).
+
+The [R4 follow-up](033-analysis-cache.en.md) records the cache design and its differential controls.

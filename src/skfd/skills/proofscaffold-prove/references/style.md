@@ -26,6 +26,13 @@ Use `skfd lint --review-rule RV002 .` for one built-in or repeat the flag for
 a selection. Selecting built-ins omits dependency advisories. RV008 requires
 at least one `--review-target`. Any target also requests RV008.
 
+For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
+with a private directory outside source and installed packages. This opts in to
+review and stores compressed slot counts and summaries of direct MM providers.
+The summaries can contain source paths, formulas and labels. Add
+`--review-cache-stats` to send counters to stderr without changing JSON stdout.
+Omit the cache option for an independent run. Cache files are disposable.
+
 Full review automatically inherits version 1 `skfd-lint.toml` declarations from
 installed native dependencies. Inspect `inherited` and `skipped` before treating
 an empty result as evidence. `avoid-call` concerns a direct invocation of the

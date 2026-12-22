@@ -2,22 +2,24 @@
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping, Sequence, Set
+from contextlib import nullcontext
 from dataclasses import dataclass, field
-from itertools import groupby
-from operator import itemgetter
 from pathlib import Path
 from types import MappingProxyType
 
 from skfd.core.proof_steps import named_steps
 from skfd.interop.mm import Comment, IncludeGraph, iter_statements
 from skfd.interop.store import Manifest, locate
-from skfd.proof.slice import Contract, Formula, Hypothesis
+from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
-from .facts import Declaration, Fact, Origin, References, Site, Words, requirements
-from .snapshot import Snapshot
+from .cache import AnalysisCache, _Slots
+from .facts import Declaration, Fact, Origin, References, Site, requirements
+from .providers import Library as Library
+from .providers import ProviderCache
+from .snapshot import CallRow, Note, Snapshot
 
 ALL = frozenset(Fact)
 
@@ -68,10 +70,18 @@ class _Frames:
     def __init__(self, ambient: Sequence[Hypothesis] = ()) -> None:
         self.scopes: list[_Scope] = [_Scope(list(ambient))]
         self.labels = {h.label for h in ambient}
-        self._active: tuple[Hypothesis, ...] | None = None
-        self._variables: frozenset[str] | None = None
+        self._floating: dict[str, list[tuple[int, Hypothesis]]] = defaultdict(list)
+        self._essential: list[tuple[int, Hypothesis]] = []
+        self._serial = 0
+        for hyp in ambient:
+            self._index(hyp)
         self._symbols: dict[str, str] = {}
-        self._anonymous: dict[Formula, Hypothesis] = {}
+        self._disjoint: dict[frozenset[Pair], frozenset[Pair]] = {}
+
+    def _index(self, hyp: Hypothesis) -> None:
+        self._serial += 1
+        rows = self._essential if hyp.kind == "$e" else self._floating[hyp.formula[1]]
+        rows.append((self._serial, hyp))
 
     def formula(self, body: list[str]) -> Formula:
         # Entries contain millions of occurrences of a small vocabulary.
@@ -84,69 +94,63 @@ class _Frames:
         if op == "${":
             self.scopes.append(_Scope())
         elif op == "$}" and len(self.scopes) > 1:
-            for h in self.scopes.pop().hypotheses:
+            for h in reversed(self.scopes.pop().hypotheses):
                 self.labels.discard(h.label)
-                self._active = None
-                if h.kind == "$f":
-                    self._variables = None
+                if h.kind == "$e":
+                    self._essential.pop()
+                else:
+                    group = self._floating[h.formula[1]]
+                    group.pop()
+                    if not group:
+                        del self._floating[h.formula[1]]
         elif op == "$d":
             scope.groups.append(frozenset(body))
         elif op == "$e" or (op == "$f" and len(body) == 2):
             self.labels.add(label)
-            self._active = None
-            if op == "$f":
-                self._variables = None
-            scope.hypotheses.append(Hypothesis(op, label, self.formula(body)))
+            hyp = Hypothesis(op, label, self.formula(body))
+            scope.hypotheses.append(hyp)
+            self._index(hyp)
 
     def frame(self, expr: Formula) -> Contract:
-        if self._active is None:
-            self._active = tuple(h for s in self.scopes for h in s.hypotheses)
-        if self._variables is None:
-            self._variables = frozenset(
-                h.formula[1] for h in self._active if h.kind == "$f"
-            )
-        return Contract.from_active(
-            self._active,
+        # Ignore only $f rows whose variables occur nowhere in the assertion
+        # or its $e premises. Preserve interleaving and repeated declarations.
+        symbols = set(expr)
+        for _, h in self._essential:
+            symbols.update(h.formula)
+        variables = frozenset(symbols & self._floating.keys())
+        candidates = self._essential.copy()
+        for variable in variables:
+            candidates.extend(self._floating[variable])
+        candidates.sort()
+        frame = Contract.from_active(
+            tuple(h for _, h in candidates),
             expr,
-            self._variables,
+            variables,
             frozenset(),
             groups=(group for scope in self.scopes for group in scope.groups),
         )
+        pairs = self._disjoint.setdefault(frame.disjoint, frame.disjoint)
+        if pairs is frame.disjoint:
+            return frame
+        return Contract(frame.hypotheses, expr, pairs)
 
-    def _anonymous_hyp(self, h: Hypothesis) -> Hypothesis:
-        if h.kind == "$e":
-            return Hypothesis(h.kind, "", h.formula)
-        if h.formula not in self._anonymous:
-            self._anonymous[h.formula] = Hypothesis(h.kind, "", h.formula)
-        return self._anonymous[h.formula]
-
-    def literal(self, frame: Contract) -> Contract:
-        # Erase local hypothesis names only on the comparison key.
-        return Contract(
-            tuple(self._anonymous_hyp(h) for h in frame.hypotheses),
-            frame.conclusion,
-            frame.disjoint,
+    @staticmethod
+    def literal(frame: Contract) -> str:
+        # split() tokens cannot contain whitespace. Different separators make
+        # this a lossless key, including kind, order and mandatory DV pairs.
+        hypotheses = "\n".join(
+            h.kind + " " + " ".join(h.formula) for h in frame.hypotheses
         )
+        pairs = " ".join(x + " " + y for x, y in sorted(frame.disjoint))
+        return "\t".join((" ".join(frame.conclusion), hypotheses, pairs))
 
 
-@dataclass(frozen=True)
-class Library:
-    """Direct provider summary. Full proof bodies never enter the import cache."""
-
-    manifest: Manifest
-    assertions: frozenset[str] = frozenset()
-    ambient: tuple[Hypothesis, ...] = ()
-    constants: frozenset[str] = frozenset()
-    labels: Mapping[str, Origin] = field(default_factory=dict)
-    symbols: Mapping[str, Origin] = field(default_factory=dict)
-    first: Mapping[Contract, Site] = field(default_factory=dict)
-
-    @property
-    def comparable(self) -> bool:
-        return self.manifest.language == "mm" and not self.manifest.dependencies
-
-
-def read_library(directory: Path, manifest: Manifest, requested: Set[Fact]) -> Library:
+def read_library(
+    directory: Path,
+    manifest: Manifest,
+    requested: Set[Fact],
+    cache: AnalysisCache | None = None,
+) -> Library:
     """The caller has checked the selected payload and dependency pin."""
     if manifest.language != "mm":
         return Library(manifest)
@@ -157,7 +161,15 @@ def read_library(directory: Path, manifest: Manifest, requested: Set[Fact]) -> L
     ownership = Fact.OWNERS in requested
     frames = _Frames()
     compare = Fact.MATCHES in requested and not manifest.dependencies
-    first: dict[Contract, Site] = {}
+    store = None
+    # The store digest deliberately excludes __pycache__. Never use that
+    # digest to cache an MM include graph that could reach an excluded file.
+    if cache is not None and not any(root.rglob("__pycache__")):
+        store = ProviderCache(cache, root, manifest, ownership, compare)
+        cached = store.load()
+        if cached is not None:
+            return cached
+    first: dict[str, Site] = {}
     for src, line, label, op, body in iter_statements(
         root / manifest.entry,
         IncludeGraph(root),
@@ -177,7 +189,7 @@ def read_library(directory: Path, manifest: Manifest, requested: Set[Fact]) -> L
     ambient = tuple(
         h for h in frames.scopes[0].hypotheses if h.kind == "$f" and manifest.foundation
     )
-    return Library(
+    library = Library(
         manifest,
         frozenset(labels),
         ambient,
@@ -186,15 +198,26 @@ def read_library(directory: Path, manifest: Manifest, requested: Set[Fact]) -> L
         MappingProxyType(boxes.constants),
         MappingProxyType(first),
     )
+    if store is not None:
+        store.save(library)
+    return library
 
 
 class Source:
     """Single-use collector. A static checker can consume the same statement stream."""
 
     def __init__(
-        self, entry: Path, providers: Mapping[str, Library], requested: Set[Fact] = ALL
-    ):
+        self,
+        entry: Path,
+        providers: Mapping[str, Library],
+        requested: Set[Fact] = ALL,
+        *,
+        cache: AnalysisCache | None = None,
+        retain: Set[Fact] | None = None,
+    ) -> None:
         self.entry = entry
+        self.cache = cache
+        self.retain = requirements(requested) if retain is None else frozenset(retain)
         self.imports = {n: p.manifest.sha256 for n, p in providers.items()}
         self.missing = {
             f: "Not requested" for f in Fact if f not in requirements(requested)
@@ -208,7 +231,7 @@ class Source:
 
         self.exports: dict[str, str | None] = {}
         self.boxes = _Boxes()
-        self.indexes: dict[str, Mapping[Contract, Site]] = {}
+        self.indexes: dict[str, Mapping[str, Site]] = {}
         ambient: list[Hypothesis] = []
         if Fact.NAMES not in self.missing or Fact.OWNERS not in self.missing:
             for name, p in providers.items():
@@ -229,26 +252,35 @@ class Source:
                 self.indexes[name] = p.first
             ambient.extend(p.ambient)
         self.frames = _Frames(ambient)
+        self.compared = tuple(self.indexes)
         self.imported_f = {
             f"{name}::{hyp.label}" for name, p in providers.items() for hyp in p.ambient
         }
         self.declarations: dict[str, Declaration] = {}
-        self.notes: dict[str, Words] = {}
-        self.first: dict[Contract, Site] = {}
+        self.notes: dict[str, Note] = {}
+        self.first: dict[str, Site] = {}
         self.earlier: dict[str, Site] = {}
         self.contracts: dict[str, Contract] = {}
         self.references: dict[str, References] = {}
-        self.calls: dict[str, Mapping[str, int]] = {}
+        self.calls: dict[str, CallRow] = {}
         self._import_names: dict[str, str] = {}
         self._started = False
         self._complete = False
 
     def _note(self, path: Path, line: int, label: str, op: str, words: Comment) -> None:
-        # Keep one record per non-empty line, reconstruct token positions on demand.
-        self.notes[label] = tuple(
-            (number, " ".join(w for _, w in group))
-            for number, group in groupby(words, key=itemgetter(0))
-        )
+        # Newlines cannot occur inside lexer tokens. Retain relative line
+        # distances (including blank lines) in a single string per comment.
+        if not words:
+            self.notes[label] = (0, "")
+            return
+        start, first = words[0]
+        text = [first]
+        previous = start
+        for number, word in words[1:]:
+            text.append(" " if number == previous else "\n" * (number - previous))
+            text.append(word)
+            previous = number
+        self.notes[label] = (start, "".join(text))
 
     def statements(
         self, graph: IncludeGraph
@@ -256,6 +288,24 @@ class Source:
         if self._started:
             raise RuntimeError("A source collector can be consumed only once")
         self._started = True
+        cache = self.cache if Fact.CALLS not in self.missing else None
+        with cache.session() if cache else nullcontext() as decoder:
+            yield from self._collect(graph, decoder)
+        self.first.clear()
+        self.indexes.clear()
+        self._import_names.clear()
+        self.imported_f.clear()
+        self.frames = _Frames()
+        if Fact.REFERENCES in self.missing:
+            self.references.clear()
+        if Fact.CALLS in self.missing:
+            self.calls.clear()
+        self._complete = True
+        self.release(ALL - self.retain)
+
+    def _collect(
+        self, graph: IncludeGraph, decoder: _Slots | None
+    ) -> Iterator[tuple[Path, int, str, str, list[str]]]:
         for path, line, label, op, body in iter_statements(
             self.entry,
             graph,
@@ -268,25 +318,25 @@ class Source:
                 site = Site(str(path), line, label)
                 self.boxes.declare(site, op, body)
                 if op != "$c":
-                    self._declare(site, op, body)
+                    self._declare(site, op, body, decoder)
             yield path, line, label, op, body
-        self.first.clear()
-        self._import_names.clear()
-        self._complete = True
 
-    def _declare(self, site: Site, op: str, body: list[str]) -> None:
+    def _declare(
+        self, site: Site, op: str, body: list[str], decoder: _Slots | None
+    ) -> None:
         label = site.label
         split = body.index("$=") if op == "$p" and "$=" in body else len(body)
         expr = self.frames.formula(body[:split])
         self.declarations[label] = Declaration(site, op, expr)
         if op == "$e":
             return
-        if Fact.FRAMES not in self.missing:
-            self.contracts[label] = self.frames.frame(expr)
+        frame = self.frames.frame(expr) if Fact.FRAMES not in self.missing else None
+        if frame is not None and Fact.FRAMES in self.retain:
+            self.contracts[label] = frame
         if op != "$p":
             return
-        if Fact.MATCHES not in self.missing:
-            key = self.frames.literal(self.contracts[label])
+        if Fact.MATCHES not in self.missing and frame is not None:
+            key = self.frames.literal(frame)
             for index in self.indexes.values():
                 if key in index:
                     self.earlier[label] = index[key]
@@ -308,16 +358,14 @@ class Source:
         refs = proof[1:end] if packed else proof
         if Fact.REFERENCES not in self.missing:
             self.references[label] = References(packed, tuple(refs))
-        if Fact.CALLS in self.missing:
+        if Fact.CALLS in self.missing or frame is None:
             return
         try:
             if not proof or "?" in proof or (packed and end + 1 == len(proof)):
                 raise MMError("unfinished proof")
             # Resolve each compressed slot once. A hypothesis still occupies
             # its slot, but contributes no assertion call.
-            slots: list[str | None] = (
-                [None] * len(self.contracts[label].hypotheses) if packed else []
-            )
+            slots: list[str | None] = [None] * len(frame.hypotheses) if packed else []
             for ref in refs:
                 local = self.declarations.get(ref)
                 if local and local.kind != "$e" and ref != label:
@@ -328,13 +376,39 @@ class Source:
                     slots.append(None)
                 else:
                     raise MMError(f"unknown or inactive proof label {ref!r}")
-            if packed:
+            counts: dict[str, int]
+            if packed and decoder:
+                counts = decoder.counts(slots, proof[end + 1 :])
+            elif packed:
                 counts = Counter(named_steps(slots, proof[end + 1 :]))
             else:
                 counts = Counter(name for name in slots if name is not None)
-            self.calls[label] = MappingProxyType(dict(counts))
+            self.calls[label] = tuple(counts), tuple(counts.values())
         except MMError as exc:
             self.missing[Fact.CALLS] = f"{label}: {exc}"
+
+    def release(self, facts: Set[Fact]) -> None:
+        """Relinquish our references. Already issued snapshots keep their data."""
+        if not self._complete:
+            raise RuntimeError("Incomplete entry")
+        retired = facts - self.missing.keys()
+        if not retired:
+            return
+        self.missing = {**self.missing, **dict.fromkeys(retired, "Released")}
+        if Fact.DESCRIPTIONS in retired:
+            self.notes = {}
+        if Fact.FRAMES in retired:
+            self.contracts = {}
+        if Fact.MATCHES in retired:
+            self.earlier = {}
+        if Fact.NAMES in retired:
+            self.exports = {}
+        if Fact.OWNERS in retired:
+            self.boxes = _Boxes()
+        if Fact.REFERENCES in retired:
+            self.references = {}
+        if Fact.CALLS in retired:
+            self.calls = {}
 
     def snapshot(self) -> Snapshot:
         if not self._complete:
@@ -342,7 +416,7 @@ class Source:
         return Snapshot(
             str(self.entry),
             MappingProxyType(self.imports),
-            tuple(self.indexes),
+            self.compared,
             MappingProxyType(self.declarations),
             MappingProxyType(self.missing),
             MappingProxyType(self.notes),
@@ -363,6 +437,7 @@ def analyze(
     imports: Sequence[str] = (),
     pins: Mapping[str, str] | None = None,
     requested: Set[Fact] = ALL,
+    cache: AnalysisCache | None = None,
 ) -> Snapshot:
     """Analyze an explicit .mm entry with optional installed direct imports.
 
@@ -383,8 +458,8 @@ def analyze(
         manifest = Manifest.read(directory)
         if pins and name in pins and pins[name] != manifest.sha256:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
-        providers[name] = read_library(directory, manifest, requested)
-    stream = Source(path, providers, requested)
+        providers[name] = read_library(directory, manifest, requested, cache)
+    stream = Source(path, providers, requested, cache=cache)
     for _ in stream.statements(IncludeGraph(base)):
         pass
     return stream.snapshot()

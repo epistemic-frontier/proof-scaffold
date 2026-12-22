@@ -107,3 +107,94 @@ PY
 
 This checks the review output only. [Project 030](../../projects/030-incremental-proof-checking.en.md)
 defines the separate procedures for proof acceptance.
+
+## R4 lifetime and cache controls · 22 December 2026
+
+[Design](../../projects/033-analysis-cache.en.md) · [中文](../../projects/033-analysis-cache.zh.md) · [API](../../docs/analysis.md)
+
+Use the [pinned 48,618-proof database](https://github.com/metamath/set.mm/blob/4117c0ced28d4395f52d6f28021dbd4e7ee37e20/set.mm)
+and the two pinned versions around #5436 linked above. Keep all three
+outside the repository. Run on Linux with a Python environment containing
+the current project. Pass the Python interpreter of a separate R3 installation
+to compare stdout before path substitution. The [driver](replay.py) also
+checks a fixed digest for each input and a fixed R3 digest for its report,
+so that installation is optional. It never rewrites the supplied files.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_cache.py \
+  tests/feature/test_analysis.py tests/feature/test_lint_packages.py \
+  tests/feature/test_lint_review.py tests/feature/test_style.py \
+  tests/feature/test_interop.py tests/golden/test_project033_review.py
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r3-python /env/r3/bin/python --runs 3
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r3-python /env/r3/bin/python
+```
+
+The driver creates a new workspace and cache for each repetition, launches
+one fresh process per measurement and fixes `PYTHONHASHSEED=7`. Each phase
+runs `lint --review --json` with the default seven rules. The edit replaces
+the file at the same path. Copying and independent result checks occur outside
+the timed region. Wall time includes process startup, review and JSON output.
+Linux `wait4` supplies peak RSS. Cold means no R4 data on disk. The OS page
+cache was left alone and CPU scheduling was shared. Use the figures to describe
+these runs, not to set a performance threshold.
+
+R3 ran from the baseline wheel identified above, R4 from the experimental
+`0.2.1+review.4` wheel. The package version in source is unchanged. CPython
+3.12.16 produced the following results on the 52,306,702-byte database. All
+twelve outputs matched at the same path within their repetition. Each report
+covered 3,090 axiomatic statements and 48,618 theorems, with 966 RV004,
+eight RV005 and one RV007 finding.
+
+| Mode | Wall time in three runs (s) | Median (s) | Median peak RSS (MiB) |
+| --- | --- | ---: | ---: |
+| R3 | 29.682 / 26.479 / 25.960 | 26.479 | 306.2 |
+| R4, no cache | 24.648 / 25.701 / 23.526 | 24.648 | 203.8 |
+| R4, create cache | 30.150 / 23.007 / 28.757 | 28.757 | 213.4 |
+| R4, reuse cache | 21.335 / 17.933 / 19.089 | 19.089 | 213.1 |
+
+The initial run wrote 44,982 slot histograms and reused 3,636 within that
+run. The second process reused 48,618, wrote none and still read the entire
+source. The SQLite file occupied 22,405,120 bytes. For a single run, creating
+a cache cost more at the median than leaving caching off. The default remains
+off. Statistics are separate from the report. No wall time is asserted in CI.
+
+To include RV008 on the same large input, add `--review-target amgmlemALT
+--review-target amgmlem` in that order. The R3, R4 cold and R4 warm reports
+matched byte for byte. Across 51,708 assertions the caller map contained
+1,539,708 distinct caller and callee pairs. The targets contributed 8,411
+and 15 assertions respectively. The full report, normalized as above, had
+SHA-256 `2cd97abd5f6a30ec98e67337313539f2f2c45172d5502005ef1cadf1e0ec2e24`.
+Peak RSS in this single control was 429,808 / 345,096 / 344,820 KiB.
+The cost of serializing the caller map is included. This case is separate
+from the default seven-rule timing.
+
+The small controls compare indexed and unindexed contract projection, retain
+a public snapshot across CLI retirement, vary code, bindings, notes, includes,
+import order, payloads, pins, policy and target order, and cover locked and
+damaged caches. The R2 golden report remains unchanged. An additional local
+differential exercise compared exit status and both output streams on 403
+small generated inputs. R3, uncached R4 and two R4 passes sharing one evolving
+cache agreed. These comparisons cover measured inputs, not arbitrary sources.
+
+### Same-path replacement and import reuse
+
+In the separate #5436 replay, the before input produced 934 findings and
+the after input produced 933. The RV005 finding for `f1resrcmplf1dlem`
+disappeared. The after input reused 47,669 slot histograms and required
+four new decodes across 47,673 proofs. R3 took 28.631 s and 307,300 KiB,
+R4 took 17.727 s and 214,084 KiB with the preceding cache. All reports
+matched their respective R3 controls. This is one paired edit observation.
+The number of misses counts decoder inputs, not theorems judged equivalent.
+
+The four historical extension workloads also matched R3 with and without
+the cache. A 251-proof extension importing the 48,618-proof set.mm foundation
+took 7.57 s without caching, 8.07 s creating the cache and 1.20 s on reuse.
+An alternate foundation forced a new provider summary while all 251 local
+compressed proofs retained their slot counts. Findings changed from 30 to 18.
+Adding a fifth target reduced the total to 13. The four entries spanning 256
+source files retained 252 findings. These external sources are not required
+for the public database replay.
+
+R4 wheel SHA-256 `1eae96a95a3e2fd0f818cd8f04dc7e394591f9639e66f1bcab25fb1d9a291cb1`.

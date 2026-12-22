@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R3
+# Shared Metamath analysis · R4
 
-[Review principles](../references/018-deterministic-review.en.md) · [Engineering record](../projects/033-deterministic-review.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -75,7 +75,7 @@ A client planning several runs can request the union of their fact sets.
 `Plan.run` never reads a path or repeats a parse. Monolithic or included source
 is scanned once for static checks and collection. Each direct provider summary
 is built at most once per CLI invocation. The reverse graph is lazy. Proof bodies
-and verifier stacks are discarded. No persistent cache is involved.
+and verifier stacks are discarded. Persistent storage is opt-in.
 
 A built-in contributes a stable ID, a mnemonic, the facts it needs and a
 trusted callable to `skfd.lint.rules.RULES`. Run it via `--review-rule ID`.
@@ -99,6 +99,58 @@ layer when it has a domain meaning and can serve another consumer.
 apply to assertions, contracts to assertions, and proof queries to theorems.
 An unavailable capability causes the affected rules to be recorded in
 `skipped`. Review observations do not set exit status.
+
+## Lifetimes
+
+`Plan.reads` is the union of declared rule inputs. `Plan.requires` adds the
+relations needed during construction. For instance, RV006 reads calls and
+owners. It needs names and frames during construction. The CLI projects
+each contract while scanning and can discard it immediately for this plan.
+For RV005, `callers_for(q, labels)` performs one restricted reverse scan
+after selecting candidates. It also works on R3 backends with only `callers`.
+RV008 requests a full reverse graph.
+
+An ordinary `analyze` call keeps all requested and prerequisite relations.
+`Plan.run` borrows the returned snapshot. Reordering targets or running a
+second plan never invalidates it. Drop the snapshot when its last user is
+done. Internally the CLI gives `Plan.consume` ownership of a completed
+collector. It releases each relation at its last declared use. Later views
+of a retired relation raise `Unavailable`. References already handed out
+keep their original data. Declarations and report provenance survive the
+plan. A rule must declare each relation it queries.
+
+## Incremental reuse
+
+```python
+from pathlib import Path
+from skfd.analysis import AnalysisCache, analyze
+from skfd.lint import plan
+
+cache = AnalysisCache(Path.home() / ".cache" / "skfd-review")
+review = plan()
+snapshot = analyze(Path("main.mm"), requested=review.requires, cache=cache)
+report = review.run(snapshot)
+print(cache.stats)
+```
+
+```sh
+skfd lint --review-cache "$HOME/.cache/skfd-review" --review-cache-stats --json main.mm
+```
+
+The cache flag implies review. Statistics go to stderr. The Python counters
+accumulate for the lifetime of the handle. `hits` and `misses` count compressed
+proof requests, including reuse within a run. `writes` counts successful row
+inserts, `evictions` counts rows removed at commit, and `errors` counts cache
+problems. `provider_hits` and `provider_misses` concern direct MM summaries.
+For an independent run omit the cache flag or Python argument.
+
+Use a private directory **outside** source and installed packages. Provider
+summaries contain labels, formulas and paths. Integrity checks detect accidental
+damage. Anyone able to replace these files could fabricate evidence. Delete a
+damaged cache or use another directory. Unavailable storage falls back to fresh
+analysis. The static checker, package resolver and selected rules still run on
+every entry. The verifier never uses these caches. See the [invalidation
+table](../projects/033-analysis-cache.en.md) and [replay instructions](../benchmarks/project033/README.md).
 
 ## Evolution
 

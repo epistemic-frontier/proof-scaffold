@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .cache import AnalysisCache
 from .facts import (
     Declaration,
     Fact,
@@ -11,11 +12,13 @@ from .facts import (
     Site,
     Unavailable,
     Words,
+    callers_for,
 )
 from .snapshot import Snapshot
 from .source import analyze
 
 __all__ = [
+    "AnalysisCache",
     "Declaration",
     "Fact",
     "Origin",
@@ -26,4 +29,5 @@ __all__ = [
     "Unavailable",
     "Words",
     "analyze",
+    "callers_for",
 ]

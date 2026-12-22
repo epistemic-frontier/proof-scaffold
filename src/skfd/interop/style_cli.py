@@ -10,6 +10,7 @@ from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
+from skfd.analysis import AnalysisCache
 from skfd.lint import RULES, Report
 from skfd.lint.model import Finding
 
@@ -165,12 +166,22 @@ def _print_review(report: Report) -> None:
 def _run(args: argparse.Namespace) -> int:
     targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
     rules = tuple(args.review_rule) if args.cmd == "lint" else ()
+    cache = (
+        AnalysisCache(args.review_cache)
+        if args.cmd == "lint" and args.review_cache
+        else None
+    )
     a = Analysis(
         (args.root or Path.cwd()).resolve(),
         review=args.cmd == "lint"
         and (
-            args.review or bool(targets) or bool(rules) or bool(args.ignore_inherited)
+            args.review
+            or bool(targets)
+            or bool(rules)
+            or bool(args.ignore_inherited)
+            or cache is not None
         ),
+        cache=cache,
         ignore_inherited=tuple(args.ignore_inherited) if args.cmd == "lint" else (),
         review_rules=rules,
         review_targets=targets,
@@ -247,6 +258,8 @@ def _run(args: argparse.Namespace) -> int:
             print(
                 f"{len(a.files)} files, {len(changed)} {'would change' if args.check else 'changed'}"
             )
+    if cache is not None and args.review_cache_stats:
+        print(json.dumps(asdict(cache.stats)), file=sys.stderr)
     return int(not ok)
 
 
@@ -269,6 +282,17 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         "--review",
         action="store_true",
         help="Review Metamath descriptions, frames, proof interfaces and mathbox references (advisory only)",
+    )
+    lint.add_argument(
+        "--review-cache",
+        type=Path,
+        metavar="DIR",
+        help="Reuse proof slot counts and direct import summaries in a private directory (implies --review)",
+    )
+    lint.add_argument(
+        "--review-cache-stats",
+        action="store_true",
+        help="Print --review-cache counters to stderr as JSON",
     )
     lint.add_argument(
         "--review-target",

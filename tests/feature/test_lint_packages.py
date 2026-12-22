@@ -241,3 +241,76 @@ def test_source_policy_cannot_be_symlink() -> None:
     Path("data").write_text("version=1\n" + PACK)
     (book / "skfd-lint.toml").symlink_to(Path("data").resolve())
     assert main(["install", str(book)]) != 0
+
+
+def test_warm_provider_ownership_order_and_pins(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from skfd.analysis import AnalysisCache, analyze
+
+    a = install(
+        project(
+            "a", "$( #*#* Mathbox for A #*#* $)\n" + DB + " prior $p T $= old $.", AVOID
+        )
+    )
+    install(project("b", "$c S $. ax $a S $. earlier $p T $= ax $."))
+    entry = (
+        project(
+            "book",
+            "$( #*#* Mathbox for B #*#* $)\n" + "goal $p T $= ( old ) A $.",
+            deps=("a", "b"),
+        )
+        / "main.mm"
+    )
+    cache = AnalysisCache(Path("data"))
+    first = analyze(entry, root=Path.cwd(), imports=["a", "b"], cache=cache)
+    assert cache.stats.provider_misses == 2
+    assert (match := first.earlier("goal")) and match.label == "prior"
+    assert first == analyze(entry, root=Path.cwd(), imports=["a", "b"], cache=cache)
+    other = analyze(entry, root=Path.cwd(), imports=["b", "a"], cache=cache)
+    assert (match := other.earlier("goal")) and match.label == "earlier"
+    assert cache.stats.provider_hits == 4
+    with pytest.raises(ValueError, match="Wrong payload"):
+        analyze(
+            entry, root=Path.cwd(), imports=["a"], pins={"a": "0" * 64}, cache=cache
+        )
+    cold = review(capsys, "book")
+    assert review(capsys, "book", "--review-cache", "data") == cold
+    assert {f["code"] for f in cold["findings"]} >= {"RV004", "RV006", "a::legacy"}
+    source = Path(".skfd-packages/a/files/main.mm")
+    source.write_text(source.read_text().replace("prior", "newname"))
+    with pytest.raises(ValueError, match="Content changed"):
+        analyze(
+            entry, root=Path.cwd(), imports=["a"], pins={"a": a.sha256}, cache=cache
+        )
+
+
+def test_cached_policy_change_payload_change_and_corruption(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from dataclasses import replace
+
+    from skfd.interop.store import digest
+
+    p = install(project("p", DB, AVOID + PACK))
+    install(project("q", "$c Q $. other $a Q $.", PLAIN))
+    project("book", "goal $p T $= ( old ) A $.", deps=("p", "q"))
+    args = ["book", "--review-cache", "cache"]
+    before = review(capsys, *args)
+    assert "proof-encoding" in before["skipped"]
+    assert review(capsys, *args) == review(capsys, "book")
+    assert not inherited_findings(
+        review(capsys, *args, "--ignore-inherited", "p::legacy")
+    )
+    root = Path(".skfd-packages/p")
+    policy = root / "files/skfd-lint.toml"
+    policy.write_text("version=1\n" + PLAIN)
+    replace(p, sha256=digest(root / "files")).write(root)
+    after = review(capsys, *args)
+    assert "proof-encoding" not in after["skipped"]
+    assert inherited_findings(after) == [("goal", "p::fmt")]
+    assert after == review(capsys, "book")
+    for path in Path("cache").glob("*.bin"):
+        path.write_bytes(path.read_bytes()[:70])
+    assert review(capsys, *args) == after
+    assert all(p.stat().st_size > 70 for p in Path("cache").glob("*.bin"))

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Set
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from skfd.proof.slice import Contract, Formula
 
@@ -85,3 +85,15 @@ class Queries(Protocol):
     def direct_calls(self, label: str) -> Mapping[str, int]: ...
     def callers(self, label: str) -> Mapping[str, int]: ...
     def closure(self, root: str) -> frozenset[str]: ...
+
+
+@runtime_checkable
+class _BatchCallers(Protocol):
+    def callers_for(self, labels: Iterable[str]) -> Mapping[str, Mapping[str, int]]: ...
+
+
+def callers_for(q: Queries, labels: Iterable[str]) -> Mapping[str, Mapping[str, int]]:
+    """A sparse batch with a fallback for any R3 backend."""
+    if isinstance(q, _BatchCallers):
+        return q.callers_for(labels)
+    return {label: q.callers(label) for label in labels}

@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "as_of": "2026-12-20",
+  "as_of": "2026-12-22",
   "repository": "https://github.com/epistemic-frontier/proof-scaffold",
-  "source_commit": "500a99a3d22c95fbcf52997927c2fa9071c32ff8",
-  "software_version": "0.2.1",
+  "source_commit": "342739c51f8aa4b603fb14473857f78f84ef3318",
+  "software_version": "0.3.0",
   "bibliographic_credit": {
     "family-names": "Yuan",
     "given-names": "Mingli",
@@ -394,6 +394,94 @@
       ],
       "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/110",
       "external_source": "https://pypi.org/project/proof-scaffold/0.2.1/"
+    },
+    {
+      "id": "PS11",
+      "role": "software",
+      "question": "Which pre-submission checks can share the same Metamath facts?",
+      "result": "Project 033 adds eight deterministic review rules, package advice and incremental analysis. The optional Rust session reuses statement blocks for one UTF-8 file across edits and undo.",
+      "credit": "Mingli Yuan directed the review, cache and Rust studies. OpenAI Codex implemented and tested the changes.",
+      "boundary": "Findings do not certify a proof. Project configuration, package rules and active includes use the Python review path.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "8f46948741d6b868f99dcbef39327159b35520a5",
+        "f301ea290c89de8f52b541019dc9fd34a572049f",
+        "3fb25d2f813148e7028d66f6a4b7f423a6cf1c58",
+        "8ea21ef1ef4e35b3dbb55f0e6fa31be0276996d3",
+        "349d77ae39ba5ed8fbfb205e1a38c7896e4a24c0"
+      ],
+      "evidence": [
+        {
+          "path": "references/018-deterministic-review.en.md",
+          "sha256": "bd90f376baf3ee9acefad085eb9f2cc59644df25998463e772734216785d382f"
+        },
+        {
+          "path": "projects/033-memory-layout.en.md",
+          "sha256": "1113a163f32575064dae699a9939f45ad2152cc2761ccc92044a94a71b06e581"
+        },
+        {
+          "path": "docs/analysis.md",
+          "sha256": "16e18f2d6f64ff8e108a66f785134f274e9e97aae734a1f0196091bd78a89df6"
+        },
+        {
+          "path": "benchmarks/project033/native/src/parse/resident.rs",
+          "sha256": "859e5b9be77f00c68e68891c9432519f53916df4b393b5aab221b779c56d97dd"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/115",
+      "evidence_commit": "342739c51f8aa4b603fb14473857f78f84ef3318"
+    },
+    {
+      "id": "PS12",
+      "role": "release",
+      "question": "What was shipped in 0.3.0?",
+      "result": "The release contains a Python wheel, sdist and three cp311-abi3 companion wheels. All 213 skfd files in both core archives match the tag. All five PyPI file digests were checked after download.",
+      "credit": "Mingli Yuan selected the release and platform strategy. OpenAI Codex implemented the workflow, acceptance checks and artifact comparison.",
+      "boundary": "Linux x86-64 uses cargo-zigbuild. Apple Silicon and Windows x64 use native builders. File comparisons do not establish reproducible native compilation.",
+      "model": null,
+      "authenticated_identity": null,
+      "commits": [
+        "5f5e5446f418a96a2bc4427f3fc6c1315a3cd06e",
+        "342739c51f8aa4b603fb14473857f78f84ef3318"
+      ],
+      "evidence": [
+        {
+          "path": ".github/workflows/release.yml",
+          "sha256": "1e142bc0250f6f543eb9d681418360498fee655d28855df37047421c3e55b150"
+        },
+        {
+          "path": ".github/actions/build-native/action.yml",
+          "sha256": "0c6120925dd4c9d3b708f8a97d399afe7eb43c52482dc309969d620f53cf055f"
+        },
+        {
+          "path": "tests/distribution/release_check.py",
+          "sha256": "1256601d7a8bfda26cad3166373d5db32efeaa36ec378153f8167884c43807a1"
+        },
+        {
+          "path": "tests/distribution/check-native.sh",
+          "sha256": "3a12843bcbfab7d25255d8b9309b9b2bc742ae9f2566d8c315d5cba8ad8ae045"
+        },
+        {
+          "path": "RELEASE.md",
+          "sha256": "f032902981569708002a645468be4d5e626144a89d63565b36f9f43f4e1d19df"
+        },
+        {
+          "path": "pyproject.toml",
+          "sha256": "c554e66033265a1160495fe1ca5729b8b629c74a10323c43b1e535ad9bb023d6"
+        },
+        {
+          "path": "benchmarks/project030/native/pyproject.toml",
+          "sha256": "5f0214cf707acafb1738c43e339add0f21c7739258ea4e45b79bee9c4eab3336"
+        },
+        {
+          "path": "benchmarks/project030/native/Cargo.lock",
+          "sha256": "0601a6bc214d24f9d48276657f2c633e0edbc07b8869807660f52fae915af8d5"
+        }
+      ],
+      "pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/117",
+      "initial_pull_request": "https://github.com/epistemic-frontier/proof-scaffold/pull/116",
+      "external_source": "https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51093534268"
     }
   ],
   "trace": {
@@ -401,7 +489,8 @@
       "v0.0.16": "3a3f6ea3140a18e843bebc8a07a226de4e70fa49",
       "v0.1.0": "e1a59c2d5e677a918efcdc25993114df4a018fbd",
       "v0.2.0": "dd0299592bb0d18fcdb4cd55c601eacf2b3076ec",
-      "v0.2.1": "500a99a3d22c95fbcf52997927c2fa9071c32ff8"
+      "v0.2.1": "500a99a3d22c95fbcf52997927c2fa9071c32ff8",
+      "v0.3.0": "342739c51f8aa4b603fb14473857f78f84ef3318"
     },
     "distributions": [
       {
@@ -427,17 +516,87 @@
         "url": "https://files.pythonhosted.org/packages/9d/62/6abc18ce5ab96c49b655de742ec85d9af72be72c64fbfda6a1c01d7f9695/proof_scaffold_native-0.2.1-cp311-abi3-manylinux_2_34_x86_64.whl",
         "sha256": "ae036ce1fa47825c6d84cacd85da0fc9df3b82ee1bffc39e33d7660d1518334d",
         "uploaded": "2026-12-20T06:04:45.440370Z"
+      },
+      {
+        "project": "proof-scaffold",
+        "version": "0.3.0",
+        "name": "proof_scaffold-0.3.0-py3-none-any.whl",
+        "url": "https://files.pythonhosted.org/packages/bf/07/e2593728bfc9fe65d88a50f3586ec052596a5dc7971fd728d8935ec3b7ba/proof_scaffold-0.3.0-py3-none-any.whl",
+        "sha256": "a7b450ab3da160870c5da8b88db298a00d69e0d4c53443d09f81f599a834e855",
+        "uploaded": "2026-12-22T15:56:47.218263Z"
+      },
+      {
+        "project": "proof-scaffold",
+        "version": "0.3.0",
+        "name": "proof_scaffold-0.3.0.tar.gz",
+        "url": "https://files.pythonhosted.org/packages/c6/81/3d281fe1bbcc5bddbba8c59b051f469e1aa3c8a3299f7e7b29b81fe883f7/proof_scaffold-0.3.0.tar.gz",
+        "sha256": "8f63362e50b8004321f25edad752bec626aeab73e91f4aa87874681072a9a8ab",
+        "uploaded": "2026-12-22T15:56:49.055761Z"
+      },
+      {
+        "project": "proof-scaffold-native",
+        "version": "0.3.0",
+        "name": "proof_scaffold_native-0.3.0-cp311-abi3-macosx_11_0_arm64.whl",
+        "url": "https://files.pythonhosted.org/packages/a0/83/610476097f6874f912a4f8ab4026806a614226e8ee9b69c08d9261f6d5c0/proof_scaffold_native-0.3.0-cp311-abi3-macosx_11_0_arm64.whl",
+        "sha256": "6bb95a8679769e94e53df6fdda70ab6173ce868cb53e4bbcc8f6ca830624f1ab",
+        "uploaded": "2026-12-22T15:56:36.188304Z"
+      },
+      {
+        "project": "proof-scaffold-native",
+        "version": "0.3.0",
+        "name": "proof_scaffold_native-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "url": "https://files.pythonhosted.org/packages/15/a6/43f000451de8826dd07f65d0ab1ece629083f4e6728b52e5e49b996645e2/proof_scaffold_native-0.3.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+        "sha256": "7ae7ffbc097fff2cb0b0f920fd8faa63e49a2275ccc5932b8f26711790e4a37f",
+        "uploaded": "2026-12-22T15:56:37.829353Z"
+      },
+      {
+        "project": "proof-scaffold-native",
+        "version": "0.3.0",
+        "name": "proof_scaffold_native-0.3.0-cp311-abi3-win_amd64.whl",
+        "url": "https://files.pythonhosted.org/packages/f7/62/73b8cdab91b6aef2adac441f32c2268d9efa3f02c3ec83f4d905737c3704/proof_scaffold_native-0.3.0-cp311-abi3-win_amd64.whl",
+        "sha256": "8e64459154826ec41bff07cb95c20c56565755a33513e94f9898bd74c6da2793",
+        "uploaded": "2026-12-22T15:56:39.256734Z"
       }
     ],
-    "release_url": "https://github.com/epistemic-frontier/proof-scaffold/releases/tag/v0.2.1",
-    "release_published_at": "2026-12-20T06:01:24Z",
+    "release_url": "https://github.com/epistemic-frontier/proof-scaffold/releases/tag/v0.3.0",
+    "release_published_at": "2026-12-22T15:57:04Z",
     "blind_primary": "no_transfer",
-    "wheel_members_compared": 194
+    "wheel_members_compared": 213,
+    "release_run": "https://github.com/epistemic-frontier/proof-scaffold/actions/runs/51093534268"
   },
   "preparation": {
-    "date": "2026-12-20",
+    "date": "2026-12-22",
     "tool": "OpenAI Codex",
     "model": null,
-    "scope": "candidate citation, contribution records, artifact comparison and local checks"
-  }
+    "scope": "0.3.0 citation, new contribution records, PyPI file checks and comparison with the tagged sources"
+  },
+  "previous_snapshots": [
+    {
+      "as_of": "2026-12-20",
+      "software_version": "0.2.1",
+      "source_commit": "500a99a3d22c95fbcf52997927c2fa9071c32ff8",
+      "preparation": {
+        "date": "2026-12-20",
+        "tool": "OpenAI Codex",
+        "model": null,
+        "scope": "candidate citation, contribution records, artifact comparison and local checks"
+      },
+      "release_url": "https://github.com/epistemic-frontier/proof-scaffold/releases/tag/v0.2.1",
+      "release_published_at": "2026-12-20T06:01:24Z",
+      "wheel_members_compared": 194,
+      "record_ids": [
+        "PS01",
+        "PS02",
+        "PS03",
+        "PS04",
+        "PS05",
+        "PS06",
+        "PS07",
+        "PS08",
+        "PS09",
+        "PS10"
+      ],
+      "ledger_at": "https://github.com/epistemic-frontier/proof-scaffold/blob/342739c51f8aa4b603fb14473857f78f84ef3318/docs/provenance.json"
+    }
+  ]
 }

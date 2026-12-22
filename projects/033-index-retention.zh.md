@@ -1,6 +1,6 @@
 # 项目 033 · R13 按恢复代价保留静态索引
 
-[English](033-index-retention.en.md) · [R12](033-index-recovery.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r13-index-retention)
+[English](033-index-retention.en.md) · [R14](033-index-projection.zh.md) · [R12](033-index-recovery.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数定义](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r13-index-retention)
 
 2026 年 12 月 22 日。研究原型，继续显式启用 `--review-cache`。沿用 R10 的可见性判据、R11 的投影和 R12 的词元恢复。八条规则、公共查询、诊断、验证器和依赖包的权限边界保持原样。
 

@@ -16,9 +16,10 @@ from .static_index import ReaderIndex, Ref, View
 
 Scope = tuple[Path, int, set[str]]
 
-# On the full database sample, two requested names per block were near
-# parity and three favored tokens. This affects cost only (column_probe.py).
+# Keep the sparse threshold fixed while comparing recovery policies.
 _COLUMN_LIMIT = 2
+# Keep short sequences out of the persistent projection budget.
+_MIN_PROJECTION = 32
 
 
 def _key(events: Sequence[Event]) -> bytes:
@@ -54,11 +55,56 @@ def _layout(events: Sequence[Event]) -> tuple[str, dict[str, str]]:
 
 
 def _names(parts: list[str]) -> list[str]:
-    """Only called for previously checked syntax when rebuilding a transpose."""
+    """Read written names from a proof with previously checked syntax."""
     start = parts.index("$=") + 1
     if parts[start] == "(":
         return parts[start + 1 : parts.index(")", start + 1)]
     return parts[start:]
+
+
+def _select(
+    index: ReaderIndex,
+    view: View,
+    key: bytes,
+    proofs: list[tuple[str, str]],
+    suspect: set[str],
+) -> dict[str, list[int]] | None:
+    """Resolve each suspect for this exact, previously clean proof sequence."""
+    result: dict[str, list[int]] = {}
+    for name in sorted(suspect):
+        positions = index.select(view, {name}, packed=False)
+        if positions is not None:
+            result.update(positions)
+            continue
+        if len(proofs) >= _MIN_PROJECTION:
+            saved = index.projection(key, name, len(proofs))
+            if saved is not None:
+                result[name] = saved
+                continue
+        shared = index.shared(view, name)
+        if shared is not None:
+            result.update(shared)
+            continue
+        # A partial answer from any old segment has been discarded.
+        # Every reference follows a space in the canonical statement.
+        # Only the exact proof tokens can establish a positive match.
+        stats = index.db.stats
+        stats.static_projection_rows += len(proofs)
+        prefix = " " + name
+        found = []
+        for i, (_, body) in enumerate(proofs):
+            if prefix in body:
+                stats.static_projection_candidates += 1
+                if name in _names(body.split()):
+                    found.append(i)
+        if not found:
+            # A suspect should be present. Inconsistent evidence is a miss.
+            return None
+        stats.static_projection_pairs += len(found)
+        result[name] = found
+        if len(proofs) >= _MIN_PROJECTION:
+            index.remember(key, name, found)
+    return result
 
 
 class _Readers:
@@ -242,7 +288,8 @@ class StaticBlocks:
             if suspect is not None and len(suspect) > _COLUMN_LIMIT:
                 db.stats.static_dense_scans += 1
             elif suspect is not None:
-                positions = self._index.select(view, suspect)
+                assert key is not None
+                positions = _select(self._index, view, key, proofs, suspect)
                 if positions is not None:
                     return _Readers(self._index, None, positions, groups)
         readers = _Readers(self._index, None if view is not None else key, None, None)

@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R13
+# Shared Metamath analysis · R14
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -291,18 +291,27 @@ referenced local declarations. Check the old external groups at the
 current entry and include any changed local names. A collision, unmatched
 scope exit or unknown layout requires considering all names.
 
-On a narrow failure, read the suspect names' columns. Each column contains
-positions in an immutable segment of previously checked proof rows. The
-current view maps only its selected positions to the current order. First
-use, expiry and a previous failed use trigger a new visibility test. For
-more than two suspects, replay names from the proof tokens already supplied
-by the statement reader. A missing required column also selects this path
-for the entire block. Never infer absence from a missing column.
+For one or two suspect names in a known view, try in-memory and direct
+segment columns first. Each contains positions in an immutable segment.
+Map only the selected spans to the current order. A partial result is
+insufficient. On a miss, look for saved positions for the exact ordered
+proof sequence and label. A second unresolved request for the same name
+in a walk may try the shared packed column once, comparing complete
+labels on up to four pages. Remember up to 64 recent names.
 
-Large segments keep costly columns individually and store the rest on
-bounded pages grouped by estimated recovery work. A direct miss can
-probe up to four pages. Compare the complete label before decoding
-positions. A page miss may trigger token replay even on later visits.
+Otherwise screen each current canonical proof text for a space followed
+by the name. Every written proof reference has that prefix. Split just
+the candidates and test exact membership in the compressed header
+(including unused labels) or ordinary proof. Return all matching proof
+sites in order. An empty result for a suspect is inconsistent. Fall back
+to live tokens in this case, for more than two suspects, or without a
+usable view. Never infer absence from a missing column.
+
+Only a previously certified sequence can supply local positions. A view
+of at least 32 proofs can save up to 64 matching ordinals per name,
+encoded as unsigned 16-bit gaps. Allow 16 such writes per walk. Never
+promote a fragment to a segment column. Run visibility tests at first use,
+on expiry and after a failed use even when the positions are cached.
 
 On split, merge, reorder or replacement, locate unchanged rows by the
 full digest of the proof label and body. A point hit suggests the next
@@ -342,13 +351,16 @@ own checks.
 | `static_column_bytes` | Value bytes read during successful column loads, including checksums and other pages considered in a successful packed search. |
 | `static_columns_packed`, `static_packs_written` | Logical names assigned to packs and physical pages submitted to the cache. The first is included in `static_columns_written`. |
 | `static_pack_reads`, `static_pack_bytes`, `static_pack_hits` | Loaded pages, their stored value bytes and exact label hits. Includes pages searched unsuccessfully. Byte counts overlap `static_column_bytes`. |
+| `static_projection_rows`, `static_projection_candidates`, `static_projection_pairs` | Proof texts screened per name, candidates split and exact distinct (name, proof position) matches on local recovery. |
+| `static_projection_hits`, `static_projection_bytes` | Usable saved lists and value bytes read while looking them up. These bytes also count toward `static_read_bytes`. |
+| `static_projection_writes`, `static_projection_write_bytes`, `static_projection_evictions` | Saved lists submitted, stored value bytes written and local lists removed on commit. Included in static totals. |
 | `static_routes_written` | Compact route buckets submitted for publication. |
 | `static_route_reads`, `static_route_entries`, `static_route_hits` | Nonempty compact route buckets loaded, entries in those buckets and positions confirmed via full digest comparison. Includes bucket reads for publication. |
 | `static_locator_buckets`, `static_locator_entries` | Distinct point buckets requested per index, including misses and publication, and complete entries unpacked from them. |
 | `static_digest_pages`, `static_predicted_rows` | Successful digest page loads and exact successor matches. The latter are a subset of reused positions. |
 | `static_rows_reused`, `static_row_pairs` | Positions reused on the row path and distinct written names in them. |
 | `static_replayed_rows` | Proofs whose names are recovered from live tokens using existing syntax evidence. Includes reused positions and syntax-only hits. |
-| `static_row_pages` | Retained for comparing older versions. R12 and R13 load no forward name pages. |
+| `static_row_pages` | Retained for comparing older versions. R12 through R14 load no forward name pages. |
 | `static_dense_scans` | Blocks switching to tokens because more than two names failed. Structural misses also use tokens without incrementing this counter. |
 | `static_read_bytes`, `static_write_bytes` | Stored value lengths of successful static reads and writes, including guards and checksums. These exclude keys, SQLite page overhead and source reads. |
 | `static_writes`, `static_evictions` | Records written or evicted across the static table. |
@@ -360,7 +372,9 @@ The private `static_v1` table keeps its 24 MiB value budget and 2 MiB
 per-record limits. On first static publication, reconcile sizes and install
 transactional insert and update charges. Each charge counts the entire new
 value. Replacements and deletes can overstate the total. Reconcile before
-evicting. On actual overflow, remove packed pages in increasing recovery
+evicting. Keep at most 128 local lists after commit. On crossing this
+limit, remove a batch to leave the newest 96. On actual byte overflow,
+discard local lists first. If still over budget, remove packed pages in increasing recovery
 bands, oldest first within each band. Aim for one eighth free within the
 last necessary band. Stop before entering another band just for headroom.
 If all packs are exhausted, take the required oldest core records. When
@@ -377,8 +391,9 @@ build, or omit caching to check a result independently. See
 [entry conditions](../projects/033-static-checks.en.md),
 [reader invalidation](../projects/033-static-visibility.en.md),
 [storage and projection](../projects/033-static-index.en.md),
-[recovery and eviction](../projects/033-index-recovery.en.md) and
-[retention costs](../projects/033-index-retention.en.md).
+[recovery and eviction](../projects/033-index-recovery.en.md),
+[retention costs](../projects/033-index-retention.en.md) and
+[local recovery](../projects/033-index-projection.en.md).
 
 ## Evolution
 

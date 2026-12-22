@@ -1,4 +1,4 @@
-"""R9 through R13. Keep the original static checks as the fresh reference for every edit."""
+"""R9 through R14. Keep the original static checks as the fresh reference for every edit."""
 
 from __future__ import annotations
 
@@ -671,11 +671,9 @@ def test_eviction_or_damage_never_implies_absence(tmp_path: Path, damage: str) -
     stats = missing.cache.stats
     assert stats.errors == int(damage != "unused")
     assert stats.static_column_reads == int(damage == "unused")
-    assert (
-        stats.static_rows_reused
-        == stats.static_replayed_rows
-        == (0 if damage == "unused" else 3)
-    )
+    assert stats.static_rows_reused == stats.static_replayed_rows == 0
+    assert stats.static_projection_rows == (0 if damage == "unused" else 3)
+    assert stats.static_projection_pairs == (0 if damage == "unused" else 2)
     assert not stats.static_digest_pages and not stats.static_row_pages
     assert not stats.static_proofs_checked and not stats.static_proofs_indexed
     assert not check(src, lead + tail).issues
@@ -728,7 +726,10 @@ def test_mixed_segment_lost_column_needs_complete_fallback(tmp_path: Path) -> No
     assert [i.message.split()[0] for i in missing.issues] == ["p", "q"]
     assert missing.cache
     assert missing.cache.stats.static_column_reads == 1
-    assert missing.cache.stats.static_rows_reused == 2
+    assert missing.cache.stats.static_rows_reused == 0
+    assert missing.cache.stats.static_projection_rows == 2
+    assert missing.cache.stats.static_projection_pairs == 2
+    assert missing.cache.stats.static_proofs_rebound == 2
 
 
 def test_local_becomes_external_then_expires_in_republished_guard(
@@ -895,10 +896,11 @@ def test_packed_recovery_preserves_the_first_bad_name(
     assert [i.message for i in broken.issues] == [
         "y uses unknown or inactive label 'b'"
     ]
-    assert broken.cache and broken.cache.stats.static_replayed_rows == (
-        2 if drop else 0
-    )
-    assert broken.cache.stats.static_pack_hits == (0 if drop else 2)
+    assert broken.cache and not broken.cache.stats.static_replayed_rows
+    assert not broken.cache.stats.static_pack_reads
+    assert broken.cache.stats.static_projection_rows == 4
+    assert broken.cache.stats.static_projection_pairs == 2
+    assert broken.cache.stats.static_proofs_rebound == 1
     assert not check(entry, prefix + proof).issues
     moved = check(entry, prefix + block("y $p T $= ( b a c ) C $. x $p T $= c $."))
     assert moved.cache and moved.cache.stats.static_route_hits == 2

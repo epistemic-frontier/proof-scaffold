@@ -21,11 +21,12 @@ from skfd.interop.static_blocks import _names, _reader_key
 from skfd.interop.static_index import ReaderIndex, View
 
 
-def sample(
-    entry: Path, cache: AnalysisCache
-) -> list[tuple[View, list[str], list[list[str]]]]:
+Sample = tuple[View, list[str], list[tuple[str, str]]]
+
+
+def sample(entry: Path, cache: AnalysisCache) -> list[Sample]:
     assert sha256(entry.read_bytes()).hexdigest() == _BASE
-    result: list[tuple[View, list[str], list[list[str]]]] = []
+    result: list[Sample] = []
     rng = Random(3311)
     with cache.session() as db, entry.open("rb") as chunks:
         for i, raw in enumerate(_pieces(chunks)):
@@ -44,14 +45,17 @@ def sample(
             keys = {name for body in tokens for name in _names(body)}
             names = sorted(keys)
             rng.shuffle(names)
-            result.append((view, names, tokens))
+            result.append((view, names, proofs))
     assert len(result) == 118 and not cache.stats.errors
     return result
 
 
 def compare(entry: Path, directory: Path, runs: int) -> None:
     assert runs > 0
-    views = sample(entry, AnalysisCache(directory))
+    views = [
+        (view, names, [s.split() for _, s in proofs])
+        for view, names, proofs in sample(entry, AnalysisCache(directory))
+    ]
     for width in (1, 2, 3, 4, 8, 16, 32, 64, 128, 512):
         cases = [(view, set(names[:width]), bodies) for view, names, bodies in views]
         times: dict[str, list[float]] = {"columns": [], "tokens": []}

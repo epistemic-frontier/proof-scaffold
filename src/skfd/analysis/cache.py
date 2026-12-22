@@ -26,10 +26,12 @@ _FRAME_BUDGET = 64 * 1024 * 1024
 _GRAPH_BUDGET = 32 * 1024 * 1024
 _DOC_BUDGET = 16 * 1024 * 1024
 _STATIC_BUDGET = 24 * 1024 * 1024
-# Keep recovery bands in the existing BLOB key index. All older keys
-# have length 32. No per-name metadata or schema migration is needed.
+# Use distinct BLOB prefixes for pack bands and optional projections.
+# Older exact column keys have length 32. No schema change is needed.
 _PACK_PREFIX = b"skfd.static.pack.1\0"
 _PACK_BANDS = 4
+_PROJECTION_PREFIX = b"skfd.static.projection.1\0"
+_PROJECTION_LIMIT = 128
 # Bound the work done for headroom alone, including when a previous
 # transaction already shed the last pack. The hard byte limit always wins.
 _RESERVE_ROWS = 128
@@ -92,6 +94,14 @@ class CacheStats:
     static_route_entries: int = 0
     static_route_hits: int = 0
     static_routes_written: int = 0
+    static_projection_rows: int = 0
+    static_projection_candidates: int = 0
+    static_projection_pairs: int = 0
+    static_projection_hits: int = 0
+    static_projection_bytes: int = 0
+    static_projection_writes: int = 0
+    static_projection_write_bytes: int = 0
+    static_projection_evictions: int = 0
     static_pack_reads: int = 0
     static_pack_bytes: int = 0
     static_pack_hits: int = 0
@@ -159,6 +169,30 @@ def _shed_packs(db: sqlite3.Connection, band: int, limit: int) -> tuple[int, int
     return removed, freed
 
 
+def _shed_projections(
+    db: sqlite3.Connection, stats: CacheStats, *, pressure: bool
+) -> tuple[int, int]:
+    """Bound optional view fragments and release them before any R13 fact."""
+    prefix = _PROJECTION_PREFIX
+    bounds = (prefix, prefix[:-1] + b"\1", len(prefix) + 32)
+    clause = "key >= ? AND key < ? AND length(key)=?"
+    # At capacity make room for the next quarter in one range deletion.
+    keep = 0 if pressure else _PROJECTION_LIMIT * 3 // 4
+    rows = db.execute(
+        f"SELECT rowid,length(value) FROM static_v1 WHERE {clause} "
+        "ORDER BY rowid DESC LIMIT -1 OFFSET ?",
+        (*bounds, keep),
+    ).fetchall()
+    if not rows or (not pressure and len(rows) + keep <= _PROJECTION_LIMIT):
+        return 0, 0
+    count = db.execute(
+        f"DELETE FROM static_v1 WHERE {clause} AND rowid<=?", (*bounds, rows[0][0])
+    ).rowcount
+    stats.static_projection_evictions += count
+    stats.static_eviction_batches += 1
+    return count, sum(size for _, size in rows)
+
+
 def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
     """Charge new values transactionally, including writes from older clients.
 
@@ -171,6 +205,9 @@ def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
         "tbl_name='static_v1' AND name IN ('static_charge_INSERT','static_charge_UPDATE'))=2"
     ).fetchone()
     if row is not None and type(row[0]) is int and 0 <= row[0] <= _STATIC_BUDGET:
+        if stats.static_projection_writes:
+            # Deletions conservatively leave the ledger overcharged.
+            return _shed_projections(db, stats, pressure=False)
         return 0, 0
     for op in ("INSERT", "UPDATE"):
         db.execute(
@@ -182,6 +219,12 @@ def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
     used = db.execute(
         "SELECT coalesce(sum(length(value)),0) FROM static_v1"
     ).fetchone()[0]
+    local_count = local_bytes = 0
+    if used > _STATIC_BUDGET or stats.static_projection_writes:
+        local_count, local_bytes = _shed_projections(
+            db, stats, pressure=used > _STATIC_BUDGET
+        )
+        used -= local_bytes
     freed = count = 0
     target = _STATIC_BUDGET * 7 // 8
     if used > _STATIC_BUDGET:
@@ -217,7 +260,7 @@ def _trim_static(db: sqlite3.Connection, stats: CacheStats) -> tuple[int, int]:
         count += db.execute("DELETE FROM static_v1 WHERE rowid<=?", (cutoff,)).rowcount
         stats.static_eviction_batches += 1
     db.execute("INSERT OR REPLACE INTO static_budget_v1 VALUES (1,?)", (used - freed,))
-    return count, freed
+    return count + local_count, freed + local_bytes
 
 
 @dataclass
@@ -288,6 +331,7 @@ class AnalysisCache:
                 self.stats.doc_writes,
                 self.stats.static_writes,
             ):
+                projections = self.stats.static_projection_evictions
                 packed = self.stats.static_pack_evictions
                 batches = self.stats.static_eviction_batches
                 try:
@@ -318,6 +362,7 @@ class AnalysisCache:
                     self.stats.static_evictions += checks
                     self.stats.static_reclaimed_bytes += freed
                 except sqlite3.Error:
+                    self.stats.static_projection_evictions = projections
                     self.stats.static_pack_evictions = packed
                     self.stats.static_eviction_batches = batches
                     self.stats.errors += 1

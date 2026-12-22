@@ -1,6 +1,6 @@
 # Project 033 · R13 retaining static indexes by recovery cost
 
-[中文](033-index-retention.zh.md) · [R12](033-index-recovery.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r13-index-retention)
+[中文](033-index-retention.zh.md) · [R14](033-index-projection.en.md) · [R12](033-index-recovery.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r13-index-retention)
 
 22 December 2026. Research prototype behind `--review-cache`. Keep R10 visibility, R11 view projection, R12 token recovery, the eight rules, public queries, diagnostic order and independent verification. Dependencies gain no additional permissions.
 

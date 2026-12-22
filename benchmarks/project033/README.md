@@ -1248,3 +1248,115 @@ The results support smaller indexes and cheaper median reclamation in
 these cases. They show no whole-command acceleration. Keep caching
 opt-in. Study read amplification and selective recovery of missing
 pages before changing thresholds.
+
+## R14 local projections
+
+[Design](../../projects/033-index-projection.en.md) · [中文](../../projects/033-index-projection.zh.md) · [Counters](../../docs/analysis.md#interpreting-static-checks)
+
+Use the R14 scripts from this directory and separate installed R13 and
+R14 interpreters. Use absolute paths, Linux, assertions enabled and the
+three pinned R11 inputs under `/data`. The observations below use CPython
+3.12.16. Run historical commands with their original revision's scripts.
+
+```bash
+export PYTHONHASHSEED=7
+unset SKFD_PATH PYTHONPATH PYTHONOPTIMIZE
+work=$(mktemp -d)
+for source in set before; do
+  cp "/data/$source.mm" "$work/set.mm"
+  for rev in 13 14; do
+    python="$R13"
+    if test "$rev" = 14; then python="$R14"; fi
+    "$python" -m skfd.cli lint --review --json --review-cache "$work/$source$rev" "$work/set.mm" > "$work/out$rev"
+  done
+  cmp "$work/out13" "$work/out14"
+  "$R14" value_probe.py "/data/$source.mm" "$work/${source}14"
+done
+"$R14" sparse_probe.py /data/set.mm "$work/set14"
+"$R14" projection_probe.py /data/set.mm "$work/set14" --runs 9
+"$R14" projection_probe.py /data/set.mm "$work/set14" --runs 9 --singleton
+"$R14" repair_probe.py /data "$work/set14" main --r13-python "$R13"
+"$R14" repair_probe.py /data "$work/before14" matched --r13-python "$R13"
+"$R14" reserve_probe.py /data/before.mm "$work/before14"
+for rev in 13 14; do
+  python="$R13"
+  if test "$rev" = 14; then python="$R14"; fi
+  for case in matched tight; do
+    "$python" priority_probe.py /data "$work/before$rev" "$case"
+  done
+  "$python" trim_probe.py /data "$work/before$rev" recovery --runs 7
+  "$python" history_probe.py
+done
+for case in same band severe steps; do
+  "$R14" priority_probe.py /data "$work/before14" "$case"
+done
+"$R14" static_probe.py /data/set.mm --r13-python "$R13" --fanout
+"$R14" static_probe.py /data/before.mm --after /data/after.mm --r13-python "$R13"
+"$R14" aging_probe.py /data
+"$R14" aging_probe.py /data --r13-python "$R13"
+"$R14" replay.py /data/set.mm --r13-python "$R13" --warm-pairs 1 --unused-root
+"$R14" repeat_edit.py "$R13" 5 /data
+"$R14" repeat_edit.py "$R13" 3 /data --deletions --warm-pairs 3
+```
+
+`sparse_probe.py` reads compressed headers independently and checks exact
+positions for **every** name with 1–16 readers, first on the intact seed
+and then with all 512 packed pages removed from a copy. Each name gets
+fresh readers, one per method. The repeat sees its own first writes in
+a savepoint. Roll back before changing names. The column control uses
+the unchanged global selector. On a miss it counts required R13 rows
+without timing token replay. `repair_probe.py` checks real commands in
+separate processes, including the uncached error stream, recovery across
+undo and a final R13 read. `reserve_probe.py` fills 128 slots in eight
+walks and compares all retained keys and value lengths to a control.
+
+Across 37,002 names, intact first reads fell from 111,980,187 to
+56,823,172 value bytes with 1,290,286 written. Immediate retries read
+41,682,377 bytes. The entire first-read saving came from names contained
+in a single block. After removing packs, 143,692 of 5,830,822 screened
+texts required splitting. All 125,498 expected positions were recovered.
+Short views and later cross-block uses can still do work on a retry.
+See the design for limits and the full breakdown.
+
+`projection_probe.py` takes every eighth block, shuffles sorted names
+using seed 3311 and rotates method order over nine runs. The singleton
+cohort requires at least two names that each occur in one proof across
+the whole input. All methods return the same per-name position lists.
+The table gives median selection CPU milliseconds, excluding construction
+of views, tokens and the expected answer, and excluding commit. Count
+bytes of successful value lookups only. Each local trial may submit up
+to 16 lists. Widths 3 and 4 are experiments beyond the production cutoff.
+
+| Blocks | Names per block | Column bytes | Local path bytes | Columns ms | Live tokens ms | Local path ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 112 singleton | 1 | 259,672 | 0 | 11.77 | 25.08 | 7.08 |
+| 112 singleton | 2 | 524,085 | 0 | 28.90 | 29.76 | 12.54 |
+| 118 mixed | 1 | 424,444 | 124,567 | 29.29 | 28.58 | 18.09 |
+| 118 mixed | 2 | 899,789 | 252,093 | 56.39 | 24.71 | 32.00 |
+
+The #5436 matched and tight budgets evicted exactly the same R13 keys
+under both versions. At matched pressure, 256 rows in two deletes kept
+5,191,210 old bytes. With 128 optional rows present, one extra statement
+shed them first. Median trim CPU over seven runs was 14.157 ms in R13 and
+12.472 ms in R14, with overlapping samples. In the matched deletion of
+`df-topgen`, two searches loaded 4,937 bytes and required 243 row replays
+in R13. R14 screened 243 texts and split one on the first visit. The
+repeat read 42 bytes with no screening. On intact main the corresponding
+R13 read was 4,372 bytes without replay. Neither case changes the checks
+for `wcel`.
+
+All 43,594 main columns and 42,786 parent columns matched independent
+source readings. Normalized outputs matched R3 (975, 934 and 933 findings).
+An unused root `$f` reused all 51,708 frames. The two installed wheels
+agreed on ordered static errors and used interchangeable cold databases.
+
+| Command, independent starting copies | Pairs | R13 median wall s | R14 median wall s |
+| --- | ---: | ---: | ---: |
+| Warm main | 3 | 13.342 | 12.597 |
+| #5436 edit | 5 | 13.092 | 13.850 |
+| Remove `df-topgen` | 3 | 9.672 | 10.574 |
+| Remove `wcel` | 3 | 9.714 | 9.946 |
+
+Processes alternated order on a shared host. These timings show no
+consistent end-to-end speedup. The measurements support reduced value
+loads and selective recovery. Keep caching opt-in.

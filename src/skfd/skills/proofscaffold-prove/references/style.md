@@ -53,7 +53,15 @@ digest. A short route tag alone cannot certify a proof.
 and their decoded positions, including old positions filtered out by the
 current input. A packed lookup can load several pages (`static_pack_reads`)
 while decoding just one name. `static_pack_hits` counts the names found.
-Broad failures may scan tokens (`static_dense_scans`).
+For a narrow request the first direct miss can be resolved from the
+current proof sequence. `static_projection_rows` counts proof texts
+screened per name, `static_projection_candidates` counts those split
+for exact matching and `static_projection_pairs` counts positions found.
+`static_projection_hits` counts previously saved sequence-local results.
+These are positions only. Visibility is always checked at the current site.
+`static_projection_bytes` and `static_projection_write_bytes` count stored
+value bytes read and written for these results. Broader failures may
+scan tokens (`static_dense_scans`).
 `static_budget_scans` counts full static value-size reconciliations and
 `static_reclaimed_bytes` counts evicted values, excluding SQLite overhead.
 `static_pack_evictions` counts discarded pages. `static_eviction_batches`

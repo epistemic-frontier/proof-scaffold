@@ -44,7 +44,7 @@ def observe(entry: Path, version: str) -> int:
         calls.append(label)
         # Collect the independent reference relation from the original
         # checker's cold pass, before either edition can skip any headers.
-        if version != "r13":
+        if version != "r14":
             header = frame["refs"][1 : frame["end"]]
             for name in readers:
                 if name in header:
@@ -89,16 +89,16 @@ def observe(entry: Path, version: str) -> int:
                 return result
 
             stack.enter_context(patch.object(StaticBlocks, "_prepare", count))
-        if version == "r13":
+        if version == "r14":
             from skfd.interop.static_index import ReaderIndex
 
             get = ReaderIndex._column
 
             def column(
-                owner: ReaderIndex, segment: str, name: str
+                owner: ReaderIndex, segment: str, name: str, *, packed: bool = True
             ) -> tuple[int, ...] | None:
                 columns.add(name)
-                return get(owner, segment, name)
+                return get(owner, segment, name, packed=packed)
 
             stack.enter_context(patch.object(ReaderIndex, "_column", column))
         status = main([*args, str(entry)])
@@ -117,6 +117,9 @@ def main() -> int:
         "--r11-python", type=Path, help="Independently cached R11 control"
     )
     peers.add_argument(
+        "--r13-python", type=Path, help="Independently cached R13 control"
+    )
+    peers.add_argument(
         "--r12-python", type=Path, help="Independently cached R12 control"
     )
     peers.add_argument("--r8-python", type=Path, help="Uncached R8 control")
@@ -131,13 +134,15 @@ def main() -> int:
         action="store_true",
         help="Also remove three widely used names separately",
     )
-    parser.add_argument("--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13"])
+    parser.add_argument(
+        "--observe", choices=["r8", "r9", "r10", "r11", "r12", "r13", "r14"]
+    )
     args = parser.parse_args()
     if args.observe:
         return observe(args.database, args.observe)
-    peer = next((f"r{i}" for i in range(8, 13) if getattr(args, f"r{i}_python")), None)
+    peer = next((f"r{i}" for i in range(8, 14) if getattr(args, f"r{i}_python")), None)
     if peer is None:
-        parser.error("Specify an R8, R9, R10, R11 or R12 reference interpreter")
+        parser.error("Specify an R8, R9, R10, R11, R12 or R13 reference interpreter")
     reference = Path(getattr(args, f"{peer}_python")).absolute()
     data = args.database.read_bytes()
     assert sha256(data).hexdigest() == (_BEFORE if args.after else _BASE)
@@ -182,7 +187,7 @@ def main() -> int:
                 reference, peer, status
             )
             report, observed, bindings, _, _, columns, stats = invoke(
-                Path(sys.executable), "r13", status
+                Path(sys.executable), "r14", status
             )
             assert report == expected, phase
             assert not stats["errors"] and not baseline.get("errors")
@@ -194,7 +199,7 @@ def main() -> int:
                     readers.update(targets)
                     assert {k: len(v) for k, v in readers.items()} == _COUNTS
                     assert readers["df-topgen"] == ["tgval"]
-            if peer in ("r10", "r11", "r12"):
+            if peer in ("r10", "r11", "r12", "r13"):
                 assert old_bindings == bindings
             if peer != "r8":
                 assert old == observed
@@ -214,17 +219,34 @@ def main() -> int:
             if removed:
                 assert not result["review"]
                 assert columns == [removed]
-                if removed != "df-topgen":
-                    assert not stats["static_pack_reads"]
-                else:
-                    assert stats["static_pack_hits"] == 1
+                assert (
+                    not stats["static_pack_reads"] and not stats["static_replayed_rows"]
+                )
                 assert (
                     not stats["static_row_pages"] and not stats["static_proofs_indexed"]
                 )
-                assert stats["static_column_reads"] == (2 if args.after else 1)
-                assert stats["static_column_pairs"] == len(bindings) + (
-                    4 if args.after else 0
-                )
+                if removed == "df-topgen":
+                    assert not stats["static_column_reads"]
+                    if phase == "delete":
+                        assert stats["static_projection_rows"] == 243
+                        assert (
+                            stats["static_projection_candidates"]
+                            == stats["static_projection_pairs"]
+                            == 1
+                        )
+                        assert stats["static_projection_write_bytes"] == 42
+                    else:
+                        assert phase == "late" and stats["static_projection_hits"] == 1
+                        assert (
+                            stats["static_projection_bytes"] == 42
+                            and not stats["static_projection_rows"]
+                        )
+                else:
+                    assert not stats["static_projection_rows"]
+                    assert stats["static_column_reads"] == (2 if args.after else 1)
+                    assert stats["static_column_pairs"] == len(bindings) + (
+                        4 if args.after else 0
+                    )
                 assert stats["static_name_checks"] == len(bindings)
                 assert not observed
                 assert bindings == readers[removed], (
@@ -323,8 +345,9 @@ def main() -> int:
                         reference_pairs_decoded=decoded if peer == "r10" else None,
                         reference_indexed=baseline.get("static_proofs_indexed"),
                         reference_read_bytes=baseline.get("static_read_bytes"),
+                        reference_column_bytes=baseline.get("static_column_bytes"),
                         requested_columns=columns,
-                        r13_checks=len(observed),
+                        r14_checks=len(observed),
                         live_name_checks=len(bindings),
                         names_checked_at=bindings if len(bindings) < 1000 else None,
                         ordered_labels_sha256=sha256(

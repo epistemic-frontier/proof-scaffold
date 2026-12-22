@@ -1,4 +1,4 @@
-"""R13 real eviction under fixed competing load and fixed retained-byte limits."""
+"""R13 and R14 real eviction under fixed competing load and fixed retained-byte limits."""
 
 from __future__ import annotations
 
@@ -175,17 +175,27 @@ def run(corpus: Path, seed: Path, case: str, root: Path) -> None:
         )
         assert hot["static_column_reads"] == 1 and not hot["static_replayed_rows"]
         assert hot["static_column_pairs"] == 35919
-        assert rare["static_replayed_rows"] == (
-            243 if case in ("matched", "tight") else 0
-        )
-        assert rare["static_pack_hits"] == int(case not in ("matched", "tight"))
+        if "static_projection_rows" in rare:
+            assert rare["static_projection_rows"] == 243
+            assert (
+                rare["static_projection_pairs"]
+                == rare["static_projection_candidates"]
+                == 1
+            )
+            assert rare["static_projection_write_bytes"] == 42
+            assert not rare["static_pack_reads"] and not rare["static_replayed_rows"]
+        else:
+            assert rare["static_replayed_rows"] == (
+                243 if case in ("matched", "tight") else 0
+            )
+            assert rare["static_pack_hits"] == int(case not in ("matched", "tight"))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("corpus", type=Path)
-    parser.add_argument("seed13", type=Path)
+    parser.add_argument("seed", type=Path)
     parser.add_argument("case", choices=list(_COUNTS))
     args = parser.parse_args()
     with TemporaryDirectory() as tmp:
-        run(args.corpus, args.seed13, args.case, Path(tmp))
+        run(args.corpus, args.seed, args.case, Path(tmp))

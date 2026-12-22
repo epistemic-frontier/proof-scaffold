@@ -8,15 +8,16 @@ from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
-from itertools import accumulate
+from itertools import accumulate, pairwise
 
-from skfd.analysis.cache import _Session
+from skfd.analysis.cache import _PROJECTION_PREFIX, _Session
 
 from .static_storage import (
     _LARGE,
     Ref as Ref,
     Routes,
     _column_key as _column_key,
+    _encode,
     packed_column,
     write_columns,
 )
@@ -26,7 +27,15 @@ from .static_storage import (
 _LIMIT = 1 << 16
 _BATCH_BYTES = 16 * 1024 * 1024
 _PAGE = 64
+# Limit optional persistent repairs and per-walk tracking of requested names.
+_MAX_POSITIONS = 64
+_REPAIRS_PER_WALK = 16
+_RECENT_NAMES = 64
 Span = tuple[str, int, int]
+
+
+def _projection_key(view_key: bytes, name: str) -> bytes:
+    return _PROJECTION_PREFIX + sha256(view_key + name.encode()).digest()
 
 
 def _prefix(digest: bytes) -> int:
@@ -90,6 +99,8 @@ class ReaderIndex:
         self._legacy: dict[int, set[bytes]] = {}
         self._updated: set[int] = set()
         self._columns: OrderedDict[bytes, tuple[int, ...]] = OrderedDict()
+        self._deferred: OrderedDict[str, bool] = OrderedDict()
+        self._repairs = 0
         self._pages: OrderedDict[bytes, bytes] = OrderedDict()
         self._pending: dict[bytes, View] = {}
         self._digests: list[bytes] = []
@@ -170,7 +181,9 @@ class ReaderIndex:
             self._legacy[prefix] = {data[i : i + 32] for i in range(0, len(data), 32)}
         return digest in self._legacy[prefix]
 
-    def _column(self, segment: str, name: str) -> tuple[int, ...] | None:
+    def _column(
+        self, segment: str, name: str, *, packed: bool = True
+    ) -> tuple[int, ...] | None:
         source = bytes.fromhex(segment)
         key = _column_key(source, name)
         values = self._columns.get(key)
@@ -181,6 +194,8 @@ class ReaderIndex:
         before = stats.static_read_bytes
         raw = self.db.read_block(key, table="static_v1")
         if raw is None:
+            if not packed:
+                return None
             raw = packed_column(self.db, source, name)
             if raw is None:
                 return None
@@ -193,7 +208,9 @@ class ReaderIndex:
             self._columns.popitem(last=False)
         return values
 
-    def select(self, view: View, suspect: set[str]) -> dict[str, list[int]] | None:
+    def select(
+        self, view: View, suspect: set[str], *, packed: bool = True
+    ) -> dict[str, list[int]] | None:
         """Project only suspect columns. Never expose deleted rows or old order."""
         found: dict[str, list[int]] = {}
         if not suspect:
@@ -202,7 +219,7 @@ class ReaderIndex:
         offset = 0
         for s, start, size in view.spans:
             for name in relevant.get(s, suspect):
-                values = self._column(s, name)
+                values = self._column(s, name, packed=packed)
                 if values is None:
                     return None
                 left = bisect_left(values, start)
@@ -214,6 +231,53 @@ class ReaderIndex:
                     )
             offset += size
         return found if found.keys() == suspect else None
+
+    def shared(self, view: View, name: str) -> dict[str, list[int]] | None:
+        """Probe packed data on the second unresolved request in this walk."""
+        if name not in self._deferred:
+            self._deferred[name] = True
+            if len(self._deferred) > _RECENT_NAMES:
+                self._deferred.popitem(last=False)
+        elif self._deferred[name]:
+            # Failure is only a cost hint. Successful columns enter the
+            # existing in-memory cache and serve later direct requests.
+            self._deferred[name] = False
+            return self.select(view, {name})
+        return None
+
+    def projection(self, key: bytes, name: str, size: int) -> list[int] | None:
+        """Only a certified, identical proof sequence can use these ordinals."""
+        stats = self.db.stats
+        before = stats.static_read_bytes
+        raw = self.db.read_block(_projection_key(key, name), table="static_v1")
+        if raw is None:
+            return None
+        stats.static_projection_bytes += stats.static_read_bytes - before
+        if 0 < len(raw) <= 2 * _MAX_POSITIONS and len(raw) % 2 == 0:
+            values = list(accumulate(struct.unpack(f"<{len(raw)//2}H", raw)))
+            if values[-1] < size and all(a < b for a, b in pairwise(values)):
+                stats.static_projection_hits += 1
+                return values
+        stats.errors += 1
+        return None
+
+    def remember(self, key: bytes, name: str, values: list[int]) -> None:
+        """Memoize a sparse derivative of a clean view, never a verdict."""
+        if (
+            self._repairs >= _REPAIRS_PER_WALK
+            or not 0 < len(values) <= _MAX_POSITIONS
+            or values[-1] >= 1 << 16
+        ):
+            return
+        self._repairs += 1
+        stats = self.db.stats
+        before = stats.static_writes
+        written = stats.static_write_bytes
+        self.db.write_block(
+            _projection_key(key, name), _encode(values), table="static_v1"
+        )
+        stats.static_projection_writes += stats.static_writes - before
+        stats.static_projection_write_bytes += stats.static_write_bytes - written
 
     def record(
         self,

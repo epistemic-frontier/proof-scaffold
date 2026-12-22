@@ -178,3 +178,19 @@ def test_regular_caller_can_supply_a_trusted_check(tmp_path: Path) -> None:
     selection = Plan((Rule("example", "example", (Fact.CALLS,), custom),))
     report = selection.run(analyze(src, requested=selection.requires))
     assert [(f.code, f.label) for f in report.findings] == [("example", "a")]
+
+
+def test_description_lines_and_scope_caches(tmp_path: Path) -> None:
+    src = tmp_path / "scope.mm"
+    src.write_text(
+        "$c T $. $v x y $. fx $f T x $.\n"
+        "${ fy $f T y $. hyp $e T x $. ax $a T y $. $}\n"
+        "$( α   beta\n\n  delta. $) res $p T x $= fx $.\n"
+        "after $p T x $= ( fy ) B $.\n"
+    )
+    q = analyze(src)
+    assert q.description("res") == ((3, "α"), (3, "beta"), (5, "delta."))
+    assert [h.label for h in q.contract("ax").hypotheses] == ["fx", "fy", "hyp"]
+    assert [h.label for h in q.contract("res").hypotheses] == ["fx"]
+    assert "inactive" in q.unavailable[Fact.CALLS]
+    assert q.references("after").labels == ("fy",)

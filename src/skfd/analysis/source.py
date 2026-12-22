@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass, field
+from itertools import groupby
+from operator import itemgetter
 from pathlib import Path
 from types import MappingProxyType
 
@@ -65,38 +67,66 @@ class _Boxes:
 class _Frames:
     def __init__(self, ambient: Sequence[Hypothesis] = ()) -> None:
         self.scopes: list[_Scope] = [_Scope(list(ambient))]
+        self.labels = {h.label for h in ambient}
+        self._active: tuple[Hypothesis, ...] | None = None
+        self._variables: frozenset[str] | None = None
+        self._symbols: dict[str, str] = {}
+        self._anonymous: dict[Formula, Hypothesis] = {}
+
+    def formula(self, body: list[str]) -> Formula:
+        # Entries contain millions of occurrences of a small vocabulary.
+        # Keep the pool scoped to this analysis, including imported formulas.
+        intern = self._symbols.setdefault
+        return tuple(intern(word, word) for word in body)
 
     def update(self, label: str, op: str, body: list[str]) -> None:
         scope = self.scopes[-1]
         if op == "${":
             self.scopes.append(_Scope())
         elif op == "$}" and len(self.scopes) > 1:
-            self.scopes.pop()
+            for h in self.scopes.pop().hypotheses:
+                self.labels.discard(h.label)
+                self._active = None
+                if h.kind == "$f":
+                    self._variables = None
         elif op == "$d":
             scope.groups.append(frozenset(body))
         elif op == "$e" or (op == "$f" and len(body) == 2):
-            scope.hypotheses.append(Hypothesis(op, label, tuple(body)))
+            self.labels.add(label)
+            self._active = None
+            if op == "$f":
+                self._variables = None
+            scope.hypotheses.append(Hypothesis(op, label, self.formula(body)))
 
     def frame(self, expr: Formula) -> Contract:
-        active = tuple(h for s in self.scopes for h in s.hypotheses)
-        variables = frozenset(h.formula[1] for h in active if h.kind == "$f")
+        if self._active is None:
+            self._active = tuple(h for s in self.scopes for h in s.hypotheses)
+        if self._variables is None:
+            self._variables = frozenset(
+                h.formula[1] for h in self._active if h.kind == "$f"
+            )
         return Contract.from_active(
-            active,
+            self._active,
             expr,
-            variables,
+            self._variables,
             frozenset(),
             groups=(group for scope in self.scopes for group in scope.groups),
         )
 
+    def _anonymous_hyp(self, h: Hypothesis) -> Hypothesis:
+        if h.kind == "$e":
+            return Hypothesis(h.kind, "", h.formula)
+        if h.formula not in self._anonymous:
+            self._anonymous[h.formula] = Hypothesis(h.kind, "", h.formula)
+        return self._anonymous[h.formula]
 
-def _literal(frame: Contract) -> Contract:
-    # Keep labels on the public contract. Erase only the *local hypothesis names*
-    # on the comparison key, without alpha-renaming variables.
-    return Contract(
-        tuple(Hypothesis(h.kind, "", h.formula) for h in frame.hypotheses),
-        frame.conclusion,
-        frame.disjoint,
-    )
+    def literal(self, frame: Contract) -> Contract:
+        # Erase local hypothesis names only on the comparison key.
+        return Contract(
+            tuple(self._anonymous_hyp(h) for h in frame.hypotheses),
+            frame.conclusion,
+            frame.disjoint,
+        )
 
 
 @dataclass(frozen=True)
@@ -142,8 +172,8 @@ def read_library(directory: Path, manifest: Manifest, requested: Set[Fact]) -> L
         if compare or manifest.foundation:
             frames.update(label, op, body)
         if compare and op == "$p" and "$=" in body:
-            frame = frames.frame(tuple(body[: body.index("$=")]))
-            first.setdefault(_literal(frame), Site(str(src), line, label))
+            frame = frames.frame(frames.formula(body[: body.index("$=")]))
+            first.setdefault(frames.literal(frame), Site(str(src), line, label))
     ambient = tuple(
         h for h in frames.scopes[0].hypotheses if h.kind == "$f" and manifest.foundation
     )
@@ -209,11 +239,16 @@ class Source:
         self.contracts: dict[str, Contract] = {}
         self.references: dict[str, References] = {}
         self.calls: dict[str, Mapping[str, int]] = {}
+        self._import_names: dict[str, str] = {}
         self._started = False
         self._complete = False
 
     def _note(self, path: Path, line: int, label: str, op: str, words: Comment) -> None:
-        self.notes[label] = tuple(words)
+        # Keep one record per non-empty line, reconstruct token positions on demand.
+        self.notes[label] = tuple(
+            (number, " ".join(w for _, w in group))
+            for number, group in groupby(words, key=itemgetter(0))
+        )
 
     def statements(
         self, graph: IncludeGraph
@@ -235,12 +270,14 @@ class Source:
                 if op != "$c":
                     self._declare(site, op, body)
             yield path, line, label, op, body
+        self.first.clear()
+        self._import_names.clear()
         self._complete = True
 
     def _declare(self, site: Site, op: str, body: list[str]) -> None:
         label = site.label
         split = body.index("$=") if op == "$p" and "$=" in body else len(body)
-        expr = tuple(body[:split])
+        expr = self.frames.formula(body[:split])
         self.declarations[label] = Declaration(site, op, expr)
         if op == "$e":
             return
@@ -249,7 +286,7 @@ class Source:
         if op != "$p":
             return
         if Fact.MATCHES not in self.missing:
-            key = _literal(self.contracts[label])
+            key = self.frames.literal(self.contracts[label])
             for index in self.indexes.values():
                 if key in index:
                     self.earlier[label] = index[key]
@@ -268,38 +305,33 @@ class Source:
             self.missing.setdefault(Fact.CALLS, why)
             return
         end = proof.index(")") if packed else len(proof)
-        refs = tuple(proof[1:end] if packed else proof)
+        refs = proof[1:end] if packed else proof
         if Fact.REFERENCES not in self.missing:
-            self.references[label] = References(packed, refs)
+            self.references[label] = References(packed, tuple(refs))
         if Fact.CALLS in self.missing:
             return
         try:
             if not proof or "?" in proof or (packed and end + 1 == len(proof)):
                 raise MMError("unfinished proof")
+            # Resolve each compressed slot once. A hypothesis still occupies
+            # its slot, but contributes no assertion call.
+            slots: list[str | None] = (
+                [None] * len(self.contracts[label].hypotheses) if packed else []
+            )
             for ref in refs:
-                if ref in self.exports or ref in self.imported_f:
-                    continue
                 local = self.declarations.get(ref)
                 if local and local.kind != "$e" and ref != label:
-                    continue
-                if not any(
-                    h.label == ref for s in self.frames.scopes for h in s.hypotheses
-                ):
+                    slots.append(local.site.label)
+                elif ref in self.exports:
+                    slots.append(self._import_names.setdefault(ref, ref))
+                elif ref in self.frames.labels or ref in self.imported_f:
+                    slots.append(None)
+                else:
                     raise MMError(f"unknown or inactive proof label {ref!r}")
             if packed:
-                mandatory = tuple(h.label for h in self.contracts[label].hypotheses)
-                steps = named_steps(mandatory + refs, proof[end + 1 :])
+                counts = Counter(named_steps(slots, proof[end + 1 :]))
             else:
-                steps = iter(refs)
-            counts = Counter(
-                name
-                for name in steps
-                if name in self.exports
-                or (
-                    name in self.declarations
-                    and self.declarations[name].kind in ("$p", "$a")
-                )
-            )
+                counts = Counter(name for name in slots if name is not None)
             self.calls[label] = MappingProxyType(dict(counts))
         except MMError as exc:
             self.missing[Fact.CALLS] = f"{label}: {exc}"

@@ -19,7 +19,7 @@ class Snapshot:
     compared_imports: tuple[str, ...]
     declarations: Mapping[str, Declaration]
     unavailable: Mapping[Fact, str]
-    _descriptions: Mapping[str, Words]
+    _description_lines: Mapping[str, tuple[tuple[int, str], ...]]
     _exports: Mapping[str, str | None]
     _contracts: Mapping[str, Contract]
     _earlier: Mapping[str, Site]
@@ -34,7 +34,11 @@ class Snapshot:
 
     def description(self, label: str) -> Words:
         self._require(Fact.DESCRIPTIONS)
-        return self._descriptions[label]
+        return tuple(
+            (number, word)
+            for number, text in self._description_lines[label]
+            for word in text.split(" ")
+        )
 
     def has_assertion(self, label: str) -> bool:
         self._require(Fact.NAMES)

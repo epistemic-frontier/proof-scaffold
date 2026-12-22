@@ -2,8 +2,17 @@ name: Release
 
 on:
   push:
+    branches: [main]
+    paths: [".github/release-version"]
     tags:
       - "v*"
+  pull_request:
+    paths:
+      - ".github/release-version"
+      - ".github/workflows/release.yml"
+      - ".github/actions/build-native/**"
+      - "tests/distribution/**"
+      - "benchmarks/project0*/native/**"
   workflow_dispatch:
 
 permissions:
@@ -19,26 +28,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Read project version
+      - name: Validate both packages and the release request
         id: version
         run: |
-          VERSION="$(python - <<'PY'
-          import tomllib
-          with open("pyproject.toml", "rb") as f:
-              print(tomllib.load(f)["project"]["version"])
-          PY
-          )"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-
-      - name: Check tag matches pyproject version
-        if: github.event_name == 'push'
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          VERSION="${{ steps.version.outputs.version }}"
-          if [ "${TAG}" != "v${VERSION}" ]; then
-            echo "Tag ${TAG} does not match pyproject version ${VERSION}; expected v${VERSION}." >&2
-            exit 1
+          set -euo pipefail
+          flags=()
+          if [[ "$GITHUB_REF" == refs/heads/main || "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            flags=(--tag "$(cat .github/release-version)")
+          elif [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            flags=(--tag "$GITHUB_REF_NAME")
           fi
+          version=$(python3 tests/distribution/release_check.py "${flags[@]}")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   test:
     name: Python ${{ matrix.python-version }} / release gate
@@ -71,9 +72,9 @@ jobs:
       - name: Run tests
         run: uv run --frozen python -m pytest
 
-  build:
-    name: Build distributions
-    needs: test
+  core:
+    name: Build and verify the Python wheel and sdist
+    needs: validate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -95,13 +96,60 @@ jobs:
       - name: Verify the wheel selected for publication on the minimum Python
         run: tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
 
-      - name: Build the native companion wheel
-        uses: ./.github/actions/build-native
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-core
+          path: dist/*
+          if-no-files-found: error
 
-      - name: Verify the optional installation from release wheels
+  native:
+    name: Native wheel on ${{ matrix.os }}
+    needs: core
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Preserve byte-exact proof fixtures
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v7
+        with:
+          version: "0.13.14"
+          python-version: "3.11"
+      - uses: ./.github/actions/build-native
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-core
+          path: dist
+      - name: Install the actual extra offline and compare both backends
         run: |
           tests/distribution/check-native.sh dist 3.11
           tests/distribution/check-native.sh dist 3.15
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}
+          path: dist/proof_scaffold_native-*.whl
+          if-no-files-found: error
+
+  build:
+    name: Assemble the tested distributions
+    needs: [test, native]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+      - name: Check the exact distribution set
+        run: python3 tests/distribution/release_check.py --dist dist
 
       - name: Upload distributions
         uses: actions/upload-artifact@v4
@@ -110,11 +158,45 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  tag:
+    name: Confirm release ref
+    needs: [validate, build]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check a manually pushed tag against its commit
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+      - name: Tag the tested main commit for an explicit release request
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.validate.outputs.version }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          for attempt in {1..60}; do
+            ci=$(gh api "$repo/actions/workflows/ci.yml/runs?event=push&head_sha=$GITHUB_SHA" --jq '.workflow_runs[0].conclusion // "pending"')
+            case "$ci" in
+              success) break ;;
+              pending) sleep 10 ;;
+              *) echo "Main CI ended with $ci" >&2; exit 1 ;;
+            esac
+          done
+          test "$ci" = success
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api --method POST "$repo/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA"
+
   publish:
     name: Publish to PyPI
-    needs: build
+    needs: [build, tag]
     runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push'
     environment:
       name: pypi
       url: https://pypi.org/p/proof-scaffold
@@ -140,3 +222,51 @@ jobs:
 
       - name: Publish package distributions to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
+
+  confirm:
+    name: Check published hashes and create GitHub release
+    needs: [validate, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: python-distributions
+          path: dist
+      - name: Verify both PyPI projects against the tested files
+        env:
+          VERSION: ${{ needs.validate.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, time, urllib.error, urllib.request
+          from pathlib import Path
+
+          version = os.environ["VERSION"]
+          for name in ("proof-scaffold-native", "proof-scaffold"):
+              slug = name.replace("-", "_")
+              expected = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
+                          for p in Path("dist").glob(f"{slug}-{version}*")}
+              if not expected:
+                  raise SystemExit(f"Missing {name} artifact")
+              for _ in range(24):
+                  try:
+                      with urllib.request.urlopen(f"https://pypi.org/pypi/{name}/{version}/json", timeout=15) as r:
+                          files = {x["filename"]: x["digests"]["sha256"] for x in json.load(r)["urls"]}
+                      if files == expected:
+                          print(name, files)
+                          break
+                  except (urllib.error.URLError, TimeoutError):
+                      pass
+                  time.sleep(5)
+              else:
+                  raise SystemExit(f"Could not confirm PyPI files for {name}")
+          PY
+
+      - name: Record release against the existing tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.validate.outputs.version }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "ProofScaffold $TAG"

@@ -8,6 +8,7 @@ import pytest
 from tests.distribution.release_check import (
     PLATFORMS,
     ROOT,
+    bundle,
     check_set,
     check_wheel,
     version,
@@ -26,26 +27,44 @@ def wheel(directory: Path, tag: str, *, metadata_tag: str | None = None) -> Path
         )
         f.writestr(
             f"{dist}.dist-info/WHEEL",
-            "".join(
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: false\n"
+            + "".join(
                 f"Tag: cp311-abi3-{part}\n" for part in (metadata_tag or tag).split(".")
             ),
         )
         suffix = "pyd" if tag == "win_amd64" else "abi3.so"
-        f.writestr(f"proof_scaffold_native/skfd_rpn_experiment.{suffix}", b"")
+        f.writestr(f"proof_scaffold_native/skfd_rpn_experiment.{suffix}", tag.encode())
     return target
 
 
+def pure(directory: Path) -> Path:
+    dist = f"proof_scaffold-{RELEASE}"
+    path = directory / f"{dist}-py3-none-any.whl"
+    with ZipFile(path, "w") as f:
+        f.writestr(
+            f"{dist}.dist-info/METADATA", f"Name: proof-scaffold\nVersion: {RELEASE}\n"
+        )
+        f.writestr(
+            f"{dist}.dist-info/WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        f.writestr(f"{dist}.dist-info/RECORD", "")
+        f.writestr("skfd/__init__.py", b"# marker")
+    return path
+
+
 def test_release_set(tmp_path: Path) -> None:
-    for name in (
-        f"proof_scaffold-{RELEASE}-py3-none-any.whl",
-        f"proof_scaffold-{RELEASE}.tar.gz",
-    ):
-        (tmp_path / name).touch()
+    pure(tmp_path)
+    (tmp_path / f"proof_scaffold-{RELEASE}.tar.gz").touch()
     wheel(tmp_path, "manylinux2014_x86_64.manylinux_2_17_x86_64")
     wheel(tmp_path, "macosx_11_0_arm64")
     with pytest.raises(ValueError, match="one wheel"):
         check_set(tmp_path, RELEASE)
     wheel(tmp_path, "win_amd64")
+    with pytest.raises(ValueError, match="Expected only"):
+        check_set(tmp_path, RELEASE)
+    for native in tmp_path.glob("proof_scaffold_native-*.whl"):
+        bundle(native, RELEASE)
     check_set(tmp_path, RELEASE)
     extra = wheel(tmp_path, PLATFORMS["linux"])
     with pytest.raises(ValueError, match="one wheel"):
@@ -90,3 +109,26 @@ def test_release_requests(tmp_path: Path) -> None:
         marker.write_text(bad)
         with pytest.raises(ValueError):
             requested_tag(marker)
+
+
+def test_payload_bound_to_both_inputs(tmp_path: Path) -> None:
+    pure(tmp_path)
+    (tmp_path / f"proof_scaffold-{RELEASE}.tar.gz").touch()
+    output = {}
+    for key, platform in PLATFORMS.items():
+        original = wheel(tmp_path, platform)
+        result = bundle(original, RELEASE)
+        output[key] = result
+        with ZipFile(result) as f:
+            assert f.read("skfd/__init__.py") == b"# marker"
+            assert not any(n.startswith("proof_scaffold_native/") for n in f.namelist())
+            assert (
+                f.read(next(n for n in f.namelist() if n.endswith((".so", ".pyd"))))
+                == platform.encode()
+            )
+        with pytest.raises(FileExistsError):
+            bundle(original, RELEASE)
+    check_set(tmp_path, RELEASE)
+    output["linux"].write_bytes(output["darwin"].read_bytes())
+    with pytest.raises(ValueError, match="content"):
+        check_set(tmp_path, RELEASE)

@@ -28,7 +28,7 @@ Install the database as `setmm`, then declare it in the consuming project's `pyp
 [project]
 name = "my-proofs"
 version = "0.1.0"
-dependencies = ["proof-scaffold==0.3.0"]
+dependencies = ["proof-scaffold==0.3.1"]
 
 [tool.skfd]
 build-dependencies = ["setmm"]

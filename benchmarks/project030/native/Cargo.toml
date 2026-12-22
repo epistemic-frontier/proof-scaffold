@@ -1,6 +1,6 @@
 [package]
 name = "skfd-rpn-experiment"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 publish = false
 
@@ -9,8 +9,9 @@ name = "skfd_rpn_experiment"
 crate-type = ["cdylib"]
 
 [features]
-review = ["dep:skfd-analysis-baseline"]
+kernel = ["review", "skfd-analysis-baseline/operations"]
+review = ["skfd-analysis-baseline/python"]
 
 [dependencies]
-skfd-analysis-baseline = { path = "../../project033/native", features = ["python"], optional = true }
+skfd-analysis-baseline = { path = "../../project033/native", features = ["rpn"] }
 pyo3 = { version = "=0.29.0", features = ["extension-module"] }

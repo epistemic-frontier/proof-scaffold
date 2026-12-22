@@ -1929,3 +1929,310 @@ command after the last request drops the session and measures live bytes
 and process RSS. The probe excludes allocator bookkeeping, non-Rust
 allocations and short-lived internal copies during `realloc`. It is never
 linked into a normal worker, Python extension or published package.
+
+## R21 semantic contract
+
+[Contract](../../references/019-semantic-kernel.en.md) · [中文契约](../../references/019-semantic-kernel.zh.md) · [Evidence and roadmap](../../projects/033-semantic-kernel.en.md) · [中文记录](../../projects/033-semantic-kernel.zh.md)
+
+Use a checkout with the development dependencies. The first command needs
+only Python and the repository. The Rust tests use the existing 033 crate.
+The ordering control in `semantic_contract.py` runs the same resolved units
+through two paths. The installed linker may still reject two documented
+permutations on 0.3.0. The control must accept all twelve valid orders,
+match source maps and bytes, and reject both invalid orders.
+
+```sh
+python -m pytest -q -s --no-cov tests/feature/test_semantic_contract.py
+bench="$PWD/benchmarks/project033"
+export CARGO_TARGET_DIR="$(mktemp -d)"
+cargo test --locked --release --manifest-path "$bench/native/Cargo.toml"
+cargo build --locked --release --manifest-path "$bench/native/Cargo.toml" --bin skfd-analysis-baseline
+```
+
+For the strict comparison install the matching core and native packages
+(0.3.0 in this record) with pytest in an isolated environment. Use the
+executable from the preceding build and metamath-knife 0.3.9 on PATH.
+These examples use Linux and the R17 `corpus` directory containing the
+three pinned databases. No input database is needed for the pytest command.
+
+```sh
+export SKFD_R21_NATIVE="$CARGO_TARGET_DIR/release/skfd-analysis-baseline"
+export SKFD_R21_KNIFE="$(command -v metamath-knife)"
+export SKFD_R21_STRICT=1
+unset SKFD_PATH
+python -m pytest -q -s -o addopts= tests/feature/test_semantic_contract.py
+python "$bench/semantic_census.py" "$corpus" "$SKFD_R21_NATIVE" --bindings
+```
+
+The default census verifies input bytes and R18 full-fact digests, then
+prints three JSON lines. Counts of repeated calls and unused assertion
+slots are per proof. The distinct-entry column sums the number of distinct
+unused assertions per proof. An unused optional hypothesis is excluded.
+`--bindings` adds 103 small comparisons against the Python CLI and 33
+plus 8 resident requests against fresh native reports and the existing
+R19 checks. The description edit uses the finding count and fresh report
+as controls. Run outside timing loops. These tests check projections and
+local decisions. They cannot issue a release acceptance record.
+
+
+## R22 MM front end and shared input
+
+[Engineering record](../../projects/033-mm-frontend.en.md) · [中文](../../projects/033-mm-frontend.zh.md)
+
+The private wheel enables both `frontend` and `python`. Neither
+the published review registration nor the CLI selects this path.
+Start in the repository root in an isolated environment with the core
+package, pytest and Maturin. The Rust tests need only the locked crate
+and Rust toolchain. The strict worker tests below also need Linux with
+memfd seals, the matching native package (0.3.0 here) and metamath-knife.
+
+```sh
+bench="$PWD/benchmarks/project033"
+manifest="$bench/native/Cargo.toml"
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target" PYTHONHASHSEED=7
+cargo test --release --locked --manifest-path "$manifest" --features frontend
+maturin build --release --locked --manifest-path "$manifest" \
+    -i "$(command -v python)" --features frontend,python --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline*.whl "$out/module"
+export PYTHONPATH="$out/module${PYTHONPATH:+:$PYTHONPATH}"
+export METAMATH_KNIFE="$(command -v metamath-knife)"
+export SKFD_RPN_EXPERIMENT="$(python -c 'import proof_scaffold_native.skfd_rpn_experiment as r; print(r.__file__)')"
+export SKFD_R22_STRICT=1
+unset SKFD_PATH
+python -m pytest -q -o addopts= tests/feature/test_mm_frontend.py
+python -m benchmarks.project033.mm_frontend.workers
+```
+
+The worker exercise replays local [recorded responses](../../examples/agent_team).
+It launches four Python processes with explicit descriptor lists. They use
+the sealed source image and Project 030's checked proof seeds. The single
+coordinator integrates the three replies in manifest order and independently
+verifies the resulting artifact. No model calls or credentials are involved.
+Without `SKFD_R22_STRICT` the tests skip missing optional tools. The shared
+mapping experiments are Linux-only.
+
+Use the same pinned `corpus` directory as R21. The first command validates
+the inputs and compares every event and raw token site with an independent
+Python projection, including the generated nine-file closure. The second
+uses the single-file downstream consumer. The last two commands are separate
+experiments. Use an available logical CPU in place of 3 as needed.
+
+```sh
+python "$bench/frontend_bench.py" "$corpus"
+python "$bench/frontend_bench.py" "$corpus" --project
+taskset -c 3 python "$bench/frontend_bench.py" "$corpus" --time
+for run in 1 2 3; do
+    python -m benchmarks.project033.mm_frontend.workers --memory "$corpus/set.mm"
+done
+```
+
+The timing control alternates Rust-first and Python-first pairs in the
+order R/P, P/R, P/R, R/P. It checks counts on every request. Both readers
+load files and scan through comments, with no retained audit trace.
+The memory control checks the single-file directory and each line,
+label and opcode, drops the publisher mapping, then measures only the
+workers' source mappings in `/proc/self/smaps`. The private control dirties
+one byte per page without changing its value. Compare the output plan
+digest with the first command and keep page accounting separate from
+process RSS, proof state, cold startup and the verification workflow.
+
+## R23 ordered units and shared sessions
+
+[Decision and measurements](../../projects/033-unit-ir.en.md) · [中文](../../projects/033-unit-ir.zh.md)
+
+Start in the repository root with the R22 tools and `corpus` above. Build the
+private wheel with `unit,python`. The `unit` feature includes `frontend`. Extract the new
+wheel ahead of any previous research wheel of the same version. Leave
+the released `proof_scaffold_native` installed.
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features unit
+cargo build --locked --release --manifest-path "$manifest" --features unit --bins
+maturin build --locked --release --manifest-path "$manifest" --features unit,python -i "$(command -v python)" --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline-*.whl "$out/module"
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_R22_STRICT=1 SKFD_R23_STRICT=1 PYTHONHASHSEED=7
+python -m pytest -q -o addopts= tests/feature/test_unit_ir.py tests/feature/test_mm_frontend.py
+python "$bench/unit_bench.py" "$corpus"
+python "$bench/unit_bench.py" "$corpus" --task project
+```
+
+The audit reads three fixed monoliths and an include closure. It compares
+every row and computes v1 anchors with the existing Python serializer.
+The projection runs through the R22 consumer that shares the Rust frame
+algorithm with R23. Keep these checks separate from measurements.
+
+On Linux with memfd seals, readable `smaps` and writable self `clear_refs`,
+run each command separately. The allocator setting records the glibc control
+used for the two image histories and worker runs. These results depend on
+the platform, allocator and workload.
+
+```sh
+bin="${CARGO_TARGET_DIR:-$bench/native/target}/release"
+export GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+for series in edit controls; do
+    python "$bench/unit_controls.py" "$bin/resident" "$corpus" "$series"
+done
+python "$bench/memory_bench.py" "$bin/resident" "$bin/resident" "$corpus" --task facts
+for n in 2 1; do
+    python "$bench/unit_bench.py" "$corpus" --task history --rounds 16 --capacity "$n"
+done
+python -m benchmarks.project033.mm_frontend.unit_workers "$corpus/set.mm"
+```
+
+The eleven controls compare the full binary, the resident and PyO3 in
+sequence. They compare status and report bytes and check the two binaries’
+fact digests. The facts-only mode uses the current resident binary for the R20 path.
+For each IR capacity compare all 33 image digests and the reuse bits, then
+summarize the 31 requests after the first two builds. The worker experiment
+compares independent and shared session factories **on the same mapping**.
+Each vector gives first session, 256 more on that target, 256 forks of one
+attempt and 255 further targets, in that order. The values are per operation.
+With `trace=false` use the median of three workers' private page deltas outside
+the mapping. With `trace=true` one worker reports retained Python allocations.
+Do not add those two measurements. `pss_kib` covers the mapped image alone.
+
+## R24 link planning and emission
+
+[Decision and measurements](../../projects/033-link-planning.en.md) · [中文](../../projects/033-link-planning.zh.md)
+
+Use the R22 corpus and a development install of **the current checkout**.
+Keep the 0.3.0 released native extension for Project 030. Point
+`METAMATH_KNIFE` at the independent executable. From the repository root
+in a fresh environment with the R22 prerequisites, run
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features link
+cargo clippy --locked --release --manifest-path "$manifest" --all-features --all-targets -- -D warnings
+maturin build --locked --release --manifest-path "$manifest" --features link,python -i "$(command -v python)" --out "$out"
+python -m zipfile -e "$out"/skfd_analysis_baseline-*.whl "$out/module"
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_R24_STRICT=1 PYTHONHASHSEED=7
+python -m pytest -q -o addopts= tests/linker/test_ordered_planning.py tests/feature/test_link_kernel.py
+export GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+python "$bench/link_bench.py" "$corpus" > "$out/links.jsonl"
+python -m benchmarks.project033.mm_frontend.link_workers
+```
+
+`link` includes `unit` and `frontend`. The isolated full-link comparison
+uses Linux peak RSS in KiB. Run serially with free space for the emitted
+database, the split copy and two verifier processes in succession.
+Select a single input with `--case set`, `--case before`, `--case after` or
+`--case split`. Check all fields except `metrics` across repeats. The split
+case must produce the same MM digest as the monolith when both run. Its
+source locations are compared against the corresponding split Python run.
+The two output modes for ordinary proofs, valid and invalid compressed
+slots and ordered access diagnostics are covered by the fixtures.
+
+The last command needs Linux memfd seals, `SKFD_RPN_EXPERIMENT` from the
+released native package and the existing `examples/agent_team` files.
+The host creates a fresh handoff and sends the sealed link and unit
+descriptors to three processes. Verify all three old replies are refused,
+the stale commit fails and the integrated output matches a cold rebuild.
+No network, model call, or remote publication is involved.
+
+## R25 proof operations and local replay
+
+[Results](../../projects/033-proof-operations.en.md) · [中文](../../projects/033-proof-operations.zh.md)
+
+Use the R22 corpus, a development install of this checkout and the R24 Linux
+worker prerequisites. Build **both** wheels from this tree. Keep their local
+builds separate from any published wheels with the same versions.
+Set `METAMATH_KNIFE` to a verified executable. From the repository root run
+
+```sh
+bench=benchmarks/project033
+manifest=$bench/native/Cargo.toml
+out="$(mktemp -d)"
+export CARGO_TARGET_DIR="$out/target"
+cargo test --locked --release --manifest-path "$manifest" --features operations
+cargo clippy --locked --release --manifest-path "$manifest" --all-features --all-targets -- -D warnings
+cargo build --locked --release --manifest-path "$manifest" --features operations --bins
+maturin build --locked --release --manifest-path benchmarks/project030/native/Cargo.toml -i "$(command -v python)" --out "$out"
+maturin build --locked --release --manifest-path "$manifest" --features operations,python -i "$(command -v python)" --out "$out"
+for whl in "$out"/*.whl; do python -m zipfile -e "$whl" "$out/module"; done
+export PYTHONPATH="$out/module:$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export SKFD_RPN_EXPERIMENT="$out/module/proof_scaffold_native/skfd_rpn_experiment.abi3.so"
+export SKFD_R21_NATIVE="$out/target/release/skfd-analysis-baseline"
+export SKFD_R25_STRICT=1 PYTHONHASHSEED=7 GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+python -m pytest -q -o addopts= tests/feature/test_proof_operations.py
+python -m benchmarks.project033.mm_frontend.link_workers --operations
+python "$bench/operation_controls.py" "$corpus"
+python "$bench/operation_edits.py"
+python "$bench/operation_bench.py" "$corpus" --commands
+python "$bench/operation_bench.py" "$corpus" --verify
+```
+
+Run the measurements serially. Use `--native` with the previous binary for
+an independent comparison of the ordered proof rows. The second run can
+use the new binary. Ignore only `metrics` when comparing these runs. The
+measurement process uses Linux `VmHWM` and returns no audit rows. A separate
+worker writes every proof row, which is checked against the fact stream
+and the pinned R18 digest. The split case checks the inclusion closure and
+uses the original monolith for lint. `--verify` first checks the selected monoliths with both independent
+commands, before allocating report buffers and trace files. A split selection
+verifies the pinned monolith once. `--commands` runs the Python CLI
+entry point with and without the private batch decoder and the standalone
+Rust review binary. It compares the full output before normalizing paths.
+
+`operation_edits.py` rotates the measured implementations after one warmup.
+It checks the 19 results and proof identities, records the actual backend
+for each call and reports medians in microseconds. The `installed` row
+follows the companion dispatch policy using the local build. The `eager`
+control differs from `operations` only in how much of the suffix is encoded
+before the first checkpoint comparison. `operation_controls.py` mutates
+temporary copies of the first 476 and 733 lines. It requires identical
+review bytes and opposite independent decisions on each pair.
+
+## R26 installation and dispatch
+
+Start from the [release procedure](../../RELEASE.md) and the host build
+in [build-native](../../.github/actions/build-native/action.yml). Keep the
+portable wheel and the host companion in the same clean directory. Assemble
+the platform wheel once. Run the following from the repository root on
+Linux with an existing uv development environment and the R19 corpus.
+
+```sh
+python tests/distribution/release_check.py --bundle dist
+tests/distribution/check-native.sh dist 3.11
+tests/distribution/check-native.sh dist 3.15
+run=$(mktemp -d)
+uv venv --python 3.12 "$run/env"
+python_bin="$run/env/bin/python"
+uv pip install --no-index --find-links dist --python "$python_bin" proof-scaffold
+unset PYTHONPATH SKFD_PATH
+export PYTHONHASHSEED=7 GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072
+for mode in history commands repeat
+do
+    "$python_bin" benchmarks/project033/kernel_bench.py "$corpus" --case "$mode" > "$run/$mode.jsonl"
+done
+"$python_bin" -m benchmarks.project033.mm_frontend.link_workers --installed
+```
+
+The worker replay needs Linux sealed files and `METAMATH_KNIFE` pointing to
+the pinned verifier. Each child negotiates the same six capabilities. It
+does not import the separate benchmark extension. Check the accepted byte
+digest, stale replies and stale attempt. For release selection on all seven
+target tags run `python tests/distribution/release_check.py --dist dist`
+with pip available after collecting the complete eight-file matrix.
+
+The command comparison includes interpreter launch, CLI selection and
+captured output. `commands` runs the bundled default then explicit Python.
+`repeat` adds the reverse and forward pairs at each input. Child peak RSS
+is measured in a fresh supervisor per command. `history` uses separate
+processes for full and resident requests. Each starts with #5436 before
+the change and applies sixteen edit/undo pairs. The parent replaces the
+file and fixes timestamps outside the timer. Peak RSS is cumulative in
+each worker. The previous output is released between calls. Compare bytes at
+one path within a run and normalized hashes across runs. Only the absolute
+entry path is normalized. Findings and status are checked separately from
+proof validity. See the [R26 record](../../projects/033-kernel-integration.en.md).

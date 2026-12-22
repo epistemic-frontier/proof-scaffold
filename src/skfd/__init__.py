@@ -6,6 +6,6 @@ from importlib.metadata import PackageNotFoundError, version as _version
 try:
     __version__ = _version("proof-scaffold")
 except PackageNotFoundError:
-    __version__ = "0.3.0"
+    __version__ = "0.3.1"
 
 __all__ = ["__version__"]

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from functools import lru_cache
-from importlib import import_module
 from types import ModuleType
 from typing import cast
 
@@ -11,14 +9,11 @@ from ._packed import build_kernel, image_sections
 from .session import Attempt, Checkpoint, Diagnostic, LocalResult, Step, _ProofSplice
 
 
-@lru_cache(maxsize=1)
 def extension() -> ModuleType | None:
-    try:
-        return import_module("proof_scaffold_native.skfd_rpn_experiment")
-    except ModuleNotFoundError as exc:
-        if exc.name != "proof_scaffold_native":
-            raise
-        return None
+    from skfd.kernel import negotiate
+
+    selection = negotiate("packed")
+    return selection.require_native() if selection.backend == "native" else None
 
 
 class NativeAttempt(Attempt):

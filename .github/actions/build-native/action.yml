@@ -3,9 +3,9 @@ description: Test the Rust kernel and audit the host's PyO3 stable ABI wheel
 runs:
   using: composite
   steps:
-    - name: Test the single-file review kernel
+    - name: Test the semantic kernel
       shell: bash
-      run: cargo test --release --locked --manifest-path benchmarks/project033/native/Cargo.toml
+      run: cargo test --release --locked --features operations --manifest-path benchmarks/project033/native/Cargo.toml
     - name: Build with Maturin on the target OS
       shell: bash
       run: |

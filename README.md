@@ -60,34 +60,40 @@ installed native dependencies. It records disagreements for the consumer.
 - The bundled verifier processes included files before resuming the parent line, preserves the parent's line numbers, and accepts comments around an included filename.
 - Malformed comments, invalid labels, unknown directives, empty declarations, and labels without a statement now produce explicit verification errors.
 
-## Optional native checker and resident review
+## Native installation and resident review in 0.3.1
 
-Install the optional companion on standard GIL-enabled CPython 3.11–3.15.
-Prebuilt wheels cover Linux x86-64 (glibc 2.17+), macOS 11+ on Apple Silicon
-and Windows x64.
+Starting with 0.3.1, install `proof-scaffold` normally. On standard
+CPython 3.11–3.15, compatible platform wheels include the Rust kernel on
+Linux x86-64 (glibc 2.17+), macOS 11+ on Apple Silicon and Windows x64.
+Installers can select the same version's pure Python wheel on other targets,
+including Intel Macs. No Rust build is required.
 
 ```sh
-python -m pip install "proof-scaffold[native]==0.3.0"
+python -m pip install proof-scaffold
+skfd lint --review --json --show-backend example.mm
 ```
 
-The core package works without Rust. Use `python -m pip install proof-scaffold`
-on other platforms, including Intel Macs. From a source checkout with Cargo,
-`uv sync --extra native` builds the companion locally.
+Standalone JSON reviews use the bundled kernel when eligible. See the
+[analysis guide](docs/analysis.md) for selection and fallback. The published
+0.3.0 release uses a separate companion. The `[native]` extra remains for
+code that imports `proof_scaffold_native` directly. From a source checkout
+with Cargo, `uv sync --extra native` builds that companion locally.
 
 For repeated review of one UTF-8 Metamath file, keep a session alive across
 edits and pass the labels whose proof dependencies you want to inspect.
 
 ```python
 import json
-from proof_scaffold_native import Resident
+from skfd.kernel import negotiate
 
-session = Resident()
+kernel = negotiate("resident", backend="native").require_native()
+session = kernel.Resident()
 status, report, timings = session.lint("set.mm", ["idi"])
 print(status, json.loads(report)["ok"])
 ```
 
 The session keeps one previous input and returns JSON bytes with every call.
-Use `proof_scaffold_native.lint(path, targets)` for a one-shot request.
+Use `kernel.lint(path, targets)` for a one-shot request.
 Use `skfd lint --review` for includes, package rules and project-wide checks.
 See the [analysis guide](docs/analysis.md) for the scope of the native API.
 

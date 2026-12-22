@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from array import array
 from types import ModuleType
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from .session import Checkpoint
 from .slice import TheoremSlice
@@ -107,9 +107,21 @@ def image_sections(
     return [offsets, *parts]
 
 
-def build_kernel(
-    module: ModuleType, words: memoryview, env: TheoremSlice
-) -> tuple[Kernel, dict[str, int], list[str]]:
+RuleRow = tuple[list[tuple[bool, list[int]]], list[int]]
+DvSpec = tuple[set[int], set[tuple[int, int]], dict[int, list[tuple[int, int]]]]
+
+
+class FrameTables(NamedTuple):
+    symbols: dict[str, int]
+    labels: dict[str, int]
+    hyps: list[list[int] | None]
+    rules: list[RuleRow | None]
+    goal: list[int]
+    dv: DvSpec | None
+
+
+def frame_tables(env: TheoremSlice) -> FrameTables:
+    """Use one symbol and slot order across packed and editable readers."""
     symbols = frame_symbols(env)
     labels = dictionary([*env.hypotheses, *env.imports])
     rules = []
@@ -141,9 +153,18 @@ def build_kernel(
     if rule_pairs:
         variables = {symbols[v] for v in env.variables}
         active = {(symbols[x], symbols[y]) for x, y in env.disjoint}
-        kernel = module.PackedKernel(
-            words, hyps, rules, goal, dv=(variables, active, rule_pairs)
+        return FrameTables(
+            symbols, labels, hyps, rules, goal, (variables, active, rule_pairs)
         )
+    return FrameTables(symbols, labels, hyps, rules, goal, None)
+
+
+def build_kernel(
+    module: ModuleType, words: memoryview, env: TheoremSlice
+) -> tuple[Kernel, dict[str, int], list[str]]:
+    symbols, labels, hyps, rules, goal, dv = frame_tables(env)
+    if dv:
+        kernel = module.PackedKernel(words, hyps, rules, goal, dv=dv)
     else:
         kernel = module.PackedKernel(words, hyps, rules, goal)
     return kernel, labels, list(symbols)

@@ -85,10 +85,41 @@ impl Kernel {
     }
 }
 
+// Protocol, semantics and build version travel with the loaded binary.
+// Advertise complete batches only. Absence is resolved before execution.
+#[pyfunction]
+fn kernel_info() -> (u32, u32, &'static str, Vec<&'static str>) {
+    let features = vec![
+        "packed",
+        #[cfg(feature = "review")]
+        "review",
+        #[cfg(feature = "review")]
+        "resident",
+    ];
+    #[cfg(feature = "kernel")]
+    let features = {
+        let mut all = features;
+        all.extend([
+            "review-input",
+            "frontend",
+            "units",
+            "link",
+            "calls",
+            "edits",
+            "replay",
+        ]);
+        all
+    };
+    (1, 1, env!("CARGO_PKG_VERSION"), features)
+}
+
 #[pymodule]
 fn skfd_rpn_experiment(module: &Bound<'_, PyModule>) -> PyResult<()> {
     #[cfg(feature = "review")]
     skfd_analysis_baseline::register_review(module)?;
+    #[cfg(feature = "kernel")]
+    skfd_analysis_baseline::register_kernel(module)?;
+    module.add_function(wrap_pyfunction!(kernel_info, module)?)?;
     module.add_class::<packed::PackedKernel>()?;
     module.add_class::<Kernel>()
 }

@@ -2,18 +2,10 @@
 use pyo3::buffer::{PyBuffer, ReadOnlyCell};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use skfd_analysis_baseline::evaluate::{self, DvSpec, Rule, Words};
+use std::collections::HashMap;
 use std::sync::Arc;
-
-type Words = Vec<u32>;
-type Rule = (Vec<(bool, Words)>, Words);
 type Fault = (&'static str, usize, Words, Words);
-// Slots index the two mandatory floating hypotheses of an imported DV pair.
-type DvSpec = (
-    HashSet<u32>,
-    HashSet<(u32, u32)>,
-    HashMap<usize, Vec<(usize, usize)>>,
-);
 type StackRows = Vec<(usize, Vec<usize>)>;
 
 #[derive(Default)]
@@ -251,35 +243,10 @@ impl PackedKernel {
         goal: Words,
         dv: Option<DvSpec>,
     ) -> PyResult<Self> {
-        if !image.readonly()
-            || hypotheses.len() != rules.len()
-            || rules
-                .iter()
-                .flatten()
-                .flat_map(|r| &r.0)
-                .any(|(f, v)| *f && v.len() != 2)
-        {
+        if !image.readonly() {
             return Err(PyValueError::new_err("invalid packed replay inputs"));
         }
-        if let Some((_, active, pairs)) = &dv {
-            if active.iter().any(|(x, y)| x >= y) {
-                return Err(PyValueError::new_err("invalid active DV pair"));
-            }
-            for (id, slots) in pairs {
-                let Some(Some((hyps, _))) = rules.get(*id) else {
-                    return Err(PyValueError::new_err("invalid DV rule"));
-                };
-                for &(x, y) in slots {
-                    if x == y
-                        || ![x, y]
-                            .iter()
-                            .all(|&i| matches!(hyps.get(i), Some((true, _))))
-                    {
-                        return Err(PyValueError::new_err("invalid DV hypothesis slot"));
-                    }
-                }
-            }
-        }
+        evaluate::validate(&hypotheses, &rules, &dv).map_err(PyValueError::new_err)?;
         Ok(Self {
             dv,
             owner: Arc::new(()),
@@ -581,74 +548,10 @@ impl PackedKernel {
                     None,
                 ))
             };
-            if let Some(hyp) = self.hypotheses.get(id).and_then(Option::as_ref) {
-                stack.push(hyp.clone());
-            } else if let Some((hyps, expr)) = self.rules.get(id).and_then(Option::as_ref) {
-                let Some(base) = stack.len().checked_sub(hyps.len()) else {
-                    return fail("stack_underflow", vec![], vec![]);
-                };
-                let mut bindings = Vec::new();
-                for ((floating, formal), value) in hyps.iter().zip(&stack[base..]) {
-                    if *floating {
-                        if value.first() != formal.first() {
-                            return fail(
-                                "floating_type",
-                                formal[..1].to_vec(),
-                                value.iter().take(1).copied().collect(),
-                            );
-                        }
-                        bindings.push((formal[1], &value[1..]));
-                    }
-                }
-                let subst = |formula: &[u32]| {
-                    let mut result = Vec::new();
-                    for token in formula {
-                        if let Some((_, replacement)) = bindings.iter().find(|(v, _)| v == token) {
-                            result.extend_from_slice(replacement);
-                        } else {
-                            result.push(*token);
-                        }
-                    }
-                    result
-                };
-                for ((floating, formal), value) in hyps.iter().zip(&stack[base..]) {
-                    if !floating {
-                        let expected = subst(formal);
-                        if expected != *value {
-                            return fail("essential_mismatch", expected, value.clone());
-                        }
-                    }
-                }
-                if let Some((variables, allowed, pairs)) = &self.dv {
-                    if let Some(slots) = pairs.get(&id) {
-                        let vars = |slot: usize| {
-                            stack[base + slot][1..]
-                                .iter()
-                                .copied()
-                                .filter(|t| variables.contains(t))
-                                .collect::<BTreeSet<_>>()
-                        };
-                        for &(x, y) in slots {
-                            let right = vars(y);
-                            for a in vars(x) {
-                                for &b in &right {
-                                    if !allowed.contains(&(a.min(b), a.max(b))) {
-                                        return fail(
-                                            "disjoint_violation",
-                                            vec![hyps[x].1[1], hyps[y].1[1]],
-                                            vec![a, b],
-                                        );
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                let result = subst(expr);
-                stack.truncate(base);
-                stack.push(result);
-            } else {
-                return fail("invisible_reference", vec![], vec![]);
+            if let Err((code, expected, actual)) =
+                evaluate::step(&mut stack, id, &self.hypotheses, &self.rules, &self.dv)
+            {
+                return fail(code, expected, actual);
             }
             let next = pos + 1;
             let aligned_tail =
@@ -666,20 +569,9 @@ impl PackedKernel {
                 }
             }
         }
-        let fault = if stack.len() != 1 || stack[0] != self.goal {
-            Some((
-                if stack.len() != 1 {
-                    "final_stack_size"
-                } else {
-                    "conclusion_mismatch"
-                },
-                length,
-                self.goal.clone(),
-                stack.pop().unwrap_or_default(),
-            ))
-        } else {
-            None
-        };
+        let fault = evaluate::finish(&stack, &self.goal)
+            .err()
+            .map(|(code, expected, actual)| (code, length, expected, actual));
         Ok((length - start, start, fault, None))
     }
 }

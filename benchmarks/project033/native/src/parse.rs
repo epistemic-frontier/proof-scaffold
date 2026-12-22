@@ -1,3 +1,5 @@
+#[cfg(all(feature = "frontend", any(test, feature = "python")))]
+pub(crate) mod projection;
 pub(crate) mod resident;
 use crate::lexer::{Lexer, Note};
 use crate::{Contract, Declaration, Hypothesis, Issue, Proof, Row, Snapshot, Symbol};
@@ -81,94 +83,73 @@ impl State<'_> {
     }
 
     fn frame(&self, expr: &[Symbol]) -> Contract {
-        let mut hyps = self.essentials.clone();
-        let mut vars: Vec<_> = expr
-            .iter()
-            .chain(
-                self.essentials
-                    .iter()
-                    .flat_map(|&i| &self.facts.hypotheses[i].formula),
-            )
-            .filter(|id| self.floats.contains_key(*id))
-            .copied()
-            .collect();
-        vars.sort_unstable();
-        vars.dedup();
-        for var in &vars {
-            hyps.extend(&self.floats[var]);
-        }
-        // IDs follow source order, including interleaved $f and $e hypotheses.
-        hyps.sort_unstable();
-        let mut pairs = Vec::new();
-        for group in self.scopes.iter().flat_map(|s| &s.groups) {
-            let projected: Vec<_> = group
+        ordered_frame(
+            expr,
+            &self.essentials,
+            &self.floats,
+            |i| &self.facts.hypotheses[i].formula,
+            self.scopes
                 .iter()
-                .copied()
-                .filter(|x| vars.binary_search(x).is_ok())
-                .collect();
-            for (i, &a) in projected.iter().enumerate() {
-                for &b in &projected[i + 1..] {
-                    pairs.push((a, b));
-                }
-            }
-        }
-        let n = &self.facts.names;
-        pairs.sort_unstable_by_key(|&(x, y)| (n.text(x), n.text(y)));
-        pairs.dedup();
-        hyps.shrink_to_fit();
-        pairs.shrink_to_fit();
-        Contract {
-            hypotheses: hyps,
-            disjoint: pairs,
-        }
+                .flat_map(|s| s.groups.iter().map(Vec::as_slice)),
+            |id| self.facts.names.text(id),
+        )
     }
 }
 
-fn label(w: &str) -> bool {
+/// Both the resident review and ordered units supply declaration-order rows.
+/// Active groups must already be sorted by the same key used to order pairs.
+pub(crate) fn ordered_frame<'a, K: Ord>(
+    expr: &[Symbol],
+    essentials: &[Row],
+    floats: &HashMap<Symbol, Vec<Row>>,
+    formula: impl Fn(Row) -> &'a [Symbol],
+    groups: impl Iterator<Item = &'a [Symbol]>,
+    key: impl Fn(Symbol) -> K,
+) -> Contract {
+    let mut hyps = essentials.to_vec();
+    let mut vars: Vec<_> = expr
+        .iter()
+        .chain(essentials.iter().flat_map(|&i| formula(i)))
+        .filter(|id| floats.contains_key(*id))
+        .copied()
+        .collect();
+    vars.sort_unstable();
+    vars.dedup();
+    for var in &vars {
+        hyps.extend(&floats[var]);
+    }
+    // IDs follow source order, including interleaved $f and $e hypotheses.
+    hyps.sort_unstable();
+    let mut pairs = Vec::new();
+    for group in groups {
+        let projected: Vec<_> = group
+            .iter()
+            .copied()
+            .filter(|x| vars.binary_search(x).is_ok())
+            .collect();
+        for (i, &a) in projected.iter().enumerate() {
+            for &b in &projected[i + 1..] {
+                pairs.push((a, b));
+            }
+        }
+    }
+    pairs.sort_unstable_by_key(|&(x, y)| (key(x), key(y)));
+    pairs.dedup();
+    hyps.shrink_to_fit();
+    pairs.shrink_to_fit();
+    Contract {
+        hypotheses: hyps,
+        disjoint: pairs,
+    }
+}
+
+pub(crate) fn label(w: &str) -> bool {
     !w.is_empty()
         && w.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
 }
 
-fn valid_code(code: &[&str]) -> bool {
-    let mut prev = 0;
-    for b in code.iter().flat_map(|s| s.bytes()) {
-        if !b.is_ascii_uppercase() || (b == b'Z' && !(b'A'..=b'T').contains(&prev)) {
-            return false;
-        }
-        prev = b;
-    }
-    prev != 0 && !(b'U'..=b'Y').contains(&prev)
-}
-
-// A saved result has a slot but recalling it does not repeat any named call.
-fn decode(code: &[&str], size: usize, mut emit: impl FnMut(usize)) -> Result<(), &'static str> {
-    let mut bound = size;
-    let mut prefix = 0;
-    for b in code.iter().flat_map(|s| s.bytes()) {
-        match b {
-            b'A'..=b'T' => {
-                let index = prefix * 20 + usize::from(b - b'A');
-                if index >= bound {
-                    return Err("unknown compressed proof reference");
-                }
-                if index < size {
-                    emit(index);
-                }
-                prefix = 0;
-            }
-            b'U'..=b'Y' => {
-                prefix = prefix * 5 + usize::from(b - b'U' + 1);
-                if 20 * prefix >= bound {
-                    return Err("unknown compressed proof reference");
-                }
-            }
-            b'Z' => bound += 1,
-            _ => return Err("invalid compressed proof encoding"),
-        }
-    }
-    Ok(())
-}
+use crate::operations::{named, valid_code};
 
 impl<'a> State<'a> {
     fn proof(&mut self, name: &str, proof: &[&'a str], mandatory: usize) -> Proof {
@@ -224,20 +205,18 @@ impl<'a> State<'a> {
                 calls.push((to, 1));
             }
         };
-        if !compressed {
-            for i in 0..slots.len() {
-                call(i);
-            }
-        } else if valid {
-            let result = decode(code, mandatory + slots.len(), |index| {
-                if index >= mandatory {
-                    call(index - mandatory);
+        if valid {
+            let implicit = if compressed { mandatory } else { 0 };
+            let result = named(compressed.then_some(code), implicit + slots.len(), |i| {
+                if i >= implicit {
+                    call(i - implicit);
                 }
             });
-            if let Err(reason) = result {
+            if let Err(fault) = result {
+                calls.clear();
                 self.facts
                     .unavailable_calls
-                    .get_or_insert_with(|| format!("{name}: {reason}"));
+                    .get_or_insert_with(|| format!("{name}: {}", fault.reason));
             }
         }
         #[cfg(feature = "sections")]

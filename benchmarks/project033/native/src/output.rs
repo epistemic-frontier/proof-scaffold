@@ -3,7 +3,7 @@ use crate::review::{Report, Site};
 use crate::{Snapshot, Symbol};
 use std::fmt::Write;
 
-fn string(s: &mut String, text: &str) {
+pub(crate) fn string(s: &mut String, text: &str) {
     s.push('"');
     if text
         .bytes()
@@ -32,7 +32,7 @@ fn comma(s: &mut String, i: usize) {
         s.push_str(", ");
     }
 }
-fn list<T>(
+pub(crate) fn list<T>(
     s: &mut String,
     rows: impl IntoIterator<Item = T>,
     mut field: impl FnMut(&mut String, T),

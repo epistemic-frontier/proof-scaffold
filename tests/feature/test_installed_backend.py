@@ -1,8 +1,8 @@
 """Exercise dispatch through the public session, with an optional installed wheel."""
 
-import importlib.util
-
 import pytest
+
+from skfd.proof._native_attempt import extension
 
 from skfd.proof.session import (
     Attempt,
@@ -29,8 +29,8 @@ def test_budget_and_holes_use_python() -> None:
 
 
 @pytest.mark.skipif(
-    importlib.util.find_spec("proof_scaffold_native") is None,
-    reason="install the native extra",
+    extension() is None,
+    reason="requires a native wheel",
 )
 @pytest.mark.parametrize("warm", [False, True])
 @pytest.mark.parametrize(
@@ -73,8 +73,8 @@ def test_packed_candidate_matches_python_and_can_continue(
 
 
 @pytest.mark.skipif(
-    importlib.util.find_spec("proof_scaffold_native") is None,
-    reason="install the native extra",
+    extension() is None,
+    reason="requires a native wheel",
 )
 @pytest.mark.parametrize("suffix", [False, True])
 def test_shifted_checkpoints_resume_at_the_same_budget_boundary(suffix: bool) -> None:

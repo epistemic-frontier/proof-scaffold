@@ -7,6 +7,8 @@ import difflib
 import json
 import sys
 from collections import defaultdict
+from contextlib import nullcontext
+from skfd.analysis._calls import call_backend
 from dataclasses import asdict
 from pathlib import Path
 
@@ -176,6 +178,7 @@ def _run(args: argparse.Namespace) -> int:
         review=args.cmd == "lint"
         and (
             args.review
+            or args.review_backend is not None
             or bool(targets)
             or bool(rules)
             or bool(args.ignore_inherited)
@@ -186,11 +189,47 @@ def _run(args: argparse.Namespace) -> int:
         review_rules=rules,
         review_targets=targets,
     )
-    for target in args.sources or ["."]:
-        try:
-            _collect(a, args, target)
-        except (ValueError, OSError, TypeError) as exc:
-            a.issues.append(Issue(target, 1, "SK001", str(exc)))
+    explicit = args.cmd == "lint" and args.review_backend is not None
+    if args.cmd == "lint":
+        reason = "requested" if explicit else "default"
+        if a.review and args.review_backend != "python":
+            from ._native_review import review
+
+            try:
+                outcome = review(a.root, args, targets)
+            except UnicodeDecodeError as exc:
+                # UTF-8 failed before native analysis. Preserve MM001 and the
+                # regular JSON structure, without executing a second parser.
+                path = (a.root / args.sources[0]).resolve()
+                a.files.add(path)
+                a.issues.append(Issue(str(path), 1, "MM001", str(exc)))
+                outcome = "encoding"
+            except OSError as exc:
+                a.issues.append(Issue(args.sources[0], 1, "SK001", str(exc)))
+                outcome = "io"
+            if isinstance(outcome, tuple):
+                status, payload = outcome
+                if args.show_backend:
+                    print("review backend=native reason=compatible", file=sys.stderr)
+                sys.stdout.write(payload.decode("ascii"))
+                return status
+            reason = outcome
+            if args.review_backend == "native" and not a.issues:
+                target = args.sources[0] if args.sources else "."
+                a.issues.append(
+                    Issue(target, 1, "SK001", f"Native review unavailable ({reason})")
+                )
+        if args.show_backend:
+            backend = "unavailable" if a.issues else "python"
+            print(f"review backend={backend} reason={reason}", file=sys.stderr)
+
+    if not a.issues:
+        with call_backend(None) if explicit else nullcontext():
+            for target in args.sources or ["."]:
+                try:
+                    _collect(a, args, target)
+                except (ValueError, OSError, TypeError) as exc:
+                    a.issues.append(Issue(target, 1, "SK001", str(exc)))
     if args.cmd == "format" and args.width is not None and not 24 <= args.width <= 1000:
         a.issues.append(Issue(".", 1, "FMT001", "Width must be between 24 and 1000"))
     changed: dict[Path, tuple[bytes, bytes]] = {}
@@ -315,6 +354,16 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         default=[],
         metavar="UNIT::ID",
         help="Ignore a specific package advisory in this review (repeatable)",
+    )
+    lint.add_argument(
+        "--review-backend",
+        choices=("python", "auto", "native"),
+        help="Select review backend (implies --review). Bundled wheels default to auto. Native requires a standalone .mm file, default rules and --json. Auto permits Python on unsupported requests.",
+    )
+    lint.add_argument(
+        "--show-backend",
+        action="store_true",
+        help="Report the lint backend and selection reason on stderr",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

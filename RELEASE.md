@@ -1,18 +1,24 @@
 # Release policy
 
-The `Release` workflow builds the pure Python distribution and its optional
-PyO3 companion together. Standard GIL-enabled CPython 3.11 through 3.15 is
-tested. The core remains installable without a Rust toolchain.
+Starting with 0.3.1, the `Release` workflow builds eight files. A
+normal `pip install proof-scaffold` or `uv pip install proof-scaffold`
+selects the best compatible wheel. All four core wheels carry the same
+metadata, dependency declarations and Python sources. Unsupported targets
+can install the universal wheel without a compiler.
 
-| Distribution | Builder | Files |
+| Builder | `proof-scaffold` | `proof-scaffold-native` |
 | --- | --- | --- |
-| `proof-scaffold` | Ubuntu, `uv build` | Python wheel built from the sdist, plus the sdist |
-| `proof-scaffold-native` | Ubuntu x86-64, Maturin with cargo-zigbuild | `cp311-abi3`, manylinux 2.17 x86-64 |
-| `proof-scaffold-native` | macOS arm64, native Apple toolchain | `cp311-abi3`, macOS 11+ arm64 |
-| `proof-scaffold-native` | Windows x64, native MSVC | `cp311-abi3`, win_amd64 |
+| Ubuntu with `uv build` | `py3-none-any` and sdist | — |
+| Linux x86-64 with Maturin and cargo-zigbuild | `cp311-abi3` manylinux 2.17 x86-64 | Same tags |
+| macOS arm64 with Apple tools | `cp311-abi3` macOS 11+ arm64 | Same tags |
+| Windows x64 with MSVC | `cp311-abi3` win_amd64 | Same tags |
 
-The companion packages the packed checker and resident review in one extension.
-Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
+Only the Linux job uses Zig. The optional `[native]` extra still installs
+the exact companion for consumers of `proof_scaffold_native`. Requesting
+it on a supported target can install two copies of the binary in separate
+package directories. The kernel prefers `skfd`'s own copy. Existing users
+can remove the extra if they have no direct imports of the old module.
+Use a fresh process after changing installed wheels.
 
 ## Prepare a release
 
@@ -32,13 +38,13 @@ Zig is confined to the Linux builder. Intel Macs can use the pure Python core.
    uv run --frozen ruff check .
    uv run --frozen mypy .
    uv run --frozen python -m pytest
-   cargo test --release --locked --manifest-path benchmarks/project033/native/Cargo.toml
+   cargo test --release --locked --features operations --manifest-path benchmarks/project033/native/Cargo.toml
    uv run --frozen python tests/distribution/release_check.py --request .github/release-version
    uv build
    tests/distribution/check-wheel.sh dist/*.whl 3.11 "$METAMATH_KNIFE"
    ```
 
-4. Open a PR. The release rehearsal builds and tests all five files on
+4. Open a PR. The release rehearsal builds and tests all eight files on
    release-related PRs. Manual `workflow_dispatch` is also a dry run.
    Neither event tags, publishes or receives the publishing identity.
 5. Review CI and the rehearsal before merging. On an automatic release,
@@ -57,13 +63,21 @@ job after cancellation without changing the request.
 The core smoke test installs the wheel outside the checkout, verifies an
 example theorem, exercises the bundled guides, `ProofWorkspace` and the
 agent handoff CLI, and replays archived bytes with mmverify and Metamath
-Knife. Each native builder tests Rust and installs `proof-scaffold[native]`
-from the candidate wheels alone on 3.11 and 3.15. Test both proof dispatch
-and review after edits, undo, a diagnostic and repair. Check the filename,
-ABI, extension, metadata and complete target set before upload.
+Knife. Each native builder tests Rust. After building the companion, it
+downloads the same portable wheel and runs `release_check.py --bundle dist`.
+The script copies the tested module and its SBOM, writes platform metadata
+and regenerates `RECORD`. Never rename a portable wheel to add a target.
+
+`check-native.sh` installs the ordinary package on CPython 3.11 and 3.15,
+checks native selection without the extra, exercises the old extra, removes
+it and reinstalls the portable wheel. The final `--dist dist` gate compares
+each platform wheel member with its two inputs and checks pip selection on
+three supported and four unsupported target tags. A missing supported build
+blocks publication even though the universal wheel is usable.
 
 Only the publish job requests an OIDC token. It publishes the companion
-first to avoid a broken core pin. A final job checks the filenames and
+first to satisfy the exact pin, then the platform wheels, then the universal
+wheel and sdist. A final job checks the filenames and
 SHA-256 digests of both projects on PyPI against the tested artifacts and
 records a GitHub release against the existing tag. If confirmation fails,
 inspect the published files before retrying. Never overwrite a tag or reuse

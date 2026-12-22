@@ -1,11 +1,50 @@
-# Shared Metamath analysis · R20
+# Shared Metamath analysis · R26
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [R18 Rust baseline](../projects/033-native-baseline.en.md) · [R19 resident blocks](../projects/033-resident-blocks.en.md) · [R20 memory](../projects/033-memory-layout.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [R10 name visibility](../projects/033-static-visibility.en.md) · [R11 reader storage](../projects/033-static-index.en.md) · [R12 index recovery](../projects/033-index-recovery.en.md) · [R13 index retention](../projects/033-index-retention.en.md) · [R14 sparse readers](../projects/033-index-projection.en.md) · [R15 reader choice](../projects/033-reader-choice.en.md) · [R16 joint queries](../projects/033-joint-queries.en.md) · [R17 command costs](../projects/033-lint-cost.en.md) · [R18 Rust baseline](../projects/033-native-baseline.en.md) · [R19 resident blocks](../projects/033-resident-blocks.en.md) · [R20 memory](../projects/033-memory-layout.en.md) · [R21 semantics](../projects/033-semantic-kernel.en.md) · [R22 MM front end](../projects/033-mm-frontend.en.md) · [R23 unit IR](../projects/033-unit-ir.en.md) · [R24 linking](../projects/033-link-planning.en.md) · [R25 proof operations](../projects/033-proof-operations.en.md) · [R26 integration](../projects/033-kernel-integration.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.
 Storage, object identities, and the order of dictionary allocations are private.
+
+## Native selection in 0.3.1
+
+Install `proof-scaffold` normally. Supported CPython targets receive the
+extension in `skfd`. Other targets can use the same release's portable
+wheel. See the [release policy](../RELEASE.md) for the build matrix.
+
+```sh
+skfd lint --review --json --show-backend set.mm
+skfd lint --review-backend python --json set.mm
+skfd lint --review-backend native --json --review-target idi set.mm
+```
+
+The bundled default accelerates a single standalone UTF-8 `.mm` JSON
+review with default rules and optional targets. `--show-backend` explains
+the decision on stderr. Text output, active includes, multiple inputs,
+project configuration, explicit dependencies, rule selection, package
+policy and persistent cache requests stay with Python. Plain lint stays
+unchanged. `--review-backend` implies review. `auto` also admits a compatible
+separate companion. `native` requires the complete profile and reports
+`SK001` if unavailable. `python` bypasses the extension for that review.
+A native diagnostic, rejected proof, broken import or execution failure
+does not start a second analysis.
+
+```python
+from skfd.kernel import negotiate, using_kernel
+
+choice = negotiate("resident", "review")
+if choice.backend == "native":
+    session = choice.require_native().Resident()
+    status, report, timings = session.lint("set.mm", ["idi"])
+```
+
+`using_kernel("auto")` selects proof editing and call counting together
+for a local context. Create attempts inside that context. Each attempt
+and its forks retain their implementation. `using_kernel("python")`
+selects the reference operations. Legacy default proof dispatch keeps
+the closed candidate shortcut and its existing budget and hole policy.
+Session ownership and final independent verification remain unchanged.
 
 ## Native review in 0.3.0
 
@@ -40,6 +79,52 @@ parser edge. Unread old rows are outside the queryable prefix. If either
 writer overtakes its source rows, parse the block again. Borrowed strings
 end at freeze. No probe code is linked into the benchmark wheel. See the
 [measurement protocol](../benchmarks/project033/README.md#r20-resident-memory).
+
+R21 specifies [shared semantics](../references/019-semantic-kernel.en.md)
+for the v0.3.x work. Its [differential tests](../benchmarks/project033/README.md#r21-semantic-contract)
+distinguish written references from executed calls and public assertion
+frames from the full context of a local check. Unit order must be established
+before resolving compressed slots. The prototype lives under benchmarks.
+The Rust review snapshot still lacks the complete input for linking.
+
+R22 adds a [private MM reader](../benchmarks/project033/README.md#r22-mm-front-end-and-shared-input).
+Python pins authorized inputs. Rust produces ordered events with raw byte spans.
+A Linux experiment shares one read-only source image across independent workers.
+Project 030 proof checkpoints keep their own environment and proof bindings.
+A coordinator checks packet freshness, session revisions and graph changes
+before integrating edits. The public native review entry points above retain
+their single-file limits.
+
+R23 gives [ordered units](../benchmarks/project033/README.md#r23-ordered-units-and-shared-sessions)
+from the Builder and the native reader one scope and assertion algorithm.
+Immutable, versioned sections hold qualified IDs, ordered slots and links to
+local contexts. An experimental Linux reader can open private proof sessions
+on one independently verified monolith. Only the coordinator commits changes.
+An exact revision hit reuses a sealed image. An unseen revision rebuilds it.
+The public v1 hashes still use Python serialization. Relocation and compressed
+proof execution remain outside this reader.
+
+R24 makes the Python linker and browser share visibility ordering before
+contract extraction. A written compressed label can affect visibility even
+when it contributes no call. The [private Rust linker](../benchmarks/project033/README.md#r24-link-planning-and-emission)
+consumes resolved units or one native closure. It returns an immutable image
+with the emitted MM, relocated names, source sites and browser edges.
+Reverify new bytes and bind new tasks before integrating candidate edits.
+The production CLI continues to use the Python linker.
+
+R25 shares the Rust proof walker across review, linking and local replay.
+The packed Project 030 checker and the [private operations experiment](../benchmarks/project033/README.md#r25-proof-operations-and-local-replay)
+use the same integer formula evaluator. Only an explicit research context
+selects batched decoding of uncached, resolved package calls and the editable
+checker. Each worker keeps its own stack. The coordinator checks revisions,
+cycles and policy. Identical calls and review reports can accompany different
+proof verdicts. Keep independent verification bound to the actual bytes.
+
+R26 puts these operations and the R22–R24 entry points in one negotiated
+binary. The installed [three-worker replay](../benchmarks/project033/README.md#r26-installation-and-dispatch)
+loads it independently in each worker. Python owns file admission, immutable
+image transfer, revision checks and publication. The experimental MM front
+end, unit construction and linking adapters remain in the benchmark tree.
 
 ## Facts and identity
 

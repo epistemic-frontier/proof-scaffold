@@ -1,6 +1,6 @@
 # Project 033 · R16 joint name queries and local positions
 
-[中文](033-joint-queries.zh.md) · [R15](033-reader-choice.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r16-joint-queries)
+[中文](033-joint-queries.zh.md) · [R17](033-lint-cost.en.md) · [R15](033-reader-choice.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Counters](../docs/analysis.md#interpreting-static-checks) · [Replay](../benchmarks/project033/README.md#r16-joint-queries)
 
 22 December 2026. The prototype keeps `--review-cache`, eight deterministic review rules and the existing storage format. Independent verification does not use these records.
 

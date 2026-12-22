@@ -1646,3 +1646,82 @@ and narrower queries more than recovered that cost in the local trace.
 The roughly 0.40 ms difference cannot account for the seconds of
 variation in complete commands. Profile the common work separately
 before attributing a command-level regression to a specific stage.
+
+## R17 whole-command costs
+
+[Results](../../projects/033-lint-cost.en.md) · [中文](../../projects/033-lint-cost.zh.md)
+
+Use Linux, CPython 3.11+ and an installed R16 interpreter. R17 changes
+only research code, tests and documentation. Run in this directory with
+the three R11 files (`set.mm`, `before.mm`, `after.mm`) under `/data`.
+Select one permitted CPU on the host. Use a private temporary directory
+with at least 1 GiB free. The reported runs used CPU 3, CPython 3.12.16,
+a local tmpfs, warm file pages and the default collector unless specified.
+
+```sh
+export PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=7
+unset PYTHONPATH SKFD_PATH PYTHONOPTIMIZE
+taskset -c 3 "$R16" lint_cost.py /data --rounds 1 > matrix.jsonl
+taskset -c 3 "$R16" lint_cost.py /data --cases warm edit --rounds 3 --modes control clock defer > paired.jsonl
+taskset -c 3 "$R16" lint_limits.py /data set > resident-set.jsonl
+taskset -c 3 "$R16" lint_limits.py /data before > resident-before.jsonl
+taskset -c 3 "$R16" lint_limits.py /data set --walk --rounds 3 > walk.jsonl
+"$R16" lint_summary.py matrix.jsonl paired.jsonl resident-set.jsonl resident-before.jsonl walk.jsonl > summary.json
+```
+
+Each `control` starts `python -m skfd.cli lint --json` with an absolute
+entry. `static` ends there. `plain` adds `--review`. The remaining cases
+also add `--review-cache DIR --review-cache-stats`. The default plan runs
+RV001–RV007. RV008 needs a target and has separate regression tests.
+A new process and an empty review cache are independent conditions.
+For `cold` the directory is absent. For `warm` and `invalid` copy a seed
+made on `set.mm`. For `edit` copy the seed made on `before.mm` and write
+`after.mm` to the same path. Delete only `df-topgen` for `invalid`.
+Corpus and cache preparation, comparisons and statistics aggregation
+stay outside the clock. A seed has run number zero. Successive rounds
+rotate the mode order by one. Never time different modes concurrently.
+
+The parent uses temporary files for both output streams and waits through
+process exit. It records elapsed wall time, user plus system CPU and
+Linux maximum RSS. Compare the exit code and SHA-256 of all stdout with
+only the JSON string for the absolute entry replaced, using R3 for
+successful reviews, R9 for the deletion and a separate native static
+control. The counters on stderr remain separate from this comparison.
+
+The `clock` child calls the same CLI entry point and times a single
+`Analysis.metamath` call. CPU from process start to that call includes
+probe imports. The walk ends at `Plan.consume` or at the return from
+`metamath` on static-only runs and failures. Review includes plan
+execution, lazy queries, rule checks, sorting and retirement. Cleanup
+ends at return from `metamath`. Output ends after CLI return and flushing.
+Exit is the remaining process CPU, including writing the sidecar.
+`wall_marks` are monotonic timestamps within a child. Never add the nested
+rule clocks or the overlapping GC wall pauses to the exclusive CPU phases.
+
+`sample` adds a 2 ms requested ITIMER_PROF interval only during the walk.
+The nearest recognized Python frame gets one sample. A suspended generator
+does not own its caller's time. CPython can defer signal handling during C
+calls and collections. Use the sample distribution to locate work, not
+as a precise split of native calls or pause duration. `defer` uses the
+same clocks as `clock`, disables automatic cyclic GC for the CLI body and
+charges one explicit full collection after return. It runs in a disposable
+child. No collector settings escape into the parent.
+
+`lint_limits.py` invokes `main` with an explicit root, the same cache
+flags and captured JSON in one interpreter. A successful initial walk
+can retain one immutable single-file revision. Later calls include
+rechecking bytes, CLI setup, all selected rules and JSON generation.
+The `--walk` control always uses the native traversal. Each note edit
+replaces `Two applications of ~ a1i .` with `Two applications of ~ zzz .`
+at fixed file size and mtime. Compare its complete bytes to a new
+uncached CLI process. The last two resident requests exercise fallback
+and undo. Peak RSS is process-wide, including setup and fixture copies.
+The original observations started from copies of already verified cold
+seeds at the same path. These commands recreate them and log one extra
+run-zero control per history, excluded by the summary.
+
+The summary takes medians of within-run ratios. For a region occupying
+CPU fraction `p` accelerated by `k`, it uses `1/(1-p+p/k)`. The infinite
+speed case is `1/(1-p)`. All other CPU costs stay fixed. Phase medians
+taken separately need not sum to the median total. Treat repetitions
+on the same machine as descriptive measurements.

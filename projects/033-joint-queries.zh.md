@@ -1,6 +1,6 @@
 # 项目 033 · R16 多名称联合遍历与局部位置复用
 
-[English](033-joint-queries.en.md) · [R15](033-reader-choice.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r16-joint-queries)
+[English](033-joint-queries.en.md) · [R17](033-lint-cost.zh.md) · [R15](033-reader-choice.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [计数](../docs/analysis.md#interpreting-static-checks) · [复验](../benchmarks/project033/README.md#r16-joint-queries)
 
 2026 年 12 月 22 日。沿用 `--review-cache`、八条确定性审查规则和既有缓存格式。独立验证器不读这些记录。
 

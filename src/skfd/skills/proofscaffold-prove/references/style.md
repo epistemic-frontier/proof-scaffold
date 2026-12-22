@@ -28,6 +28,10 @@ files receive the usual static checks only.
 | `RV002` | A description has an unpaired backtick. A doubled backtick counts as a literal. |
 | `RV003` | A trailing `~` lacks a target or an explicit `~ name` or `~name` has no matching `$a` or `$p`. Forward links and native direct imports count. The check takes label tokens only and skips math, `~~`, URLs and the [reserved mm page prefix](https://github.com/metamath/metamath-exe/blob/580b4bd5ae6f2a0d746398b0033cddccba1b418b/src/mmwtex.c#L2547-L2575). |
 | `RV004` | An earlier `$p` has the same conclusion tokens, ordered mandatory `$f` and `$e` formulas and mandatory `$d` pairs. Hypothesis labels and proof bodies may differ. Variable names must match. |
+| `RV005` | A theorem has the literal form `\|- ( P -> ( ( A /\ B ) -> C ) )`, an essential premise `\|- ( P -> ... )` and exactly one local caller. Inspect that caller before deciding whether separate `$e` inputs are useful. |
+| `RV006` | A proof uses a `$p` or `$a` label from another marked mathbox. Each caller and label pair appears once. |
+| `RV007` | A `$a`, `$e` or `$p` formula contains a constant declared by `$c` in another marked mathbox. The related site identifies that constant. |
+| `RV008` | A local assertion lies outside the union of the selected proof closures. This observation requires an explicit `--review-target`. |
 
 The `review` array has one report per successful Metamath entry. Each report
 counts local `theorems` and lists `axiomatic_statements` with their locations.
@@ -39,11 +43,45 @@ Each finding includes `path`, `line`, `label`, `code` and `message`. The
 `related` location on RV004 is the first match in direct import order, then
 local source order. `imports` records selected payload digests.
 `compared_imports` lists only self-contained native providers. Other native
-imports supply assertion names for RV003. Python providers leave their exports
-unknown, so `skipped` records both RV003 and RV004 with reasons. Text output
+imports supply assertion names for RV003 and marked box declarations for
+RV006 and RV007. Check `skipped` for unavailable evidence, including Python
+providers, unknown ambient frames or undecodable proof slots. Text output
 shows up to five examples per group.
 
-A second proof can intentionally avoid a dependency. Inspect both proofs before
+### Inspect proof dependencies
+
+For a contribution with two local goals, replace `first` and `second` below
+with their `$p` labels. A target implies `--review`.
+
+```sh
+skfd lint --review-target first --review-target second extension.mm --require setmm --json
+```
+
+Each entry is independent. `usage.targets` counts local `$p` and `$a` statements
+reachable from each root, including the root itself. `additional` counts
+assertions absent from all earlier roots' closures in argument order. Imports
+stop the traversal. `usage.callers[label]` maps each direct local calling
+proof to its number of explicit invocations. A saved compressed result counts
+at its construction. Recalls, unused header slots, comment links and syntax
+implied by a formula add no proof edges. If any selected label is missing or
+is not a local `$p`, the entry skips RV008 and returns no partial usage graph.
+
+A zero-caller theorem may be a public result. A single-caller lemma may still
+be the clearest interface. RV005 only matches a parenthesized token pattern
+and points to the caller. Check whether it needs the implication itself.
+Reviewers decide the mathematical role, reusability and placement of each
+assertion. Counts depend on the chosen goals and input boundary.
+
+RV006 and RV007 require two different explicit `Mathbox for NAME` headings
+between matching `#*#*` separators in leading comments, as used in set.mm.
+An explicit `(End of NAME's mathbox.)` ends the section. Unmarked sources
+and ambiguous imports cannot establish a crossing. A grammar rule may use
+only pre-existing constants, so a clean report cannot establish syntax
+independence. Check the grammar in isolation before promoting a definition.
+
+A second proof can intentionally avoid a dependency. RV004 points out
+when its earlier match belongs to a different marked mathbox. Only an actual
+invocation triggers RV006. Inspect both proofs before
 deciding whether to share a lemma. Reviewers judge terminology, the accuracy of
 the prose, generality and maintenance commitments. Keep `skfd verify`, upstream
 `VERIFY MARKUP` and the project's `$j` checks in the workflow.

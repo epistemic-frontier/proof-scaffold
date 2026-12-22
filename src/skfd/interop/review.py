@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from itertools import combinations
 from pathlib import Path
@@ -10,24 +11,11 @@ from pathlib import Path
 from skfd.proof.slice import Contract, Hypothesis
 
 from .mm import Comment
+from .review_proofs import Boxes, Finding, ProofUses, Site, Usage
 from .store import Manifest
 
 _LABEL = re.compile(r"[A-Za-z0-9_.-]+")
 _HEADERS = ("####", "#*#*", "=-=-", "-.-.")
-
-
-@dataclass(frozen=True)
-class Site:
-    path: str
-    line: int
-    label: str
-
-
-@dataclass(frozen=True)
-class Finding(Site):
-    code: str
-    message: str
-    related: Site | None = None
 
 
 @dataclass
@@ -39,6 +27,7 @@ class Report:
     theorems: int = 0
     axiomatic_statements: list[Site] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
+    usage: Usage | None = None
 
 
 @dataclass
@@ -51,7 +40,7 @@ class Frames:
     """Index the first $p with each literal mandatory frame. No proof execution."""
 
     def __init__(self) -> None:
-        self.scopes = [_Scope()]
+        self.scopes: list[_Scope] = [_Scope()]
         self.first: dict[Contract, Site] = {}
 
     def observe(
@@ -96,7 +85,9 @@ class Provider:
 
     def __init__(self, manifest: Manifest) -> None:
         self.manifest = manifest
+        self.boxes = Boxes()
         self.assertions: set[str] = set()
+        self.constants: set[str] = set()
         self.index = (
             Frames()
             if manifest.language == "mm" and not manifest.dependencies
@@ -108,6 +99,10 @@ class Provider:
     ) -> None:
         if op in ("$a", "$p"):
             self.assertions.add(label)
+        elif op == "$c":
+            self.constants.update(body)
+        if self.boxes.owner:
+            self.boxes.declare(Site(str(path), line, label), op, body)
         if self.index:
             self.index.observe(path, line, label, op, body)
 
@@ -115,7 +110,9 @@ class Provider:
 class Review:
     """One entry and its include closure. Imported comments never generate findings."""
 
-    def __init__(self, entry: Path, providers: dict[str, Provider]) -> None:
+    def __init__(
+        self, entry: Path, providers: dict[str, Provider], targets: tuple[str, ...] = ()
+    ) -> None:
         self.report = Report(
             str(entry), {k: p.manifest.sha256 for k, p in providers.items()}, []
         )
@@ -123,13 +120,31 @@ class Review:
         self.assertions: set[str] = set()
         self.indexes: list[Frames] = []
         self.local = Frames()
+        self.uses = ProofUses(targets)
         if any(p.manifest.language == "py" for p in providers.values()):
-            self.report.skipped = dict.fromkeys(
-                ("RV003", "RV004"), "Python exports unknown"
-            )
+            self.report.skipped["RV003"] = "Python exports unknown"
+            self.report.skipped["RV004"] = "Python exports unknown"
+        if any(p.manifest.foundation and not p.index for p in providers.values()):
+            self.report.skipped.setdefault("RV004", "Foundation has its own imports")
+        if "RV004" in self.report.skipped:
+            for code in ("RV005", "RV006", "RV007", "RV008"):
+                if targets or code != "RV008":
+                    self.report.skipped[code] = self.report.skipped["RV004"]
+            for provider in providers.values():
+                self.assertions.update(provider.assertions)
             return
+        # Ambiguous imports cannot establish ownership for a bare name.
+        exports = Counter(label for p in providers.values() for label in p.assertions)
+        constants = Counter(k for p in providers.values() for k in p.constants)
         for name, provider in providers.items():
             self.assertions.update(provider.assertions)
+            for label, origin in provider.boxes.labels.items():
+                self.uses.boxes.labels[f"{name}::{label}"] = origin
+                if exports[label] == 1:
+                    self.uses.boxes.labels[label] = origin
+            for token, origin in provider.boxes.constants.items():
+                if constants[token] == 1:
+                    self.uses.boxes.constants[token] = origin
             if provider.index:
                 self.indexes.append(provider.index)
                 self.report.compared_imports.append(name)
@@ -137,11 +152,6 @@ class Review:
                     self.local.scopes[0].hypotheses.extend(
                         h for h in provider.index.scopes[0].hypotheses if h.kind == "$f"
                     )
-            elif provider.manifest.foundation:
-                # Its ambient typing hypotheses depend on a further environment.
-                self.report.skipped["RV004"] = "Foundation has its own imports"
-        if self.report.skipped:
-            self.report.compared_imports.clear()
 
     def describe(
         self, path: Path, line: int, label: str, op: str, words: Comment
@@ -192,17 +202,33 @@ class Review:
         if "RV004" in self.report.skipped:
             return
         key = self.local.observe(path, line, label, op, body)
+        self.uses.observe(
+            Site(str(path), line, label), op, body, key, self.report.findings
+        )
         if key is not None:
             for index in [*self.indexes, self.local]:
                 earlier = index.first.get(key)
                 if earlier is not None and earlier.label != label:
+                    message = f"Same literal theorem frame as {earlier.label}"
+                    boxes = self.uses.boxes
+                    origin = boxes.labels.get(earlier.label)
+                    if (
+                        boxes.owner
+                        and origin
+                        and origin.site == earlier
+                        and origin.owner != boxes.owner
+                    ):
+                        message += (
+                            f" in {origin.owner}'s mathbox. Reusing it here "
+                            "would cross a mathbox boundary."
+                        )
                     self.report.findings.append(
                         Finding(
                             str(path),
                             line,
                             label,
                             "RV004",
-                            f"Same literal theorem frame as {earlier.label}",
+                            message,
                             earlier,
                         )
                     )
@@ -221,5 +247,9 @@ class Review:
                         f"Unresolved description reference ~ {target}",
                     )
                 )
+        if "RV004" not in self.report.skipped:
+            self.report.usage = self.uses.finish(
+                self.report.findings, self.report.skipped
+            )
         self.report.findings.sort(key=lambda f: (f.path, f.line, f.label, f.code))
         return self.report

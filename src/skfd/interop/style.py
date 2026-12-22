@@ -34,6 +34,7 @@ class Analysis:
     exports: dict[Path, set[str]] = field(default_factory=dict)
 
     review: bool = False
+    review_targets: tuple[str, ...] = ()
     reports: list[Report] = field(default_factory=list)
     providers: dict[str, Provider] = field(default_factory=dict)
 
@@ -55,7 +56,9 @@ class Analysis:
             depth = 0
             provider = Provider(m) if self.review else None
             for src, line, label, op, body in iter_statements(
-                base / m.entry, IncludeGraph(base)
+                base / m.entry,
+                IncludeGraph(base),
+                on_comment=provider.boxes.comment if provider else None,
             ):
                 if provider:
                     provider.observe(src, line, label, op, body)
@@ -89,7 +92,9 @@ class Analysis:
         review = None
         before = len(self.issues)
         if lint and self.review:
-            review = Review(path, {k: self.providers[k] for k in imports})
+            review = Review(
+                path, {k: self.providers[k] for k in imports}, self.review_targets
+            )
         declared: set[str] = set()
         active: set[str] = set()
         scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
@@ -100,7 +105,10 @@ class Analysis:
 
         try:
             for current, number, label, op, body in iter_statements(
-                path, graph, describe=review.describe if review else None
+                path,
+                graph,
+                describe=review.describe if review else None,
+                on_comment=review.uses.boxes.comment if review else None,
             ):
                 if review:
                     review.observe(current, number, label, op, body)

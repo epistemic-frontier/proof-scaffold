@@ -44,6 +44,7 @@ def has_includes(data: bytes) -> bool:
 
 Comment = list[tuple[int, str]]
 DescriptionHandler = Callable[[Path, int, str, str, Comment], None]
+CommentHandler = Callable[[Comment], None]
 
 
 class _Tokens(toks):
@@ -58,12 +59,15 @@ class _DescriptionTokens(_Tokens):
     """Retain only the last comment before a statement, using the same lexer."""
 
     _recording = False
+    on_comment: CommentHandler | None = None
 
     def _skip_comment(self) -> None:
         self.leading = []
         self._recording = True
         super()._skip_comment()
         self._recording = False
+        if self.on_comment:
+            self.on_comment(self.leading)
 
     def read(self) -> str | None:
         word = super().read()
@@ -106,7 +110,11 @@ class IncludeGraph:
 
 
 def iter_statements(
-    path: Path, graph: IncludeGraph, *, describe: DescriptionHandler | None = None
+    path: Path,
+    graph: IncludeGraph,
+    *,
+    describe: DescriptionHandler | None = None,
+    on_comment: CommentHandler | None = None,
 ) -> Iterator[tuple[Path, int, str, str, list[str]]]:
     if path in graph.active:
         chain = " -> ".join(graph.relative(p) for p in [*graph.active, path])
@@ -116,10 +124,16 @@ def iter_statements(
     graph.seen.add(path)
     graph.active.append(path)
     with path.open(encoding="utf-8") as stream:
-        tokens = _DescriptionTokens(stream) if describe else _Tokens(stream)
+        tokens = (
+            _DescriptionTokens(stream) if describe or on_comment else _Tokens(stream)
+        )
         while True:
             tokens.leading = None
+            if isinstance(tokens, _DescriptionTokens):
+                tokens.on_comment = on_comment
             word = tokens.readc()
+            if isinstance(tokens, _DescriptionTokens):
+                tokens.on_comment = None  # Never change sections inside a statement.
             if word is None:
                 break
             leading = tokens.leading
@@ -129,7 +143,10 @@ def iter_statements(
                 if not filename or "$" in filename or tokens.readc() != "$]":
                     raise ValueError(f"{path}:{line}: invalid inclusion")
                 yield from iter_statements(
-                    graph.resolve(path, filename, line), graph, describe=describe
+                    graph.resolve(path, filename, line),
+                    graph,
+                    describe=describe,
+                    on_comment=on_comment,
                 )
                 continue
             if word in ("${", "$}"):

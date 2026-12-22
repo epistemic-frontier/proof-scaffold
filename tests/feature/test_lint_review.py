@@ -156,7 +156,11 @@ def test_no_execution_or_speculative_python_links(
     cmd = ["lint", "--review", "x.mm", "--require", "builder"]
     assert main([*cmd, "--json"]) == 0
     report = json.loads(capsys.readouterr().out)["review"][0]
-    assert list(report["skipped"]) == ["RV003", "RV004"]
+    assert list(report["skipped"]) == ["RV003", "RV004", "RV005", "RV006", "RV007"]
+    assert main([*cmd, "--review-target", "x", "--json"]) == 0
+    unavailable = json.loads(capsys.readouterr().out)["review"][0]
+    assert unavailable["usage"] is None
+    assert unavailable["skipped"]["RV008"] == "Python exports unknown"
     assert [f["code"] for f in report["findings"]] == ["RV002"]
     assert main(cmd) == 0
     assert "Skipped" in capsys.readouterr().out
@@ -240,3 +244,218 @@ def test_clean_review_does_not_verify_a_proof(
     assert main(["lint", "--review", "--json", "bad-proof.mm"]) == 0
     assert json.loads(capsys.readouterr().out)["review"][0]["findings"] == []
     assert main(["verify", "bad-proof.mm", "--level", "1"]) != 0
+
+
+_GRAPH = """$c T $. $v x $. fx $f T x $.
+seed $a T x $. stray $a T x $.
+${ one $e T x $. two $e T x $. join $a T x $. $}
+start $p T x $= ( seed stray join ) AABZED $.
+left $p T x $= fx fx start fx start join $.
+right $p T x $= ( start ) AB $.
+${ h $e T x $. extra $p T x $= ( stray seed ) AD $. $}
+leaf $p T x $= fx stray $.
+"""
+
+
+def test_closures_count_calls_not_header_entries_or_saved_results(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = Path("graph.mm")
+    path.write_text(_GRAPH)
+    assert main(["verify", str(path), "--level", "1"]) == 0
+    capsys.readouterr()
+    assert main(["lint", "--review", "--json", str(path)]) == 0
+    plain = json.loads(capsys.readouterr().out)["review"][0]
+    assert plain["usage"] is None
+    assert not any(f["code"] == "RV008" for f in plain["findings"])
+    cmd = ["lint", "graph.mm", "--review-target", "left", "--review-target", "right"]
+    assert main([*cmd, "--review-target", "left", "--json"]) == 0
+    raw = capsys.readouterr().out
+    assert main([*cmd, "--json"]) == 0
+    assert capsys.readouterr().out == raw
+    report = json.loads(raw)["review"][0]
+    assert report["usage"]["targets"] == [
+        {"label": "left", "theorems": 2, "axiomatic_statements": 2, "additional": 4},
+        {"label": "right", "theorems": 2, "axiomatic_statements": 2, "additional": 1},
+    ]
+    assert report["usage"]["callers"] == {
+        "seed": {"start": 1, "extra": 1},
+        "stray": {"leaf": 1},
+        "join": {"start": 1, "left": 1},
+        "start": {"left": 2, "right": 1},
+        "left": {},
+        "right": {},
+        "leaf": {},
+        "extra": {},
+    }
+    outside = [f for f in report["findings"] if f["code"] == "RV008"]
+    assert [f["label"] for f in outside] == ["stray", "extra", "leaf"]
+    assert outside[0]["related"]["label"] == "leaf"
+    assert main(cmd) == 0
+    assert "reach 5 of 8" in capsys.readouterr().out
+    assert main([*cmd, "--review-target", "leaf", "--json"]) == 0
+    more = json.loads(capsys.readouterr().out)["review"][0]
+    assert [f["label"] for f in more["findings"] if f["code"] == "RV008"] == ["extra"]
+    assert path.read_text() == _GRAPH
+
+
+@pytest.mark.parametrize("label", ["absent", "seed", "fx"])
+def test_bad_target_never_reports_a_partial_complement(
+    capsys: pytest.CaptureFixture[str], label: str
+) -> None:
+    Path("x.mm").write_text(_GRAPH)
+    assert (
+        main(
+            [
+                "lint",
+                "--review-target",
+                "left",
+                "--review-target",
+                label,
+                "x.mm",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)["review"][0]
+    assert label in report["skipped"]["RV008"] and report["usage"] is None
+    assert not any(f["code"] == "RV008" for f in report["findings"])
+
+
+def test_out_of_range_reference_preserves_ordinary_lint_result(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Path("x.mm").write_text("$c T $. a $a T $. b $p T $= ( a ) B $.")
+    assert main(["lint", "--json", "x.mm"]) == 0
+    baseline = json.loads(capsys.readouterr().out)
+    assert main(["lint", "--review-target", "b", "--json", "x.mm"]) == 0
+    actual = json.loads(capsys.readouterr().out)
+    (report,) = actual.pop("review")
+    assert actual == baseline
+    assert set(report["skipped"]) == {"RV005", "RV006", "RV008"}
+    assert report["usage"] is None
+    assert "unknown compressed proof reference" in report["skipped"]["RV008"]
+
+
+_GROUPED = r"""$c |- ( ) -> /\ P A B C D $.
+prem $a |- ( P -> A ) $.
+${ h $e |- ( P -> A ) $.
+  law $a |- ( P -> ( ( A /\ B ) -> ( C -> D ) ) ) $.
+  step $p |- ( P -> ( ( A /\ B ) -> ( C -> D ) ) ) $= h law $.
+$}
+${ j $e |- ( P -> ( ( A /\ B ) -> ( C -> D ) ) ) $.
+   k $e |- ( P -> ( ( A /\ B ) -> ( C -> D ) ) ) $.
+   pair $a |- D $.
+$}
+result $p |- D $= ( prem step pair ) ABABC $.
+unrelated $p |- ( P -> A ) $= ( prem step ) A $.
+"""
+
+
+def test_grouped_helper_asks_only_with_one_actual_caller(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = Path("x.mm")
+    path.write_text(_GROUPED)
+    assert main(["verify", str(path), "--level", "1"]) == 0
+    capsys.readouterr()
+    cmd = ["lint", "--review", "--json", "x.mm"]
+    assert main(cmd) == 0
+    report = json.loads(capsys.readouterr().out)["review"][0]
+    (notice,) = (f for f in report["findings"] if f["code"] == "RV005")
+    assert notice["label"] == "step" and notice["related"]["label"] == "result"
+    assert "2 calls" in notice["message"] and "$e" in notice["message"]
+    for source in (
+        _GROUPED + "other $p |- D $= prem step prem step pair $.",
+        _GROUPED.split("result $p")[0],
+        _GROUPED.replace("P -> A", "D -> A"),
+        _GROUPED.replace(r"( A /\ B ) -> ( C -> D )", r"A -> ( ( B /\ C ) -> D )"),
+        _GROUPED.replace(r"( ( A /\ B ) -> ( C -> D ) )", "D")
+        .replace("prem $a", "pb $a |- ( P -> B ) $. pc $a |- ( P -> C ) $. prem $a")
+        .replace("h $e", "s $e |- ( P -> B ) $. t $e |- ( P -> C ) $. h $e")
+        .replace("h law", "s t h law")
+        .replace("prem step pair ) ABABC", "pb pc prem step pair ) ABCDABCDE"),
+    ):
+        path.write_text(source)
+        assert main(["verify", str(path), "--level", "1"]) == 0
+        capsys.readouterr()
+        assert main(cmd) == 0
+        negative = json.loads(capsys.readouterr().out)["review"][0]
+        assert not negative["skipped"]
+        assert not any(f["code"] == "RV005" for f in negative["findings"])
+
+
+def test_box_evidence_for_labels_and_literal_constants(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Path("main.mm").write_text(
+        "$c T $. $( #*#* Mathbox for Ada One #*#* $) $[ first.mm $]\n"
+        "$( #*#* Mathbox for Bob Two #*#* $) $( Documentation. $) $[ second.mm $]\n"
+        "$( (End of Bob Two's mathbox.) $) unmarked $p T $= ax $.\n"
+    )
+    Path("first.mm").write_text(
+        "$c K $. ax $a T $. unused $a T $. local $p T $= ax $.\n"
+    )
+    Path("second.mm").write_text(
+        "$( ~ unused . $) use $p T $= ( ax unused ) A $.\n"
+        "other $a T K $.\n${ h $e T K $.\ncopy $p T K $= h $. $}\n"
+        "again $p T $= $( #*#* Mathbox for Ada One #*#* $) local $.\n"
+        "$( Mathbox for Ada One $) same $p T $= use $.\n"
+    )
+    assert main(["verify", "main.mm", "--level", "1"]) == 0
+    capsys.readouterr()
+    assert main(["lint", "--review", "--json", "main.mm"]) == 0
+    report = json.loads(capsys.readouterr().out)["review"][0]
+    matches = {
+        f["label"]: f["message"] for f in report["findings"] if f["code"] == "RV004"
+    }
+    assert "Ada One's mathbox" in matches["same"] and "would cross" in matches["same"]
+    assert "would cross" not in matches["unmarked"]
+    cases = [f for f in report["findings"] if f["code"] in ("RV006", "RV007")]
+    assert [(f["label"], f["code"], f["related"]["label"]) for f in cases] == [
+        ("use", "RV006", "ax"),
+        ("other", "RV007", "K"),
+        ("h", "RV007", "K"),
+        ("copy", "RV007", "K"),
+        ("again", "RV006", "local"),
+    ]
+    for f in cases:
+        assert f["path"].endswith("second.mm")
+        assert f["related"]["path"].endswith("first.mm")
+        assert "Ada One" in f["message"] and "Bob Two" in f["message"]
+
+
+def test_box_foundation_qualified_names_and_local_graph(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    Path("f.mm").write_text(
+        "$c T $. $v x $. fx $f T x $.\n"
+        "$( #*#* Mathbox for Ada #*#* $) $c K $. seed $a T x $. other $a T x $.\n"
+    )
+    assert main(["install", "f.mm", "--foundation"]) == 0
+    capsys.readouterr()
+    Path("g.mm").write_text(
+        "$( #*#* Mathbox for Ada #*#* $) same $p T x $= fx seed $.\n"
+        "$( #*#* Mathbox for Bob #*#* $) $( A. $) local $a T K $.\n"
+        "diff $p T x $= ( other f::seed ) AC $.\n"
+        "goal $p T x $= fx diff $.\n"
+    )
+    assert (
+        main(["lint", "g.mm", "--require", "f", "--review-target", "goal", "--json"])
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)["review"][0]
+    pairs = [
+        (f["label"], f["related"]["label"])
+        for f in report["findings"]
+        if f["code"] in ("RV006", "RV007")
+    ]
+    assert pairs == [("local", "K"), ("diff", "seed")]
+    assert report["usage"]["callers"] == {
+        "same": {},
+        "local": {},
+        "diff": {"goal": 1},
+        "goal": {},
+    }
+    assert report["usage"]["targets"][0]["additional"] == 2

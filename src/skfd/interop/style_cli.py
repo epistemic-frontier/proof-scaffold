@@ -11,7 +11,8 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .project import read_project
-from .review import Finding, Report
+from .review import Report
+from .review_proofs import Finding
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -105,6 +106,25 @@ def _print_review(report: Report) -> None:
     )
     for code, reason in report.skipped.items():
         print(f"  Skipped {code} ({reason})")
+    if report.usage:
+        for t in report.usage.targets:
+            print(
+                f"  {t.label} local proof closure: {t.theorems} $p, "
+                f"{t.axiomatic_statements} $a, {t.additional} additional assertions"
+            )
+        used = sum(t.additional for t in report.usage.targets)
+        roots = {t.label for t in report.usage.targets}
+        uncalled = sum(
+            name not in roots and not callers
+            for name, callers in report.usage.callers.items()
+        )
+        print(
+            f"  Selected proofs reach {used} of {len(report.usage.callers)} local assertions."
+        )
+        if len(report.usage.callers) > used:
+            print(
+                f"  Outside these proofs, {uncalled} assertions have no local caller."
+            )
     if report.imports and "RV004" not in report.skipped:
         print(
             "  RV004 compares local proofs and these imports: "
@@ -129,8 +149,11 @@ def _print_review(report: Report) -> None:
 
 
 def _run(args: argparse.Namespace) -> int:
+    targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
     a = Analysis(
-        (args.root or Path.cwd()).resolve(), review=args.cmd == "lint" and args.review
+        (args.root or Path.cwd()).resolve(),
+        review=args.cmd == "lint" and (args.review or bool(targets)),
+        review_targets=targets,
     )
     for target in args.sources or ["."]:
         try:
@@ -223,7 +246,14 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
     lint.add_argument(
         "--review",
         action="store_true",
-        help="Report Metamath descriptions, links, matching theorem frames and $a sites (advisory only)",
+        help="Review Metamath descriptions, frames, proof interfaces and mathbox references (advisory only)",
+    )
+    lint.add_argument(
+        "--review-target",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help="Include local proof closure and caller evidence for a local $p (repeatable, implies --review)",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

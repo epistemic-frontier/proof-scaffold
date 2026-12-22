@@ -41,3 +41,71 @@ multiplicity. Linked labels alone cannot reconstruct source comments. No
 builder execution, knowledge database build, or proof verification is required
 for the source path. The existing linker, verifier and knowledge index provide
 independent comparisons for the shared semantics.
+
+
+## Use a snapshot and develop a rule
+
+```python
+from pathlib import Path
+from skfd.analysis import Fact, Queries, analyze
+from skfd.lint import Context, Plan, Rule, plan
+
+selection = plan(select=["RV002", "RV006"], targets=["result"])
+q: Queries = analyze(Path("main.mm"), requested=selection.requires)
+report = selection.run(q)
+if Fact.CALLS not in q.unavailable:
+    print(q.direct_calls("result"), q.closure("result"))
+print(report.to_dict())
+
+def check(ctx: Context) -> None:
+    for d in ctx.theorems():
+        if ctx.facts.direct_calls(d.site.label).get("old"):
+            ctx.emit(d.site, "Check this call to old")
+
+local = Plan((Rule("LOCAL01", "local-check", (Fact.CALLS,), check),))
+print(local.run(q).findings)
+```
+
+This example assumes a self-contained entry with a theorem named `result`.
+Supply `root`, `imports` and `pins` explicitly for installed direct providers.
+`analyze` accepts source input. Use the project-aware CLI for static diagnostics.
+A client planning several runs can request the union of their fact sets.
+`Plan.run` never reads a path or repeats a parse. Monolithic or included source
+is scanned once for static checks and collection. Each direct provider summary
+is built at most once per CLI invocation. The reverse graph is lazy. Proof bodies
+and verifier stacks are discarded. No persistent cache is involved.
+
+A built-in contributes a stable ID, a mnemonic, the facts it needs and a
+trusted callable to `skfd.lint.rules.RULES`. Run it via `--review-rule ID`.
+Test a positive, a near miss, an unavailable fact and a stable source location.
+When possible, compare the underlying fact to the linker or the verified index.
+A new check needs no parser hook. Promote a derived relation into the shared
+layer when it has a domain meaning and can serve another consumer.
+
+| Check | Required facts before dependency expansion |
+| --- | --- |
+| RV001, RV002 | Descriptions |
+| RV003 | Descriptions and known names |
+| RV004 | Earlier literal matches and owners |
+| RV005 | Frames and direct calls |
+| RV006 | Direct calls and owners |
+| RV007 | Owners and the always-present declaration formulas |
+| RV008 | Direct calls plus explicit goal labels |
+
+`CALLS` implies `NAMES` and `FRAMES`. `MATCHES` implies `FRAMES`.
+`REFERENCES` can be queried even when slot decoding fails. Descriptions
+apply to assertions, contracts to assertions, and proof queries to theorems.
+An unavailable capability causes the affected rules to be recorded in
+`skipped`. Review observations do not set exit status.
+
+## Evolution
+
+An independent implementation can supply `Queries` and run the same `Plan`
+against the same fixtures. Cross-language exchange still needs a versioned
+schema, stable entry identity including the resolution environment, ordered
+streams and explicit missing capabilities. Python object layout and CLI report
+JSON are private implementation choices for that purpose. The CLI JSON is a
+diagnostic format. It omits most facts needed to evaluate new rules.
+
+See [inherited rules](package-lint.md) for the smaller, data-only surface
+available to dependency authors.

@@ -22,6 +22,19 @@ Ordinary lint errors still determine `ok` and the exit code. Each entry with
 static errors is omitted from the review, so check `diagnostics` first. Python
 files receive the usual static checks only.
 
+Use `skfd lint --review-rule RV002 .` for one built-in or repeat the flag for
+a selection. Selecting built-ins omits dependency advisories. RV008 requires
+at least one `--review-target`. Any target also requests RV008.
+
+Full review automatically inherits version 1 `skfd-lint.toml` declarations from
+installed native dependencies. Inspect `inherited` and `skipped` before treating
+an empty result as evidence. `avoid-call` concerns a direct invocation of the
+publisher's assertion. `proof-encoding` requests compressed or uncompressed
+local proofs. Opposite requests suspend that group only. Use
+`--ignore-inherited publisher::id` or `ignore-inherited = ["publisher::id"]`
+under `[tool.skfd.lint]` in the consuming project to exclude one rule.
+Do not load dependency code for review.
+
 | Code | Observation |
 | --- | --- |
 | `RV001` | The last comment immediately before a `$a` or `$p` label in the same file is absent, empty, a `$j` or `$t` directive, or a section heading. |

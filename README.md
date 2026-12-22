@@ -28,6 +28,11 @@ Only ordinary lint errors affect the exit code. The
 [review guide](src/skfd/skills/proofscaffold-prove/references/style.md#review-a-metamath-contribution)
 explains the evidence, its scope and where human judgment is needed.
 
+Select a built-in with `skfd lint --review-rule RV002 .`. Use the
+[shared analysis API](docs/analysis.md) to query the same facts from Python.
+Full review also reads [declarative package rules](docs/package-lint.md) from
+installed native dependencies. It records disagreements for the consumer.
+
 ## Changes in 0.2.1
 
 - Run `skfd proof-cost optimize` or call `proof_optimize` over stdio to search verified ordinary proofs without proposing rules or lemmas. Both use the same bounded search for typed witnesses, matching formulas, ordered premise proofs and shared helpers. The [worked example](src/skfd/skills/proofscaffold-prove/references/optimize.md) includes both calls.

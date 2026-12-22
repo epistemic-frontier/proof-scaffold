@@ -287,7 +287,7 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         "--review-cache",
         type=Path,
         metavar="DIR",
-        help="Cache statement blocks, descriptions, name lookups, frames, calls, slot counts and direct imports in a private directory (implies --review)",
+        help="Cache statement blocks, static checks, descriptions, name lookups, frames, calls, slot counts and direct imports in a private directory (implies --review)",
     )
     lint.add_argument(
         "--review-cache-stats",

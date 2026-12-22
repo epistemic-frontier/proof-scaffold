@@ -533,3 +533,93 @@ and 16.363 s on R8, a single comparison. These samples do not establish
 a general speedup. One separate pair of warm CPU profiles attributed
 578 of 3,530 and 196 of 3,038 samples to descriptions and the three
 associated rules. The static checker alone accounted for 676 R8 samples.
+
+## R9 static checks
+
+See the [entry conditions](../../projects/033-static-checks.en.md).
+Use a Python interpreter with the R8 wheel at `$R8` and R9 as the current
+interpreter. Use the three unmodified inputs pinned above.
+
+```sh
+uv run --frozen python -m pytest -q --no-cov tests/feature/test_analysis_static.py
+uv run --frozen python benchmarks/project033/static_probe.py /data/set.mm \
+  --r8-python "$R8"
+uv run --frozen python benchmarks/project033/static_probe.py /data/before.mm \
+  --after /data/after.mm --r8-python "$R8"
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r8-python "$R8" --unused-root --warm-pairs 5
+uv run --frozen python benchmarks/project033/replay.py /data/set.mm \
+  --r8-python "$R8" --descriptions --warm-pairs 3
+uv run --frozen python benchmarks/project033/replay.py /data/before.mm \
+  --after /data/after.mm --r8-python "$R8"
+uv run --frozen python benchmarks/project033/repeat_edit.py "$R8" 5 /data
+```
+
+The CPython probe wraps the original compressed encoding check on both
+versions and the explicit-name collection on R9. Observe the labels
+directly from the checking loop, then reconcile them with the counters.
+`live_name_checks` counts proofs entering the reference loop, including
+proofs with fresh syntax. Whole-block set checks still run. Compare exit
+status and stdout bytes at one path against uncached R8. Keep timing
+separate from instrumentation. The default timings also enforce the R3
+normalized stdout digests. `repeat_edit.py` builds an independent cache
+per version on `before.mm`, copies that cache before every measurement
+and times the CLI on `after.mm`. Alternate the order and exclude the copy.
+
+### Experimental results on 22 December 2026
+
+The R8 wheel is identified above. Two local builds of `0.2.1+review.9`
+were measured. The release version is unchanged.
+
+| Stage | Wheel SHA-256 |
+| --- | --- |
+| Block only | `fb0f47f043b983479422759a7bebf5986badb9ab01b02c4b3eae327cd6640240` |
+| Block and individual syntax | `733d91f74aa8bdee02e99fb4ae08db42875c13351b63e222644950f19c46ce6a` |
+
+The original database has 943 blocks and 204,749 non-scope bodies,
+including 48,618 compressed proofs. The warm run reused all of them.
+Editing the description of `idi` changed one lexical block and scanned one
+text. All 943 static records still applied. The only new finding was RV003
+on `idi`. Removing `df-topgen` 103,597 lines before `tgval` caused one
+failed guard. The first design invoked the encoding checker 270 times.
+The second invoked it zero times, rechecking references in 270 proofs.
+Both returned only MM005 at line 315605 with no review and status 1.
+Restoring the label at EOF and inserting two leading lines moved the
+error to 315607. Restoring the original bytes recovered the original 975
+findings. The unused root float required 40 individual name checks and
+zero encoding checks or frame builds.
+
+On #5436 the block-only design repeated 925 of 47,673 encoding checks.
+With the second level, only `f1resrcmplf1dlem`, `f1resrcmplf1d`,
+`f1resfz0f1d` and `pthhashvtx` reached the encoding checker. Another 921
+proofs needed individual name checks. Two texts, two frames, four outgoing
+rows and ten reverse pages were rebuilt. Both versions returned 934 then
+933 findings. On the four external workloads all 12 outputs matched R3.
+The 256-file workload reused 1,600 static proofs and checked 702 afresh.
+
+Linux, CPython 3.12.16, seed 7, shared CPUs, retained filesystem cache,
+fresh processes and separate databases. Other checks ran concurrently.
+
+| Trial | R8 wall seconds | R9 wall seconds |
+| --- | --- | --- |
+| Default cold | 40.578 | 42.068 |
+| Default warm | 15.297 / 14.874 / 17.250 / 16.203 / 13.897 | 13.438 / 15.051 / 15.923 / 12.231 / 12.862 |
+| Unused root float | 13.883 | 14.617 |
+| RV001–RV003 cold | 13.914 | 16.683 |
+| RV001–RV003 warm | 7.192 / 7.321 / 7.228 | 6.259 / 5.608 / 6.093 |
+| #5436 after one warm pair | 14.432 | 14.320 |
+
+The default warm median fell 12.2% from 15.297 to 13.438 seconds.
+Median peak RSS rose from 253.2 to 254.9 MiB. Initial cache size rose
+from 75,051,008 to 79,007,744 bytes. Uncached R9 took 24.198 seconds.
+For the three description rules the warm median fell from 7.228 to 6.093
+seconds. In a separate pair of CPU profiles the static category went
+from 706 of 3,001 samples to 291 of 2,250, including 121 in reuse.
+Sampling shares do not measure absolute phase time.
+
+Restoring the pre-edit cache for each #5436 trial produced 14.281 / 12.696 /
+11.785 / 12.308 / 13.644 seconds on R8 and 12.657 / 13.997 / 13.095 /
+11.350 / 12.180 seconds on R9. All five R9 trials repeated four syntax
+checks. The 12.696 and 12.657 second medians differ by only 0.3%.
+This control supports a reduction in repeated work. It does not establish
+a consistent end-to-end improvement on edited input. Keep reuse opt-in.

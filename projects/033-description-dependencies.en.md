@@ -1,6 +1,6 @@
 # Project 033 · R8 description and name dependencies
 
-[中文](033-description-dependencies.zh.md) · [R7](033-call-graph.en.md) · [Principles](../references/018-deterministic-review.en.md)
+[中文](033-description-dependencies.zh.md) · [R7](033-call-graph.en.md) · [R9 static checks](033-static-checks.en.md) · [Principles](../references/018-deterministic-review.en.md)
 
 22 December 2026 · Native experiment. Keep the eight predicates, report order, raw `Queries.description` words, package boundaries and independent verification. Continue to defer cross-language exchange.
 

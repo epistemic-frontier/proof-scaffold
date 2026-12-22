@@ -25,7 +25,8 @@ _BLOCK_BUDGET = 128 * 1024 * 1024
 _FRAME_BUDGET = 64 * 1024 * 1024
 _GRAPH_BUDGET = 32 * 1024 * 1024
 _DOC_BUDGET = 16 * 1024 * 1024
-_Table = Literal["blocks_v1", "graph_v1", "docs_v1"]
+_STATIC_BUDGET = 24 * 1024 * 1024
+_Table = Literal["blocks_v1", "graph_v1", "docs_v1", "static_v1"]
 
 
 @dataclass
@@ -63,6 +64,15 @@ class CacheStats:
     targets_reused: int = 0
     doc_writes: int = 0
     doc_evictions: int = 0
+    static_blocks_reused: int = 0
+    static_guard_misses: int = 0
+    static_bodies_checked: int = 0
+    static_bodies_reused: int = 0
+    static_proofs_checked: int = 0
+    static_proofs_reused: int = 0
+    static_proofs_rebound: int = 0
+    static_writes: int = 0
+    static_evictions: int = 0
 
 
 def _trim(
@@ -114,6 +124,10 @@ class AnalysisCache:
                 "CREATE TABLE IF NOT EXISTS docs_v1 "
                 "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS static_v1 "
+                "(key BLOB UNIQUE NOT NULL, value BLOB NOT NULL)"
+            )
             db.execute("BEGIN")
         except (OSError, sqlite3.Error):
             self.stats.errors += 1
@@ -128,6 +142,7 @@ class AnalysisCache:
                 self.stats.frame_writes,
                 self.stats.graph_writes,
                 self.stats.doc_writes,
+                self.stats.static_writes,
             )
             yield _Session(db, self.stats)
             if db is not None and before != (
@@ -136,6 +151,7 @@ class AnalysisCache:
                 self.stats.frame_writes,
                 self.stats.graph_writes,
                 self.stats.doc_writes,
+                self.stats.static_writes,
             ):
                 try:
                     removed = db.execute(
@@ -143,7 +159,7 @@ class AnalysisCache:
                         "(SELECT rowid FROM slots ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
                         (_LIMIT,),
                     ).rowcount
-                    blocks = frames = pages = notes = 0
+                    blocks = frames = pages = notes = checks = 0
                     if before[1] != self.stats.block_writes:
                         blocks = _trim(db, "blocks_v1", _BLOCK_BUDGET)
                     if before[2] != self.stats.frame_writes:
@@ -152,12 +168,15 @@ class AnalysisCache:
                         pages = _trim(db, "graph_v1", _GRAPH_BUDGET)
                     if before[4] != self.stats.doc_writes:
                         notes = _trim(db, "docs_v1", _DOC_BUDGET)
+                    if before[5] != self.stats.static_writes:
+                        checks = _trim(db, "static_v1", _STATIC_BUDGET)
                     db.commit()
                     self.stats.evictions += removed
                     self.stats.block_evictions += blocks
                     self.stats.frame_evictions += frames
                     self.stats.graph_evictions += pages
                     self.stats.doc_evictions += notes
+                    self.stats.static_evictions += checks
                 except sqlite3.Error:
                     self.stats.errors += 1
         finally:
@@ -257,7 +276,9 @@ class _Session:
                 f"INSERT OR REPLACE INTO {table}(key, value) VALUES (?, ?)",
                 (key, sha256(key + payload).digest() + payload),
             )
-            if table == "docs_v1":
+            if table == "static_v1":
+                self.stats.static_writes += 1
+            elif table == "docs_v1":
                 self.stats.doc_writes += 1
             elif table == "graph_v1":
                 self.stats.graph_writes += 1

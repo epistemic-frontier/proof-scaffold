@@ -18,6 +18,7 @@ from skfd.lint.packages import Inherited, resolve
 from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
+from .static_blocks import StaticBlocks
 from .store import Manifest, locate
 
 _ENCODED = re.compile("[A-Z]+")
@@ -137,6 +138,11 @@ class Analysis:
         declared: set[str] = set()
         active: set[str] = set()
         scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
+        stats = self.cache.stats if collector and self.cache else None
+        blocks = None
+        if collector and stats and not dynamic:
+            blocks = StaticBlocks(self.issues, scopes, known, declared, active)
+            collector.block_observer = blocks
         current, number = path, 1
 
         def error(code: str, message: str) -> None:
@@ -152,26 +158,48 @@ class Analysis:
                         error("MM003", "Unexpected scope end")
                     else:
                         active.difference_update(scopes.pop()[2])
+                        if blocks:
+                            blocks.popped()
                     continue
                 if not lint:
                     continue
-                if op == "$p":
-                    if body.count("$=") != 1 or body[0] == "$=" or body[-1] == "$=":
+                block_reused = blocks is not None and blocks.reuse
+                syntax_reused = block_reused or (
+                    blocks is not None and op == "$p" and blocks.proof(label, body)
+                )
+                if stats:
+                    if syntax_reused:
+                        stats.static_bodies_reused += 1
+                        if op == "$p":
+                            stats.static_proofs_reused += 1
+                            if not block_reused:
+                                stats.static_proofs_rebound += 1
+                    else:
+                        stats.static_bodies_checked += 1
+                        if op == "$p":
+                            stats.static_proofs_checked += 1
+                if not block_reused and op == "$p":
+                    if not syntax_reused and (
+                        body.count("$=") != 1 or body[0] == "$=" or body[-1] == "$="
+                    ):
                         error("MM001", "Expected a formula and a nonempty proof")
                         continue
                     refs = body[body.index("$=") + 1 :]
-                    if "?" in refs:
+                    if not syntax_reused and "?" in refs:
                         error("MM004", f"Unfinished proof {label}")
                         continue
                     if refs[0] == "(":
-                        if ")" not in refs:
+                        if not syntax_reused and ")" not in refs:
                             error("MM006", "Unclosed compressed proof header")
                             continue
                         end = refs.index(")")
-                        encoded = "".join(refs[end + 1 :])
-                        if not _valid_encoding(encoded):
+                        if not syntax_reused and not _valid_encoding(
+                            "".join(refs[end + 1 :])
+                        ):
                             error("MM006", "Invalid compressed proof encoding")
                         refs = refs[1:end]
+                    if blocks:
+                        blocks.references(refs)
                     for ref in refs:
                         if (
                             ref not in active
@@ -183,16 +211,20 @@ class Analysis:
                                 f"{label} uses unknown or inactive label {ref!r}",
                             )
                             break
-                elif op == "$d" and (len(body) < 2 or len(set(body)) != len(body)):
+                elif (
+                    not block_reused
+                    and op == "$d"
+                    and (len(body) < 2 or len(set(body)) != len(body))
+                ):
                     error(
                         "MM001",
                         "Distinct variable lists require at least two different variables",
                     )
-                elif op == "$f" and len(body) != 2:
+                elif not block_reused and op == "$f" and len(body) != 2:
                     error("MM001", "Expected a typecode and a variable")
                 elif op == "$c" and len(scopes) > 1:
                     error("MM003", "Constant declaration in a local scope")
-                if any(
+                if not syntax_reused and any(
                     token.startswith("$") and not (op == "$p" and token == "$=")
                     for token in body
                 ):

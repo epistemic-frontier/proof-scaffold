@@ -109,9 +109,9 @@ def paired(
     descriptions: bool,
 ) -> None:
     """Independent caches, same entry path, alternating warm process order."""
-    versions = [baseline, ("r8", Path(sys.executable))]
+    versions = [baseline, ("r9", Path(sys.executable))]
     original: bytes | None = measure(
-        Path(sys.executable), entry, "r8-uncached", 1, False, descriptions=descriptions
+        Path(sys.executable), entry, "r9-uncached", 1, False, descriptions=descriptions
     )
     for i in range(pairs + 1 + int(after is not None or unused_root)):
         if i > pairs and unused_root:
@@ -154,30 +154,39 @@ def main() -> None:
     edits.add_argument(
         "--descriptions",
         action="store_true",
-        help="Time RV001–RV003 on the pinned input against R7",
+        help="Time RV001–RV003 on the pinned input against R7 or R8",
     )
     baselines = parser.add_mutually_exclusive_group()
     baselines.add_argument(
         "--r3-python", type=Path, help="Python with the baseline wheel installed"
     )
     baselines.add_argument(
-        "--r4-python", type=Path, help="Pair cached R4 with R8 in separate directories"
+        "--r4-python", type=Path, help="Pair cached R4 with R9 in separate directories"
     )
     baselines.add_argument(
-        "--r5-python", type=Path, help="Pair cached R5 with R8 in separate directories"
+        "--r5-python", type=Path, help="Pair cached R5 with R9 in separate directories"
     )
     baselines.add_argument(
-        "--r6-python", type=Path, help="Pair cached R6 with R8 in separate directories"
+        "--r6-python", type=Path, help="Pair cached R6 with R9 in separate directories"
     )
     baselines.add_argument(
-        "--r7-python", type=Path, help="Pair cached R7 with R8 in separate directories"
+        "--r7-python", type=Path, help="Pair cached R7 with R9 in separate directories"
+    )
+    baselines.add_argument(
+        "--r8-python", type=Path, help="Pair cached R8 with R9 in separate directories"
     )
     parser.add_argument("--warm-pairs", type=int, default=1)
     parser.add_argument("--runs", type=int, default=1)
     args = parser.parse_args()
     if not sys.platform.startswith("linux") or min(args.runs, args.warm_pairs) < 1:
         parser.error("Expected Linux and a positive run count")
-    peer = args.r7_python or args.r6_python or args.r5_python or args.r4_python
+    peer = (
+        args.r8_python
+        or args.r7_python
+        or args.r6_python
+        or args.r5_python
+        or args.r4_python
+    )
     if peer and args.runs != 1:
         parser.error("Use --warm-pairs to repeat the cached comparison")
     if args.unused_root and (
@@ -185,9 +194,12 @@ def main() -> None:
     ):
         parser.error("--unused-root requires a cached baseline and the 4117c0ce input")
     if args.descriptions and (
-        not args.r7_python or sha256(args.database.read_bytes()).hexdigest() != _BASE
+        not (args.r7_python or args.r8_python)
+        or sha256(args.database.read_bytes()).hexdigest() != _BASE
     ):
-        parser.error("--descriptions requires --r7-python and the 4117c0ce input")
+        parser.error(
+            "--descriptions requires --r7-python or --r8-python and the 4117c0ce input"
+        )
     for path in (args.database, args.after):
         if path and sha256(path.read_bytes()).hexdigest() not in R3:
             parser.error(f"Unknown database digest for {path}")
@@ -197,7 +209,7 @@ def main() -> None:
             if peer:
                 shutil.copyfile(args.database, entry)
                 name = next(
-                    f"r{i}" for i in range(4, 8) if getattr(args, f"r{i}_python")
+                    f"r{i}" for i in range(4, 9) if getattr(args, f"r{i}_python")
                 )
                 baseline = (name, peer.absolute())
                 paired(

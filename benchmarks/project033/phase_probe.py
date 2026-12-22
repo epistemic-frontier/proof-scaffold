@@ -41,6 +41,8 @@ def phase(frame: FrameType | None) -> str:
             return "other_collector"
         if module in {"skfd.analysis.blocks", "skfd.interop.mm"}:
             return "reader"
+        if module == "skfd.interop.static_blocks":
+            return "static_reuse"
         if module == "skfd.interop.style":
             return "static"
         frame = frame.f_back

@@ -1,6 +1,6 @@
 # 项目 033 · R8 说明文本与名称引用的增量维护
 
-[English](033-description-dependencies.en.md) · [R7](033-call-graph.zh.md) · [审查原则](../references/018-deterministic-review.zh.md)
+[English](033-description-dependencies.en.md) · [R7](033-call-graph.zh.md) · [R9 静态检查](033-static-checks.zh.md) · [审查原则](../references/018-deterministic-review.zh.md)
 
 2026 年 12 月 22 日 · 保持八条判据、报告顺序、`Queries.description` 的原始词元、包边界和独立验证。跨语言规则交换继续暂缓。
 

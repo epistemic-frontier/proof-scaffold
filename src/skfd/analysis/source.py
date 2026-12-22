@@ -333,6 +333,8 @@ class Source:
         self.entry = entry
         self.cache = cache
         self._blocks: BlockReader | None = None
+        # Optional consumer of uninterrupted physical statement blocks.
+        self.block_observer: blocks.BlockObserver | None = None
         self._graph: usage.CallGraph | None = None
         self._postings: tuple[usage.Postings, ...] = ()
         self.retain = requirements(requested) if retain is None else frozenset(retain)
@@ -399,6 +401,7 @@ class Source:
         cache = self.cache
         if (
             cache
+            and self.block_observer is None
             and Fact.FRAMES in self.missing
             and (
                 Fact.DESCRIPTIONS in self.missing
@@ -414,6 +417,8 @@ class Source:
                     self._name_revision = self._blocks.revision.hexdigest()
                 if self._graph and Fact.CALLS not in self.missing:
                     self._postings = self._graph.finish()
+                if self.block_observer and decoder:
+                    self.block_observer.finish(decoder)
             finally:
                 self._blocks = None
                 self._graph = None

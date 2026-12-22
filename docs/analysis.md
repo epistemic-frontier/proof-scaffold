@@ -1,6 +1,6 @@
-# Shared Metamath analysis · R8
+# Shared Metamath analysis · R9
 
-[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
+[Review principles](../references/018-deterministic-review.en.md) · [R3 engineering record](../projects/033-deterministic-review.en.md) · [R4 lifetimes](../projects/033-analysis-cache.en.md) · [R5 statement blocks](../projects/033-statement-blocks.en.md) · [R6 dependencies](../projects/033-frame-dependencies.en.md) · [R7 call graph](../projects/033-call-graph.en.md) · [R8 descriptions](../projects/033-description-dependencies.en.md) · [R9 static checks](../projects/033-static-checks.en.md) · [Propose a rule](../CONTRIBUTING.md#review-rules)
 
 The public boundary is a read-only query protocol. A client chooses the facts it
 needs for **one entry**, including its ordered include closure. This is a source
@@ -267,6 +267,45 @@ a changed sequence triggers local domain reconstruction. New queries and
 membership changes are resolved even if their readers did not move.
 Full reuse still reads source, visits occurrences and emits current findings.
 The value budget of `docs_v1` is 16 MiB, with a 2 MiB limit per record.
+
+### Interpreting static checks
+
+`skfd lint --review-cache DIR --review-cache-stats --json main.mm`
+shares the native statement stream with the static checker even if the
+selected rules need no frames. The static gate runs before admitting an
+entry to review. An error in one entry does not suppress other entries.
+`analyze` alone has no such gate. No rule or verifier consumes a cached
+static verdict.
+
+Only uninterrupted blocks in physical files of at least 16 KiB can reuse
+clean body checks. The imports must have known native exports. Keep the
+ordinary checks for smaller files, uncertain reader tails, blocks with
+include directives and entries with dynamic providers. Included files can
+qualify separately. Scope changes, label registration, duplicates, local
+constants, include resolution and final scope balance always run live.
+
+For an unchanged block, validate all external proof names at each relevant
+scope depth, including unused names in compressed headers. A changed block
+or failed guard can still reuse the syntax of individual `$p` statements.
+Then check names in source order before activating the theorem's own label.
+The compression alphabet and shape can stay valid even when an implicit
+slot disappears. Graph construction and proof verification keep their
+own checks.
+
+| Counter | Unit |
+| --- | --- |
+| `static_blocks_reused` | Clean body records whose entry conditions still hold. |
+| `static_guard_misses` | Body records found but no longer applicable. New body keys do not count. |
+| `static_bodies_checked`, `static_bodies_reused` | Non-scope statement bodies reaching the checker, including proofs. Scope and registration work still runs on a hit. |
+| `static_proofs_checked`, `static_proofs_reused` | The `$p` subset. A fresh proof need not reach the compressed encoding check. |
+| `static_proofs_rebound` | Subset of reused proofs whose explicit references went through the ordinary name loop, stopping on the first error. Subtract from `static_proofs_reused` for whole-block reuse. |
+| `static_writes`, `static_evictions` | Database records written or evicted, counting both body records and proof digest buckets. |
+
+The private `static_v1` table has a 24 MiB value budget and a 2 MiB
+per-record limit before and after compression. Only blocks adding no
+diagnostics contribute fresh evidence. A failed entry may contain clean
+blocks. Use an independent directory or omit caching to check a result.
+See the [entry conditions and counterexamples](../projects/033-static-checks.en.md).
 
 ## Evolution
 

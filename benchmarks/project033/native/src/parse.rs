@@ -1,3 +1,4 @@
+pub(crate) mod resident;
 use crate::lexer::{Lexer, Note};
 use crate::{Contract, Declaration, Hypothesis, Issue, Proof, Row, Snapshot, Symbol};
 use std::collections::{HashMap, HashSet};
@@ -352,7 +353,16 @@ fn quoted_label(w: &str) -> String {
     format!("{delimiter}{s}{delimiter}")
 }
 
-fn walk<'a>(file: &str, lexer: &mut Lexer<'a>, state: &mut State<'a>) -> Result<(), String> {
+// A no-op hook in the full pass. Only accepted root statements are restart points.
+fn walk<'a>(
+    file: &str,
+    text: &'a str,
+    lexer: &mut Lexer<'a>,
+    state: &mut State<'a>,
+    mut root: impl FnMut(&mut Lexer<'a>, &mut State<'a>, usize, bool),
+) -> Result<(), String> {
+    let end = |word: &str| word.as_ptr() as usize + word.len() - text.as_ptr() as usize;
+    root(lexer, state, 0, false);
     let mut body = Vec::new();
     loop {
         #[cfg(feature = "sections")]
@@ -374,6 +384,9 @@ fn walk<'a>(file: &str, lexer: &mut Lexer<'a>, state: &mut State<'a>) -> Result<
                 });
             } else {
                 state.close();
+                if state.scopes.len() == 1 {
+                    root(lexer, state, end(first), false);
+                }
             }
             continue;
         }
@@ -399,13 +412,13 @@ fn walk<'a>(file: &str, lexer: &mut Lexer<'a>, state: &mut State<'a>) -> Result<
             }
         };
         body.clear();
-        loop {
+        let last = loop {
             match lexer.next(None)? {
-                Some("$.") => break,
+                Some(word @ "$.") => break word,
                 None => return Err("EOF before $.".into()),
                 Some(word) => body.push(word),
             }
-        }
+        };
         if body.is_empty() {
             return Err(format!("{file}:{line}: empty {op}"));
         }
@@ -415,6 +428,14 @@ fn walk<'a>(file: &str, lexer: &mut Lexer<'a>, state: &mut State<'a>) -> Result<
             state.times[0] += tick.elapsed();
         }
         state.statement(name, op, &body, note, lexer.owner);
+        if state.scopes.len() == 1 {
+            root(
+                lexer,
+                state,
+                end(last),
+                matches!(op, "$e" | "$f" | "$d" | "$c"),
+            );
+        }
     }
     if state.scopes.len() > 1 {
         state.line = state.scopes.last().unwrap().line;
@@ -459,7 +480,7 @@ pub fn collect<'a>(file: &str, text: &'a str) -> Result<Snapshot<'a>, String> {
         ..State::default()
     };
     let mut lex = Lexer::new(text);
-    if let Err(reason) = walk(file, &mut lex, &mut state) {
+    if let Err(reason) = walk(file, text, &mut lex, &mut state, |_, _, _, _| {}) {
         if reason == "includes require the R17 resolver" {
             return Err(reason);
         }

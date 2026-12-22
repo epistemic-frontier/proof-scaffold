@@ -38,6 +38,14 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    // The supplied suffix starts just after a complete root statement.
+    pub(crate) fn resume(&mut self, rest: &'a str, line: usize) {
+        self.input = rest;
+        self.lines = rest.split('\n');
+        self.words = "".split_whitespace();
+        self.line = line - 1;
+    }
+
     fn raw(&mut self) -> Option<&'a str> {
         loop {
             if let Some(word) = self.words.next() {

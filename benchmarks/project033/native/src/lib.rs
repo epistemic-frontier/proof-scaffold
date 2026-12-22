@@ -1,7 +1,8 @@
-//! R18. A local, read-only fact store and a whole-request boundary.
+//! Local review with independent full and single-writer resident requests.
 mod lexer;
 mod output;
 mod parse;
+pub use parse::resident::{Session, Stats};
 mod review;
 
 pub use lexer::Note;
@@ -34,6 +35,7 @@ impl<'a> Names<'a> {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
 pub struct Hypothesis {
     pub label: Symbol,
     pub kind: &'static str,
@@ -53,6 +55,7 @@ pub struct Proof {
     calls: Vec<(Row, usize)>,
 }
 
+#[derive(Default)]
 pub struct Declaration<'a> {
     pub line: usize,
     pub label: Symbol,
@@ -180,8 +183,41 @@ mod binding {
         ))
     }
 
+    /// Single-writer, one accepted input at a time. The Python caller receives
+    /// the same report bytes as lint(), never handles to revision-local rows.
+    #[pyclass]
+    #[derive(Default)]
+    struct Resident {
+        session: super::Session,
+    }
+
+    #[pymethods]
+    impl Resident {
+        #[new]
+        fn new() -> Self {
+            Self::default()
+        }
+
+        fn lint<'py>(
+            &mut self,
+            py: Python<'py>,
+            path: String,
+            targets: Vec<String>,
+        ) -> PyResult<(i32, Bound<'py, PyBytes>, Vec<f64>)> {
+            let (result, _) = py
+                .detach(|| self.session.lint(std::path::Path::new(&path), &targets))
+                .map_err(PyValueError::new_err)?;
+            Ok((
+                result.status,
+                PyBytes::new(py, result.bytes.as_bytes()),
+                result.stages.iter().map(|t| t.as_secs_f64()).collect(),
+            ))
+        }
+    }
+
     #[pymodule]
     fn skfd_analysis_baseline(m: &Bound<'_, PyModule>) -> PyResult<()> {
+        m.add_class::<Resident>()?;
         m.add_function(wrap_pyfunction!(export_facts, m)?)?;
         m.add_function(wrap_pyfunction!(lint, m)?)
     }

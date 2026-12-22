@@ -1799,3 +1799,67 @@ Keep `sections` separate. Its six clocks measure non-brace statement
 reading, formula interning, frame creation, reference resolution and slots,
 call decoding and counting, and literal matching. The residual includes
 scope operations, static checks, allocations and probe overhead.
+
+## R19 resident histories
+
+[Engineering record](../../projects/033-resident-blocks.en.md) · [中文](../../projects/033-resident-blocks.zh.md)
+
+Use the R18 input directory and toolchain. Rebuild the private wheel at
+0.1.1 for the `Resident` interface. The installed Python control can stay
+at R17. Run from the repository root on Linux with an available CPU number
+in `cpu`, an absolute `corpus` path and an installed Python interpreter in
+`py`. The optional allocator experiment assumes glibc. The primary
+measurements use the system defaults.
+
+```sh
+out=$(mktemp -d)
+export CARGO_TARGET_DIR="$out/build" PYTHONHASHSEED=7 PYTHONDONTWRITEBYTECODE=1
+unset GLIBC_TUNABLES MALLOC_MMAP_THRESHOLD_ PYTHONPATH SKFD_PATH
+bench="$PWD/benchmarks/project033"
+(
+  cd "$bench/native"
+  cargo test --locked --release
+  cargo build --locked --release
+  maturin build --locked --release -i "$py" --out "$out/dist"
+)
+uv pip install --python "$py" --no-deps "$out/dist/"*.whl
+exe="$out/build/release/resident"
+measure_r19() {
+  taskset -c "$cpu" "$py" "$bench/resident_bench.py" "$exe" "$corpus" "$@"
+}
+measure_r19 --task matrix --rounds 6 > "$out/matrix.jsonl"
+measure_r19 --task cycles --rounds 16 > "$out/cycles.jsonl"
+measure_r19 --task audit --python > "$out/audit.jsonl"
+"$py" "$bench/resident_summary.py" "$out/matrix.jsonl" --cycles "$out/cycles.jsonl" > "$out/summary.json"
+GLIBC_TUNABLES=glibc.malloc.mmap_threshold=131072 measure_r19 --task cycles --rounds 16 > "$out/fixed.jsonl"
+```
+
+Each process handles one history. `full` calls the R18 full pass and drops
+its facts after every request. `replace` builds a complete new session while the
+old one is live. `reuse` keeps only the previous generation, consumes eligible
+blocks once and moves their vectors. Every step reads a newly staged file
+at the same path with fixed mtime and reruns review. A blank line on stdin
+requests the default plan. Nonempty lines list explicit proof targets.
+A JSON report is flushed to stdout before one timing receipt on stderr.
+
+The five internal clocks include load, analysis and rebinding, review, JSON
+encoding and release or retention. Wall time includes the report write.
+No interpreter startup, fixture staging, memory probes or external checks
+are charged to this Rust request. Check Linux `VmHWM` after resetting the
+worker's own peak via `/proc/self/clear_refs` before the request. Track the
+maximum of all request peaks for the history. The summary rejects missing
+resets, mixed audits, mismatched output, incorrect order, incomplete pairs
+and unexpected fallback. It reports medians of paired full/reuse ratios
+and separately takes the median of each time, including sums within each
+history. Never add medians to obtain the end-to-end result.
+
+The audit exports the actual resident facts and compares every byte with
+a separate fresh Rust program. It checks frozen R18 fact digests and R3/R9
+report digests where applicable. `--python` also instantiates one PyO3
+`Resident` per history. Audit timings and memory include this extra work
+and are excluded. To check a private wheel in an isolated installation,
+run `bash benchmarks/project033/native/check-wheel.sh host "$out/host"`.
+Use `zig` in place of `host` with a Zig-enabled Maturin and Zig available
+for the prospective x86-64 manylinux 2.17 build. The script checks the
+requested tag and installed module, never uploads and never falls back to
+a different platform. Production releases remain with Project 030.

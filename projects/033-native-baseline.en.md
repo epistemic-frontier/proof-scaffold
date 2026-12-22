@@ -1,6 +1,6 @@
 # Project 033 · R18 Rust analysis kernel and Python execution boundary
 
-[中文](033-native-baseline.zh.md) · [R17](033-lint-cost.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r18-rust-baseline)
+[中文](033-native-baseline.zh.md) · [R17](033-lint-cost.en.md) · [R19](033-resident-blocks.en.md) · [Principles](../references/018-deterministic-review.en.md) · [Replay](../benchmarks/project033/README.md#r18-rust-baseline)
 
 22 December 2026. Baseline `5bcf77c`. This research crate lives under the benchmarks. The shipped CLI, package, caches, rule selection and independent verifier stay unchanged.
 

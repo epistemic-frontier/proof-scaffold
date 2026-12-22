@@ -1,6 +1,6 @@
 # 项目 033 · R18 Rust 公共分析内核与跨语言执行边界
 
-[English](033-native-baseline.en.md) · [R17](033-lint-cost.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r18-rust-baseline)
+[English](033-native-baseline.en.md) · [R17](033-lint-cost.zh.md) · [R19](033-resident-blocks.zh.md) · [审查原则](../references/018-deterministic-review.zh.md) · [复验](../benchmarks/project033/README.md#r18-rust-baseline)
 
 2026 年 12 月 22 日。基线 `5bcf77c`。本轮只在基准目录实现独立原型，另加测试与文档。生产 CLI、Python 包、现行缓存、规则选项及独立验证器保持原状。
 

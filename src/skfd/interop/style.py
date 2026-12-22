@@ -14,6 +14,7 @@ from pathlib import Path
 from skfd.verifier.mmverify import MMError
 
 from .mm import IncludeGraph, iter_statements
+from .review import Provider, Report, Review
 from .store import Manifest, locate
 
 
@@ -32,6 +33,10 @@ class Analysis:
     files: set[Path] = field(default_factory=set)
     exports: dict[Path, set[str]] = field(default_factory=dict)
 
+    review: bool = False
+    reports: list[Report] = field(default_factory=list)
+    providers: dict[str, Provider] = field(default_factory=dict)
+
     def imported(self, name: str, expected: str | None) -> set[str] | None:
         directory = locate(self.root, name)
         if directory is None:
@@ -40,19 +45,26 @@ class Analysis:
         if expected and expected != m.sha256:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
         if m.language != "mm":
+            if self.review:
+                self.providers[name] = Provider(m)
             # Discovering Python exports requires executing the builder.
             return None
         base = directory / "files"
         if base not in self.exports:
             labels: set[str] = set()
             depth = 0
-            for _, _, label, op, _ in iter_statements(
+            provider = Provider(m) if self.review else None
+            for src, line, label, op, body in iter_statements(
                 base / m.entry, IncludeGraph(base)
             ):
+                if provider:
+                    provider.observe(src, line, label, op, body)
                 if op in ("$p", "$a") or (m.foundation and not depth and op == "$f"):
                     labels.add(label)
                 depth += int(op == "${") - int(op == "$}")
             self.exports[base] = labels
+            if provider:
+                self.providers[name] = provider
         return self.exports[base]
 
     def metamath(
@@ -74,6 +86,10 @@ class Analysis:
                 else:
                     known.update(labels)
                     known.update(f"{name}::{label}" for label in labels)
+        review = None
+        before = len(self.issues)
+        if lint and self.review:
+            review = Review(path, {k: self.providers[k] for k in imports})
         declared: set[str] = set()
         active: set[str] = set()
         scopes: list[tuple[Path, int, set[str]]] = [(path, 1, set())]
@@ -83,7 +99,11 @@ class Analysis:
             self.issues.append(Issue(str(current), number, code, message))
 
         try:
-            for current, number, label, op, body in iter_statements(path, graph):
+            for current, number, label, op, body in iter_statements(
+                path, graph, describe=review.describe if review else None
+            ):
+                if review:
+                    review.observe(current, number, label, op, body)
                 if op == "${":
                     scopes.append((current, number, set()))
                     continue
@@ -153,6 +173,8 @@ class Analysis:
             if graph.active:
                 current = graph.active[-1]
             error("MM001", str(exc))
+        if review and len(self.issues) == before:
+            self.reports.append(review.finish())
         self.files.update(graph.seen)
 
     def python(self, path: Path, imports: list[str] | None) -> None:

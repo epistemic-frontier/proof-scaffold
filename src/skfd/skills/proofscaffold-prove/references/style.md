@@ -4,6 +4,7 @@ Run these commands from a trusted checkout or use a project path. A directory wi
 
 ```sh
 skfd lint . --json
+skfd lint --review . --json
 skfd format --check .
 skfd format --diff --width 88 package.mm
 skfd format --width 88 draft.mm
@@ -11,6 +12,43 @@ skfd lint identity.py --require setmm
 ```
 
 Lint reads code without importing the Python builder. It checks include paths, scope, duplicate and inactive labels, proof holes, compressed proof syntax and the payload pins of direct Metamath dependencies. The Python checks include compilation and literal `ctx.deps["unit"]` lookups against explicit imports. Computed keys, Python exports and full proof semantics require a build. An unknown proof reference can be checked statically only when all providers are native Metamath sources.
+
+## Review a Metamath contribution
+
+Run `skfd lint --review .` from a project with its direct imports installed. For
+a single extension, use `skfd lint --review extension.mm --require setmm`.
+Add `--json` to save every source location. Review is advisory and read-only.
+Ordinary lint errors still determine `ok` and the exit code. Each entry with
+static errors is omitted from the review, so check `diagnostics` first. Python
+files receive the usual static checks only.
+
+| Code | Observation |
+| --- | --- |
+| `RV001` | The last comment immediately before a `$a` or `$p` label in the same file is absent, empty, a `$j` or `$t` directive, or a section heading. |
+| `RV002` | A description has an unpaired backtick. A doubled backtick counts as a literal. |
+| `RV003` | A trailing `~` lacks a target or an explicit `~ name` or `~name` has no matching `$a` or `$p`. Forward links and native direct imports count. The check takes label tokens only and skips math, `~~`, URLs and the [reserved mm page prefix](https://github.com/metamath/metamath-exe/blob/580b4bd5ae6f2a0d746398b0033cddccba1b418b/src/mmwtex.c#L2547-L2575). |
+| `RV004` | An earlier `$p` has the same conclusion tokens, ordered mandatory `$f` and `$e` formulas and mandatory `$d` pairs. Hypothesis labels and proof bodies may differ. Variable names must match. |
+
+The `review` array has one report per successful Metamath entry. Each report
+counts local `theorems` and lists `axiomatic_statements` with their locations.
+This is an inventory of all reachable `$a` statements, including syntax and
+definitions. Use an extension as the input and install the base separately to
+isolate a contribution. The command does not compute a Git diff.
+
+Each finding includes `path`, `line`, `label`, `code` and `message`. The
+`related` location on RV004 is the first match in direct import order, then
+local source order. `imports` records selected payload digests.
+`compared_imports` lists only self-contained native providers. Other native
+imports supply assertion names for RV003. Python providers leave their exports
+unknown, so `skipped` records both RV003 and RV004 with reasons. Text output
+shows up to five examples per group.
+
+A second proof can intentionally avoid a dependency. Inspect both proofs before
+deciding whether to share a lemma. Reviewers judge terminology, the accuracy of
+the prose, generality and maintenance commitments. Keep `skfd verify`, upstream
+`VERIFY MARKUP` and the project's `$j` checks in the workflow.
+
+## Format proof sources
 
 Format defaults to writing source files after preparing the whole change. Use `--check` for CI or `--diff` for review. Either preview returns a nonzero status for differences. Both commands support `--json` for diagnostics. The Metamath formatter normalizes whitespace, retaining line breaks, indentation and aligned statements. An explicit `--width` requests token-based wrapping, with long tokens and comments kept intact. Formatting Python requires Ruff, available in the `style` extra. Its output must preserve the Python syntax tree.
 

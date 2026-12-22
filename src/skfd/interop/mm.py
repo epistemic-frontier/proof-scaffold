@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import re
 import shutil
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -42,10 +42,34 @@ def has_includes(data: bytes) -> bool:
     return False
 
 
+Comment = list[tuple[int, str]]
+DescriptionHandler = Callable[[Path, int, str, str, Comment], None]
+
+
 class _Tokens(toks):
+    leading: Comment | None = None
+
     def readf(self) -> str | None:
         # File selection belongs to the resolver below, never the process cwd.
         return self.read()
+
+
+class _DescriptionTokens(_Tokens):
+    """Retain only the last comment before a statement, using the same lexer."""
+
+    _recording = False
+
+    def _skip_comment(self) -> None:
+        self.leading = []
+        self._recording = True
+        super()._skip_comment()
+        self._recording = False
+
+    def read(self) -> str | None:
+        word = super().read()
+        if self._recording and self.leading is not None and word and word != "$)":
+            self.leading.append((self.line_num, word))
+        return word
 
 
 @dataclass
@@ -82,7 +106,7 @@ class IncludeGraph:
 
 
 def iter_statements(
-    path: Path, graph: IncludeGraph
+    path: Path, graph: IncludeGraph, *, describe: DescriptionHandler | None = None
 ) -> Iterator[tuple[Path, int, str, str, list[str]]]:
     if path in graph.active:
         chain = " -> ".join(graph.relative(p) for p in [*graph.active, path])
@@ -92,14 +116,21 @@ def iter_statements(
     graph.seen.add(path)
     graph.active.append(path)
     with path.open(encoding="utf-8") as stream:
-        tokens = _Tokens(stream)
-        while (word := tokens.readc()) is not None:
+        tokens = _DescriptionTokens(stream) if describe else _Tokens(stream)
+        while True:
+            tokens.leading = None
+            word = tokens.readc()
+            if word is None:
+                break
+            leading = tokens.leading
             line = tokens.line_num
             if word == "$[":
                 filename = tokens.readc()
                 if not filename or "$" in filename or tokens.readc() != "$]":
                     raise ValueError(f"{path}:{line}: invalid inclusion")
-                yield from iter_statements(graph.resolve(path, filename, line), graph)
+                yield from iter_statements(
+                    graph.resolve(path, filename, line), graph, describe=describe
+                )
                 continue
             if word in ("${", "$}"):
                 yield path, line, "", word, []
@@ -118,6 +149,8 @@ def iter_statements(
             body, _ = tokens.readstat()
             if not body:
                 raise ValueError(f"{path}:{line}: empty {word}")
+            if describe and word in ("$a", "$p"):
+                describe(path, line, label, word, leading or [])
             yield path, line, label, word, body
     graph.active.pop()
 

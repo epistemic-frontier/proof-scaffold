@@ -17,6 +17,14 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Pre-submission review (unreleased)
+
+Run `skfd lint --review .` to check Metamath descriptions, find unresolved links
+and compare literal theorem frames. Add `--json` for all findings, direct import
+digests and a separate inventory of `$a` declarations. Only ordinary lint errors
+affect the exit code. The [review guide](src/skfd/skills/proofscaffold-prove/references/style.md#review-a-metamath-contribution)
+explains the four rules, comparison scope and human review steps.
+
 ## Changes in 0.2.1
 
 - Run `skfd proof-cost optimize` or call `proof_optimize` over stdio to search verified ordinary proofs without proposing rules or lemmas. Both use the same bounded search for typed witnesses, matching formulas, ordered premise proofs and shared helpers. The [worked example](src/skfd/skills/proofscaffold-prove/references/optimize.md) includes both calls.

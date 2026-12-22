@@ -6,10 +6,12 @@ import argparse
 import difflib
 import json
 import sys
+from collections import defaultdict
 from dataclasses import asdict
 from pathlib import Path
 
 from .project import read_project
+from .review import Finding, Report
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -96,8 +98,40 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             raise ValueError(f"Unsupported source {source}")
 
 
+def _print_review(report: Report) -> None:
+    print(
+        f"Review {report.entry}: {report.theorems} $p, "
+        f"{len(report.axiomatic_statements)} $a, {len(report.findings)} advisories"
+    )
+    for code, reason in report.skipped.items():
+        print(f"  Skipped {code} ({reason})")
+    if report.imports and "RV004" not in report.skipped:
+        print(
+            "  RV004 compares local proofs and these imports: "
+            + (", ".join(report.compared_imports) or "(none)")
+        )
+    # A full database can have thousands of $a sites or matching frames.
+    limit = 5
+    for site in report.axiomatic_statements[:limit]:
+        print(f"  {site.path}:{site.line}: $a {site.label}")
+    groups: dict[str, list[Finding]] = defaultdict(list)
+    for f in report.findings:
+        groups[f.code].append(f)
+    for code, findings in sorted(groups.items()):
+        print(f"  {code} ({len(findings)})")
+        for f in findings[:limit]:
+            other = f" ({f.related.path}:{f.related.line})" if f.related else ""
+            print(f"    {f.path}:{f.line}: {code} {f.label}: {f.message}{other}")
+    if len(report.axiomatic_statements) > limit or any(
+        len(v) > limit for v in groups.values()
+    ):
+        print(f"  Showing up to {limit} per group. Use --json for every location.")
+
+
 def _run(args: argparse.Namespace) -> int:
-    a = Analysis((args.root or Path.cwd()).resolve())
+    a = Analysis(
+        (args.root or Path.cwd()).resolve(), review=args.cmd == "lint" and args.review
+    )
     for target in args.sources or ["."]:
         try:
             _collect(a, args, target)
@@ -148,12 +182,18 @@ def _run(args: argparse.Namespace) -> int:
                     "files": len(a.files),
                     "changed": [str(p) for p in changed],
                     "diagnostics": [asdict(d) for d in a.issues],
+                    **({"review": [asdict(r) for r in a.reports]} if a.review else {}),
                 }
             )
         )
     else:
         for d in a.issues:
             print(f"{d.path}:{d.line}: {d.code} {d.message}", file=sys.stderr)
+        if a.review:
+            if not a.reports:
+                print("Review: no Metamath entries passed static checks.")
+            for report in a.reports:
+                _print_review(report)
         if args.cmd == "lint":
             print(
                 f"Static checks: {len(a.files)} files, {len(a.issues)} issues. Use skfd verify to check proofs."
@@ -179,6 +219,11 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         action="append",
         metavar="UNIT",
         help="Declare a direct import for a source file, repeatable",
+    )
+    lint.add_argument(
+        "--review",
+        action="store_true",
+        help="Report Metamath descriptions, links, matching theorem frames and $a sites (advisory only)",
     )
     lint.add_argument("--json", action="store_true")
     fmt.add_argument(

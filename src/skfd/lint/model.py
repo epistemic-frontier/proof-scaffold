@@ -62,8 +62,12 @@ class Report:
     dv_usage: dict[str, Demand] = field(default_factory=dict)
     axiom_bounds: dict[str, dict[str, object]] = field(default_factory=dict)
 
+    delta: bool = False
+
     def to_dict(self) -> dict[str, object]:
         raw = asdict(self)
+        if not self.delta:
+            del raw["delta"]
         if not self.inherited:
             del raw["inherited"]
         if self.comparison is None:
@@ -93,6 +97,8 @@ class Context:
     bounds: tuple[AxiomBound, ...] = ()
     changes: ChangeLog | None = None
 
+    labels: frozenset[str] | None = None
+
     @property
     def revisions(self) -> Impact:
         return self.impact if self.impact is not None else Impact(self.facts)
@@ -110,11 +116,18 @@ class Context:
             )
         )
 
+    def declarations(self) -> Iterator[Declaration]:
+        return (
+            d
+            for k, d in self.facts.declarations.items()
+            if self.labels is None or k in self.labels
+        )
+
     def assertions(self) -> Iterator[Declaration]:
-        return (d for d in self.facts.declarations.values() if d.kind in ("$a", "$p"))
+        return (d for d in self.declarations() if d.kind in ("$a", "$p"))
 
     def theorems(self) -> Iterator[Declaration]:
-        return (d for d in self.facts.declarations.values() if d.kind == "$p")
+        return (d for d in self.declarations() if d.kind == "$p")
 
     def emit(self, site: Site, message: str, related: Site | None = None) -> None:
         self.report.findings.append(

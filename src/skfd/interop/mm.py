@@ -100,6 +100,9 @@ class IncludeGraph:
     seen: set[Path] = field(default_factory=set)
     active: list[Path] = field(default_factory=list)
     edges: list[dict[str, object]] = field(default_factory=list)
+    # Only the physical read changes. Resolve includes and report sites in the source tree.
+    overlay: Mapping[Path, Path] = field(default_factory=dict)
+    absent: set[Path] = field(default_factory=set)
 
     def relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
@@ -114,7 +117,7 @@ class IncludeGraph:
                 raise ValueError(
                     f"{parent}:{line}: include outside package or through a symlink: {filename}"
                 )
-            if child.is_file():
+            if child not in self.absent and self.overlay.get(child, child).is_file():
                 self.edges.append(
                     {
                         "from": self.relative(parent),
@@ -184,10 +187,11 @@ def stream_statements(
 def read_statements(
     path: Path,
     *,
+    physical: Path | None = None,
     describe: DescriptionHandler | None = None,
     on_comment: CommentHandler | None = None,
 ) -> Iterator[Statement]:
-    with path.open(encoding="utf-8") as stream:
+    with (physical or path).open(encoding="utf-8") as stream:
         yield from stream_statements(
             path, stream, describe=describe, on_comment=on_comment
         )
@@ -213,6 +217,7 @@ def iter_statements(
         if reader
         else read_statements(
             path,
+            physical=graph.overlay.get(path),
             describe=describe,
             on_comment=on_comment,
         )

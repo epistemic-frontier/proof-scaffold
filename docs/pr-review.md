@@ -2,6 +2,62 @@
 
 [中文简明指南](pr-review.zh.md) · [Analysis API](analysis.md) · [Package policy](package-lint.md) · [Reproduction](../benchmarks/project033/README.md#historical-review-controls)
 
+## Only issues introduced by the PR
+
+Run one of these commands from the database root with the development version
+installed. Supply the base tree for the first command, the patched tree for
+the second, or two independent snapshots for the third.
+
+```sh
+skfd lint --review-patch pr.diff
+skfd lint --review-patch pr.diff --patch-head
+skfd lint --review-delta before.mm after.mm
+```
+
+For CI, check out the PR head and fetch enough history for the merge base.
+Replace `origin/develop` with the target of the PR.
+
+```bash
+set -o pipefail
+git diff --no-ext-diff --no-renames --full-index origin/develop...HEAD -- set.mm changes-set.txt |
+  skfd lint --review-patch - --patch-head --fail-on-new
+```
+
+- The defaults include RV001–RV007, RV009, RV022–RV026, RV032 and active
+  package policies. A patch involving `set.mm` or its sibling `changes-set.txt`
+  also selects RV027–RV029 when the table exists. With two snapshots, add
+  `--review-changes old/changes-set.txt new/changes-set.txt` to include the table.
+- Use `--review-rule RV026` to limit the gate to new forbidden dependencies.
+  Explicit built-in selection replaces the defaults. Add `--review-advice` to
+  search for replacements only for new conflicts. `--review-usage` includes
+  history checks. Request `--review-rule RV010` separately to see all support
+  changes, including reductions.
+- Both versions must pass static lint. Bad input, an unusable base or a static
+  error returns nonzero. `--fail-on-new` also returns nonzero on new findings
+  or skipped checks. An empty diff or a text-only change outside the supported
+  files yields an empty review. JSON includes evidence. SARIF marks new results
+  with `baselineState: new`.
+
+Match issues by rule, label and subject, preserving repeated occurrences.
+Line shifts, resolved issues and a different path to the same forbidden
+dependency do not count. A change to a lemma can break a guard on an unedited
+caller. RV026 records the first new call along one witness path or the new
+obligation in `evidence.first_change`. The location is the start of the
+declaration. Other paths may exist. For instance, reversing the `eqabbw`
+repair below introduces two violations on unchanged callers.
+
+Use UTF-8 unified diffs with matching paths or Git `a/` and `b/` prefixes.
+Creation and deletion use `/dev/null`. Hunk positions, context and supplied Git
+blob IDs must match. Use `--no-renames` and omit binary and mode-only changes.
+The tool reconstructs the other side in temporary storage. Independent `.mm`
+files are reviewed separately. For edits to included files, specify the
+root entry, e.g. `skfd lint --review-patch pr.diff main.mm`. Uncovered `.mm`
+edits are errors. Project settings and installed dependencies come from the
+current environment. Cold analysis reads both contexts. Repeated runs can
+reuse work via `--review-cache .skfd-review-cache --review-cache-stats`.
+
+## Compare dependencies across versions
+
 For a contributor or maintainer preparing a pull request, start with two local
 copies of the same Metamath entry. The first command answers four questions.
 Which distinct-variable declarations repeat older ones? Which proofs depend
@@ -17,8 +73,8 @@ skfd lint --review-base before.mm after.mm --sarif > review.sarif
 Use one file, project with a declared entry, or installed Metamath unit per
 side. Include closures are resolved separately. Keep each version in its own
 directory when includes differ. Inputs are local and read-only. Run a verifier
-on the linked database for the proof verdict. A finding cannot block a build,
-delete a statement, establish minimality, or decide credit.
+on the linked database for the proof verdict. Findings here are advisory. Only the delta and patch modes offer the optional
+CI gate. No review deletes a statement, establishes minimality or decides credit.
 
 ## A change invisible in a line diff
 
@@ -122,7 +178,11 @@ In `review[0].usage_checks`, `commands` counts occurrences and
 members and unavailable graphs. Known members of a partly resolved command
 are still checked. In paired reviews, RV022–RV025 cancel old findings by
 content and multiplicity. RV026 reports only newly broken pairs while
-counting all current and persisting violations. A different route to an
+counting all current and persisting violations in `--review-base`.
+In patch and delta modes `violations` counts only new conflicts.
+`new_incomplete` counts commands with newly unresolved checks. RV024 and
+RV025 distinguish individual members, so fixing one does not resurface
+an older warning for another. A different route to an
 old violation alone does not produce a new finding. RV030–RV031 consider
 body edits, excluding purely transitive changes. They use the same prefix
 selection as RV010. For example, in #5542 RV031 identifies 15 edited proofs
@@ -170,8 +230,8 @@ but has a different conclusion.
 
 Read `review[0].advice` alongside the original findings.
 
-- `conflicts` includes all current broken pairs, including inherited failures
-  during a comparison. `first_hops` lists every direct call reaching the
+- `conflicts` includes only new violations in patch or delta mode.
+  Other modes list all current broken pairs. `first_hops` lists every direct call reaching the
   forbidden label. `guarded_helpers` lists direct calls explicitly promising
   and meeting that constraint. `sites` lists searched declarations on one path.
 - Treat each `proposals` entry independently. Substitute `proof` between

@@ -235,11 +235,14 @@ class BlockReader:
     def __call__(self, path: Path) -> Iterator[Statement]:
         describe = self.source._note if self.describe else None
         comment = self.source._comment_handler(path)
-        if path.stat().st_size < _MIN or self.session.db is None:
+        actual = self.source.overlay.get(path, path)
+        if actual.stat().st_size < _MIN or self.session.db is None:
             self.complete = False
-            yield from read_statements(path, describe=describe, on_comment=comment)
+            yield from read_statements(
+                path, physical=actual, describe=describe, on_comment=comment
+            )
             return
-        with path.open("rb") as stream:
+        with actual.open("rb") as stream:
             position = offset = 0
             for raw in _pieces(stream):
                 if raw:

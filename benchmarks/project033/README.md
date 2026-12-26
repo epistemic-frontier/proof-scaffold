@@ -53,6 +53,22 @@ Some pre-review commits may require a local copy of the PR history.
 | [#5542](https://github.com/metamath/set.mm/pull/5542) | `ef6ccd07577929caa3c98565521d597d89844c37` | RV017 on `ac6g` reports 10 used and 16 unused pairs. |
 | [#5564](https://github.com/metamath/set.mm/pull/5564) | `90cd41dffc5e7c90c1725b0f69a3be9de4f86f23` | RV017 on `reldmoprab` reports two used pairs and one unused pair `x y`. |
 
+## Patch review controls
+
+Run against the same local clone with the merge commits and their first
+parents available. This test generates Git diffs, passes them through
+standard input, checks the CI exit status and rejects skipped checks.
+
+```sh
+uv run --frozen python benchmarks/project033/check_pr_delta.py "$mmrepo"
+```
+
+| Merge | Expected evidence |
+| --- | --- |
+| [#4950](https://github.com/metamath/set.mm/commit/c09e9955cddcbabe51b006f71540f94200104ff1) | RV022–RV026 give nine old RV022 findings on the merged snapshot, zero additions in the patch and one RV026 at `vtoclgft` on reversal. The default selection gives the same RV004 and RV029 locations from either tree. |
+| [#5436](https://github.com/metamath/set.mm/commit/ae2cf96cbda80a9e65ac2390e8dfab9fadb74453) | No additions with the default selection. |
+| [#5542](https://github.com/metamath/set.mm/commit/d61b62021b2f027b0c3381e5876420a75e8ecd62) | Requesting RV010 explicitly gives 105 reductions, including 90 with unchanged bodies. |
+
 ## Usage and change log controls
 
 With the same local inputs as above, pin the databases at

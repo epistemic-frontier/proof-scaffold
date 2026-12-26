@@ -60,7 +60,13 @@ def _broken(view: Impact, g: Support) -> set[Pair]:
 
 
 def _check(
-    view: Impact, search: Search, g: Support, broken: set[Pair], site: str, c: Candidate
+    view: Impact,
+    search: Search,
+    g: Support,
+    broken: set[Pair],
+    site: str,
+    c: Candidate,
+    selected: set[Pair],
 ) -> Proposal | Rejection:
     q = view.current
     try:
@@ -84,7 +90,7 @@ def _check(
     # through *every* caller and compare the entire resolvable promise set.
     changed = support(q, g.labels, replace_calls={site: calls})
     after = _broken(view, changed)
-    if after - broken or not broken - after:
+    if after - broken or not selected - after:
         return Rejection(site, c.origin, "No net repair across all paths")
     return Proposal(
         q.declarations[site].site,
@@ -92,17 +98,22 @@ def _check(
         c.bridge,
         encoded,
         g.names(g.masks[site] & ~bits),
-        tuple(sorted(broken - after)),
+        tuple(sorted(selected - after)),
     )
 
 
-def advise(q: Queries, donor: Path | None = None) -> Advice:
+def advise(
+    q: Queries, donor: Path | None = None, *, only: set[Pair] | None = None
+) -> Advice:
     """Treat each proposal independently. Never edit sources or grant a proof verdict."""
     view = Impact(q)
-    broken = _broken(view, view.guards)
+    broken = _broken(view, view.guards) if only is None or only else set()
+    selected = broken if only is None else broken & only
     report = Advice(str(donor) if donor else None, len(view.usage.promises))
+    if only is not None and not selected:
+        return report
     sites: dict[str, None] = {}
-    for target, ax in sorted(broken):
+    for target, ax in sorted(selected):
         bit = view.guards.masks[ax]
         hops = tuple(k for k in q.direct_calls(target) if view.guards.masks[k] & bit)
         helpers = tuple(
@@ -126,7 +137,7 @@ def advise(q: Queries, donor: Path | None = None) -> Advice:
     for site in sites:
         try:
             for candidate in search.candidates(site, hints.get(site)):
-                check = _check(view, search, g, broken, site, candidate)
+                check = _check(view, search, g, broken, site, candidate, selected)
                 if isinstance(check, Rejection):
                     report.rejected.append(check)
                 else:

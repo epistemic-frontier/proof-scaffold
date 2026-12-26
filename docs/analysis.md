@@ -29,6 +29,14 @@ report = checks.run(new, base=old)
 print(report.comparison, report.skipped)
 ```
 
+Use `checks = plan(delta=True)` in the example above for the
+[PR defaults](pr-review.md#only-issues-introduced-by-the-pr), or
+`plan(delta=True, select=("RV003", "RV026"))` to choose specific rules.
+Supply a baseline built with the same fact requirements and requested probes.
+This compares individual obligations independently of their line numbers.
+In particular, callers can introduce a new issue without an edit to the
+statement where the issue is reported. A missing baseline is an error.
+
 A review shares a lazy table of transitive support bitsets in a common
 label space. Local callers are collected for changed columns only. Reuse
 is scoped to this request. A changed call can alter the result for an
@@ -61,7 +69,8 @@ report = checks.run(new, base=old)
 RV027 reads the table alone. RV028 also uses assertion names and kinds
 from the two declaration maps. RV029 requests `Fact.OWNERS`. A missing
 change log or base yields a skip in the API. The CLI rejects incomplete
-table arguments before analysis. The checks never auto-discover tables.
+table arguments before analysis. The API requires explicit tables. The CLI patch mode also checks an
+existing `changes-set.txt` next to `set.mm` by default.
 
 ## Native selection in 0.3.1
 

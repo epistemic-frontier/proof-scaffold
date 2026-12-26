@@ -480,6 +480,7 @@ class Source:
         self.calls: dict[str, CallRow] = {}
         self._batch = Batch.current() if cache is None else None
         self._import_names: dict[str, str] = {}
+        self.overlay: Mapping[Path, Path] = {}
         self._started = False
         self._complete = False
 
@@ -511,6 +512,7 @@ class Source:
             if self._blocks
             else read_statements(
                 path,
+                physical=self.overlay.get(path),
                 describe=self._note if Fact.DESCRIPTIONS not in self.missing else None,
                 on_comment=self._comment_handler(path),
             )
@@ -528,6 +530,7 @@ class Source:
         if self._started:
             raise RuntimeError("A source collector can be consumed only once")
         self._started = True
+        self.overlay = graph.overlay
         cache = self.cache
         if (
             cache
@@ -535,7 +538,7 @@ class Source:
             and Fact.FRAMES in self.missing
             and (
                 Fact.DESCRIPTIONS in self.missing
-                or self.entry.stat().st_size < blocks._MIN
+                or self.overlay.get(self.entry, self.entry).stat().st_size < blocks._MIN
             )
         ):
             cache = None
@@ -600,7 +603,8 @@ class Source:
                         and Fact.CALLS not in self.missing
                         and (
                             len(graph.seen) > 1
-                            or self.entry.stat().st_size >= usage._MIN_BYTES
+                            or self.overlay.get(self.entry, self.entry).stat().st_size
+                            >= usage._MIN_BYTES
                         )
                     ):
                         self._graph = usage.CallGraph(

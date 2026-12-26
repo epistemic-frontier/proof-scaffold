@@ -369,3 +369,25 @@ def test_no_transitive_guess_across_package_names(
     assert set(compared["skipped"]) == {"RV010", "RV012"}
     assert "linked" in compared["skipped"]["RV010"]
     assert not compared["findings"]
+
+
+def test_patch_checks_inherited_callers_without_old_warnings(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    import difflib
+
+    install(project("p", DB, AVOID.replace("avoid-call", "avoid-dependency")))
+    source = USE + "\n$( Local. $) l $p T $= fresh $.\n$( Uses l. $) g $p T $= l $.\n"
+    project("book", source, deps=("p",))
+    patch = "".join(
+        difflib.unified_diff(
+            source.splitlines(True),
+            source.replace("= fresh", "= old").splitlines(True),
+            "a/book/main.mm",
+            "b/book/main.mm",
+        )
+    )
+    Path("pr.patch").write_text(patch)
+    r = lint(capsys, "--review-patch", "pr.patch")["review"][0]
+    assert inherited_findings(r) == [("l", "p::legacy"), ("g", "p::legacy")]
+    assert not r["skipped"]

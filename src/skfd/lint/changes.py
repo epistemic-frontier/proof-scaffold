@@ -16,7 +16,9 @@ from .model import Context, Rule
 from .promises import HISTORY, USAGE
 
 
-def comparison(view: Impact, codes: list[str]) -> dict[str, object]:
+def comparison(
+    view: Impact, codes: list[str], *, compact: bool = False
+) -> dict[str, object]:
     a, b = view.base, view.current
     assert a is not None
     old, new = set(theorems(a)), set(theorems(b))
@@ -26,9 +28,11 @@ def comparison(view: Impact, codes: list[str]) -> dict[str, object]:
         "rules": codes,
         "axiom_prefixes": view.prefixes,
         "common_theorems": len(old & new),
-        "added_theorems": sorted(new - old),
-        "removed_theorems": sorted(old - new),
     }
+    if compact:
+        return data
+    data["added_theorems"] = sorted(new - old)
+    data["removed_theorems"] = sorted(old - new)
     if all(Fact.PROOFS not in q.unavailable for q in (a, b)):
         data["changed_bodies"] = sorted(view.changed)
     return data

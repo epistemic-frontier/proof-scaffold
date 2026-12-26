@@ -65,19 +65,22 @@ def sarif(a: Analysis) -> dict[str, object]:
                 "level": "note",
                 "locations": [_location(a.root, f.path, f.line)],
             }
+            if report.delta:
+                record["baselineState"] = "new"
             if f.related:
                 text += " [Related statement](1)"
                 record["relatedLocations"] = [
                     {"id": 1, **_location(a.root, f.related.path, f.related.line)}
                 ]
             if isinstance(f, Observation):
+                properties: dict[str, object] = {}
                 if f.code == "RV026" and report.advice:
                     pair = (f.label, f.evidence["forbidden"])
                     advice = report.advice
                     conflict = next(
                         c for c in advice.conflicts if (c.target, c.forbidden) == pair
                     )
-                    record["properties"] = {
+                    properties = {
                         "scope": advice.scope,
                         "firstHops": conflict.first_hops,
                         "guardedHelpers": conflict.guarded_helpers,
@@ -91,6 +94,10 @@ def sarif(a: Analysis) -> dict[str, object]:
                             if r.site in conflict.sites
                         ],
                     }
+                if "first_change" in f.evidence:
+                    properties["firstChange"] = asdict(f)["evidence"]["first_change"]
+                if properties:
+                    record["properties"] = properties
                 sites = f.evidence.get("path_sites")
                 if (
                     isinstance(sites, tuple)

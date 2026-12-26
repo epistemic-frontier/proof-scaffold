@@ -17,7 +17,9 @@ _Key = tuple[str, ...]
 _Problem = tuple[_Key, Site, Site | None, str, dict[str, object]]
 
 
-def _problems(q: Queries, index: UsageIndex, code: str) -> Iterator[_Problem]:
+def _problems(
+    q: Queries, index: UsageIndex, code: str, *, delta: bool
+) -> Iterator[_Problem]:
     first: dict[_Key, Site] = {}
     for cmd in index.commands:
         anchor = cmd.source.preceding
@@ -63,7 +65,16 @@ def _problems(q: Queries, index: UsageIndex, code: str) -> Iterator[_Problem]:
             else:
                 first[key] = site
             duplicates = sorted(k for k, n in Counter(cmd.avoids).items() if n > 1)
-            if duplicates:
+            if delta:
+                for name in duplicates:
+                    yield (
+                        ("$member", target, name),
+                        site,
+                        anchor,
+                        "Repeated avoids member: " + name,
+                        {"duplicates": [name]},
+                    )
+            elif duplicates:
                 yield (
                     ("$member", *key, *duplicates),
                     site,
@@ -75,7 +86,16 @@ def _problems(q: Queries, index: UsageIndex, code: str) -> Iterator[_Problem]:
             missing = sorted(
                 {x for x in (target, *cmd.avoids) if not q.has_assertion(x)}
             )
-            if missing:
+            if delta:
+                for name in missing:
+                    yield (
+                        (target, name),
+                        site,
+                        anchor,
+                        "Unknown assertion in usage: " + name,
+                        {"unknown": [name]},
+                    )
+            elif missing:
                 yield (
                     (target, *missing),
                     site,
@@ -88,11 +108,18 @@ def _problems(q: Queries, index: UsageIndex, code: str) -> Iterator[_Problem]:
 def local_usage(ctx: Context) -> None:
     view = ctx.revisions
     before = (
-        Counter(row[0] for row in _problems(view.base, view.prior_usage, ctx.code))
+        Counter(
+            row[0]
+            for row in _problems(
+                view.base, view.prior_usage, ctx.code, delta=ctx.report.delta
+            )
+        )
         if view.base is not None
         else Counter()
     )
-    for key, site, related, msg, details in _problems(ctx.facts, view.usage, ctx.code):
+    for key, site, related, msg, details in _problems(
+        ctx.facts, view.usage, ctx.code, delta=ctx.report.delta
+    ):
         if before[key]:
             before[key] -= 1
         else:
@@ -112,21 +139,64 @@ def _path_evidence(q: Queries, route: tuple[str, ...]) -> dict[str, object]:
     }
 
 
+def _incomplete(index: UsageIndex, facts: Queries) -> Iterator[list[_Key]]:
+    """Compare unresolved members so fixing one cannot reintroduce another."""
+    for cmd in index.commands:
+        if not cmd.target:
+            yield [("syntax", " ".join(cmd.source.text.split()))]
+            continue
+        target = facts.declarations.get(cmd.target)
+        if target is None or target.kind != "$p":
+            yield [("target", cmd.target)]
+            continue
+        missing: list[_Key] = [
+            ("member", cmd.target, ref)
+            for ref in dict.fromkeys(cmd.avoids)
+            if (cmd.target, ref) not in index.promises
+        ]
+        if missing:
+            yield missing
+
+
 def check_promises(ctx: Context) -> None:
     view = ctx.revisions
     index = view.usage
     old: set[tuple[str, str]] = set()
-    if view.base is not None:
+    if view.base is not None and (not ctx.report.delta or view.prior_usage.promises):
         old = _violated(view.prior_usage, view.prior_guards)
-    broken = _violated(index, view.guards)
+    broken = (
+        _violated(index, view.guards)
+        if not ctx.report.delta or index.promises
+        else set()
+    )
     for k, ref in sorted(broken - old):
         route = view.guards.path(ctx.facts, k, ref)
-        ctx.observe(
-            index.promises[k, ref],
-            f"Usage forbids {ref}, reached via {route[1]}",
-            {"forbidden": ref, **_path_evidence(ctx.facts, route)},
-            ctx.facts.declarations[ref].site,
-        )
+        site = index.promises[k, ref]
+        message = f"Usage forbids {ref}, reached via {route[1]}"
+        evidence = {"forbidden": ref, **_path_evidence(ctx.facts, route)}
+        if ctx.report.delta and view.base is not None:
+            # Keep the obligation as the primary location. Also show the
+            # first new invocation along this particular decoded witness.
+            if (k, ref) not in view.prior_usage.promises:
+                evidence["first_change"] = {"kind": "new-obligation", "site": site}
+            else:
+                for caller, callee in zip(route, route[1:], strict=False):
+                    prev = view.base.declarations.get(caller)
+                    if (
+                        prev
+                        and prev.kind == "$p"
+                        and callee in view.base.direct_calls(caller)
+                    ):
+                        continue
+                    changed = ctx.facts.declarations[caller].site
+                    message += f". New call {caller} -> {callee} at {changed.path}:{changed.line}"
+                    evidence["first_change"] = {
+                        "kind": "new-call",
+                        "site": changed,
+                        "callee": callee,
+                    }
+                    break
+        ctx.observe(site, message, evidence, ctx.facts.declarations[ref].site)
     ctx.report.usage_checks = {
         "commands": len(index.commands),
         "checked_pairs": len(index.promises),
@@ -134,6 +204,27 @@ def check_promises(ctx: Context) -> None:
         "existing_violations": len(broken & old),
         "incomplete": index.incomplete,
     }
+    if ctx.report.delta:
+        ctx.report.usage_checks["violations"] = len(broken - old)
+        del ctx.report.usage_checks["existing_violations"]
+
+        assert view.base is not None
+        prior = Counter(
+            k for row in _incomplete(view.prior_usage, view.base) for k in row
+        )
+        count = 0
+        for row in _incomplete(index, ctx.facts):
+            count += int(any(not prior[key] for key in row))
+            for key in row:
+                if prior[key]:
+                    prior[key] -= 1
+        ctx.report.usage_checks["new_incomplete"] = count
+        del ctx.report.usage_checks["incomplete"]
+        if count:
+            ctx.report.skipped["RV026:current"] = (
+                f"{count} additional usage commands not fully checked"
+            )
+        return
     for side, idx in (
         ("current", index),
         ("base", view.prior_usage if view.base else None),
@@ -210,8 +301,11 @@ def withdrawn(ctx: Context) -> None:
     if a is None:
         raise Unavailable("Requires --review-base")
     prior = view.prior_usage.promises
+    gone = prior.keys() - view.usage.promises.keys()
+    if not gone and ctx.report.delta:
+        return
     support = view.guards
-    for k, ref in sorted(prior.keys() - view.usage.promises.keys()):
+    for k, ref in sorted(gone):
         d, ax = b.declarations.get(k), b.declarations.get(ref)
         if not d or d.kind != "$p" or not ax or ax.kind != "$a":
             continue

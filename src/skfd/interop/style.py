@@ -15,6 +15,7 @@ from skfd.analysis import AnalysisCache, ChangeLog, Fact, Queries, Unavailable
 from skfd.analysis.advice import advise
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
+from skfd.lint.model import Observation
 from skfd.lint.packages import Inherited, resolve
 from skfd.verifier.mmverify import MMError
 
@@ -69,6 +70,10 @@ class Analysis:
     changes: ChangeLog | None = None
     advice: bool = False
     donor: Path | None = None
+    delta: bool = False
+    overlay: dict[Path, Path] = field(default_factory=dict)
+    absent: set[Path] = field(default_factory=set)
+    inherit_delta: bool = False
 
     def review_plan(self) -> Plan:
         return plan(
@@ -79,6 +84,7 @@ class Analysis:
             probe=self.probe,
             bounds=self.bounds,
             changes=self.changes,
+            delta=self.delta,
         )
 
     def imported(self, name: str, expected: str | None) -> set[str] | None:
@@ -120,7 +126,7 @@ class Analysis:
         lint: bool,
         ignored: tuple[str, ...] = (),
     ) -> None:
-        graph = IncludeGraph(base)
+        graph = IncludeGraph(base, overlay=self.overlay, absent=self.absent)
         known: set[str] = set()
         dynamic = False
         if lint:
@@ -134,7 +140,7 @@ class Analysis:
         before = len(self.issues)
         selection = self.review_plan() if lint and self.review else None
         inherited = Inherited()
-        if selection and not self.review_rules and imports:
+        if selection and (not self.review_rules or self.inherit_delta) and imports:
             inherited = resolve(
                 self.root,
                 {k: self.providers[k].manifest for k in imports},
@@ -149,7 +155,7 @@ class Analysis:
                 selection.requires | extra,
                 cache=self.cache,
                 retain=selection.reads | extra,
-                probe=() if self.capture else selection.probe,
+                probe=() if self.capture and not self.delta else selection.probe,
             )
             if selection
             else None
@@ -265,7 +271,12 @@ class Analysis:
             if len(scopes) > 1:
                 current, number, _ = scopes[-1]
                 error("MM003", "Unclosed scope")
-            if lint and not declared and not path.stat().st_size:
+            if (
+                lint
+                and not declared
+                and path not in self.absent
+                and not self.overlay.get(path, path).stat().st_size
+            ):
                 error("MM001", "Empty Metamath source")
         except (ValueError, MMError) as exc:
             if graph.active:
@@ -283,7 +294,14 @@ class Analysis:
                 )
                 if facts is not None:
                     try:
-                        report.advice = advise(facts, self.donor)
+                        only = None
+                        if self.delta:
+                            only = {
+                                (f.label, str(f.evidence["forbidden"]))
+                                for f in report.findings
+                                if isinstance(f, Observation) and f.code == "RV026"
+                            }
+                        report.advice = advise(facts, self.donor, only=only)
                     except Unavailable as exc:
                         report.skipped["advice"] = str(exc)
                 inherited.annotate(report)

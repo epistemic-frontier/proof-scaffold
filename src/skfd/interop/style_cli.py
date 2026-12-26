@@ -6,20 +6,22 @@ import argparse
 import difflib
 import json
 import sys
+import tempfile
 from collections import defaultdict
 from contextlib import nullcontext
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from skfd.analysis import AnalysisCache, ChangeLog
 from skfd.analysis._calls import call_backend
-from skfd.lint import PREVIEW, RULES, Report
+from skfd.lint import DELTA_RULES, PREVIEW, RULES, Report
 from skfd.lint.changes import CHANGE_RULES
 from skfd.lint.changelog import LOG_RULES
 from skfd.lint.model import Finding, Observation
 from skfd.lint.promises import HISTORY, USAGE
 
 from .project import read_project, validate_rule_id
+from .review_patch import ReviewPatch, Version, materialize
 from .store import Manifest, locate, validate_name
 from .style import Analysis, Issue, format_mm, format_python, replace_source
 
@@ -60,7 +62,7 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
     imports = (
         [validate_name(k) for k in args.require] if lint and args.require else None
     )
-    if not path.exists() and Path(target).name == target:
+    if path not in a.overlay and not path.exists() and Path(target).name == target:
         unit = locate(a.root, target)
         if unit:
             if not lint and not (args.check or args.diff):
@@ -78,12 +80,16 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             else:
                 a.python(base / m.entry, m.dependencies)
             return
-    if not path.exists():
+    if path not in a.overlay and not path.exists():
         raise ValueError(f"Source not found: {path}")
     folder = path if path.is_dir() else path.parent
-    project = read_project(folder, review=a.review and not a.review_rules)
+    project = read_project(
+        folder, review=a.review and (not a.review_rules or a.inherit_delta)
+    )
     if project is None and folder != a.root and folder.is_relative_to(a.root):
-        project = read_project(a.root, review=a.review and not a.review_rules)
+        project = read_project(
+            a.root, review=a.review and (not a.review_rules or a.inherit_delta)
+        )
     if imports is None and project:
         imports = project.imports
     if path.is_dir() and project and project.entry:
@@ -123,10 +129,15 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
 
 
 def _print_review(report: Report) -> None:
-    print(
-        f"Review {report.entry}: {report.theorems} $p, "
-        f"{len(report.axiomatic_statements)} $a, {len(report.findings)} advisories"
-    )
+    if report.delta:
+        print(
+            f"Delta review of {report.entry} found {len(report.findings)} new advisories"
+        )
+    else:
+        print(
+            f"Review {report.entry}: {report.theorems} $p, "
+            f"{len(report.axiomatic_statements)} $a, {len(report.findings)} advisories"
+        )
     if report.comparison:
         info = report.comparison
         print(f"  Against {info['base']} ({info['common_theorems']} common theorems)")
@@ -143,10 +154,15 @@ def _print_review(report: Report) -> None:
             )
     if report.usage_checks is not None:
         usage = report.usage_checks
-        print(
-            f"  $j usage: commands={usage['commands']}, checked pairs={usage['checked_pairs']}, "
-            f"violations={usage['violations']} (existing={usage['existing_violations']})"
-        )
+        if report.delta:
+            print(
+                f"  New usage violations={usage['violations']} across {usage['checked_pairs']} checked pairs"
+            )
+        else:
+            print(
+                f"  $j usage: commands={usage['commands']}, checked pairs={usage['checked_pairs']}, "
+                f"violations={usage['violations']} (existing={usage['existing_violations']})"
+            )
     if report.advice is not None:
         info_advice = report.advice
         print(
@@ -251,10 +267,127 @@ def _print_review(report: Report) -> None:
         print(f"  Showing up to {limit} per group. Use --json for every location.")
 
 
+def _delta_entries(
+    a: Analysis, args: argparse.Namespace, patch: ReviewPatch | None
+) -> None:
+    """Run one pair per entry. Never share a baseline or a change log across entries."""
+    if patch and not patch.entries:
+        return
+    targets = args.sources or ([str(p) for p in patch.entries] if patch else [])
+    if not targets or (not patch and len(targets) != 1):
+        raise ValueError("--review-delta needs a base and one head entry")
+    logs = tuple(r.code for r in LOG_RULES)
+    reached: set[Path] = set()
+    for target in targets:
+        path = a.root / target
+        if not args.sources and path in reached:
+            continue
+        before = patch.before if patch else Version()
+        after = patch.after if patch else Version()
+        rules = a.review_rules
+        changes = a.changes
+        if (
+            patch
+            and path.name == "set.mm"
+            and (a.inherit_delta or set(logs).intersection(rules))
+        ):
+            changes = patch.changes(path)
+            if changes:
+                a.files.add(path.with_name("changes-set.txt"))
+                if a.inherit_delta:
+                    rules = (*rules, *logs)
+        if set(logs).intersection(rules) and not changes:
+            raise ValueError("Changes review requires changes-set.txt for this entry")
+        old = replace(
+            a,
+            issues=[],
+            files=set(),
+            reports=[],
+            review_rules=rules,
+            overlay=before.files,
+            absent=before.absent,
+            capture=True,
+            advice=False,
+        )
+        _collect(old, args, target if patch else args.review_delta)
+        if old.issues or old.snapshot is None:
+            raise ValueError(
+                f"Cannot establish a static baseline for {target}. Check the base separately."
+            )
+        current = replace(
+            a,
+            files=set(),
+            review_rules=rules,
+            changes=changes,
+            overlay=after.files,
+            absent=after.absent,
+            baseline=old.snapshot,
+        )
+        _collect(current, args, target)
+        if a.issues:
+            return
+        reached.update(old.files | current.files)
+        a.files.update(current.files)
+        if patch and a.reports:
+            report = a.reports[-1]
+            if report.comparison is not None:
+                report.comparison.update(
+                    input="patch",
+                    supplied_side="head" if args.patch_head else "base",
+                    ignored_files=patch.ignored,
+                )
+        del old, current
+    if patch:
+        missing = sorted(
+            str(k)
+            for k in patch.after.files
+            if k not in reached
+            and k not in a.files
+            and not (k.name == "changes-set.txt" and k.with_name("set.mm") in reached)
+        )
+        if missing:
+            raise ValueError(
+                "Patch paths outside selected entries: " + ", ".join(missing)
+            )
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.cmd != "lint" or args.review_patch is None:
+        return _local(args)
+    root = (args.root or Path.cwd()).resolve()
+    with tempfile.TemporaryDirectory(prefix="skfd-review-") as temp:
+        try:
+            if args.review_patch == "-":
+                raw = (
+                    sys.stdin.buffer.read()
+                    if hasattr(sys.stdin, "buffer")
+                    else sys.stdin.read().encode()
+                )
+            else:
+                raw = (root / args.review_patch).read_bytes()
+            # A standalone file outside the current project carries its own include root.
+            if not args.root and len(args.sources) == 1:
+                entry = (root / args.sources[0]).absolute()
+                if not entry.is_relative_to(root):
+                    root = entry.parent.resolve()
+            patch = materialize(raw, root, Path(temp), head=args.patch_head)
+        except (OSError, ValueError) as exc:
+            return _local(args, patch_error=str(exc))
+        return _local(args, patch=patch)
+
+
+def _local(
+    args: argparse.Namespace, *, patch: ReviewPatch | None = None, patch_error: str = ""
+) -> int:
     targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
     rules = tuple(args.review_rule) if args.cmd == "lint" else ()
-    base = args.review_base if args.cmd == "lint" else None
+    delta = args.cmd == "lint" and (
+        args.review_delta is not None or args.review_patch is not None
+    )
+    defaults = delta and not rules and not args.review_usage
+    if defaults:
+        rules = DELTA_RULES
+    base = (args.review_base or args.review_delta) if args.cmd == "lint" else None
     prefixes = tuple(args.review_axiom_prefix) if args.cmd == "lint" else ()
     probe = tuple(args.review_dv) if args.cmd == "lint" else ()
     bounds = tuple(args.review_axiom_bound) if args.cmd == "lint" else ()
@@ -262,10 +395,12 @@ def _run(args: argparse.Namespace) -> int:
     tables = args.review_changes if args.cmd == "lint" else None
     donor = args.review_donor if args.cmd == "lint" else None
     advice = args.cmd == "lint" and (args.review_advice or donor is not None)
-    if args.cmd == "lint" and (args.review_usage or advice):
+    if args.cmd == "lint" and (args.review_usage or (advice and not delta)):
         rules = (*rules, *(r.code for r in USAGE))
-        if base is not None:
+        if base is not None or patch:
             rules = (*rules, *(r.code for r in HISTORY))
+    if delta and advice and "RV026" not in rules:
+        rules = (*rules, "RV026")
     log_codes = tuple(r.code for r in LOG_RULES)
     if tables and not set(rules).intersection(log_codes):
         rules = (*rules, *log_codes)
@@ -300,11 +435,41 @@ def _run(args: argparse.Namespace) -> int:
         caller_limit=None if limit == "all" else int(limit or "2"),
         review_targets=targets,
         advice=advice,
+        delta=delta,
+        inherit_delta=defaults,
     )
+    if patch_error:
+        a.issues.append(Issue(args.review_patch, 1, "SK001", patch_error))
+    if args.cmd == "lint" and args.patch_head and args.review_patch is None:
+        a.issues.append(Issue(".", 1, "SK001", "--patch-head requires --review-patch"))
+    if args.cmd == "lint" and args.fail_on_new and not delta:
+        a.issues.append(
+            Issue(
+                ".",
+                1,
+                "SK001",
+                "--fail-on-new requires --review-delta or --review-patch",
+            )
+        )
+    if patch and tables:
+        a.issues.append(
+            Issue(
+                ".",
+                1,
+                "SK001",
+                "Supply changes-set.txt hunks in the patch or compare two local files",
+            )
+        )
+    if delta and args.review_backend == "native":
+        a.issues.append(
+            Issue(".", 1, "SK001", "Delta review requires the Python backend")
+        )
     if advice:
         if donor is not None:
             a.donor = a.root / donor
-        if len(args.sources) != 1 or Path(args.sources[0]).suffix != ".mm":
+        if not patch and (
+            len(args.sources) != 1 or Path(args.sources[0]).suffix != ".mm"
+        ):
             a.issues.append(
                 Issue(".", 1, "SK001", "Advice requires one linked .mm entry")
             )
@@ -312,7 +477,7 @@ def _run(args: argparse.Namespace) -> int:
             a.issues.append(
                 Issue(".", 1, "SK001", "Proof advice requires the Python backend")
             )
-    if set(rules).intersection(log_codes):
+    if not patch and set(rules).intersection(log_codes):
         if not tables or base is None:
             a.issues.append(
                 Issue(
@@ -345,10 +510,14 @@ def _run(args: argparse.Namespace) -> int:
                 "--review-axiom-prefix requires RV010, RV012, RV018, RV030, RV031 or --review-base",
             )
         )
-    if base is not None and (
-        len(args.sources) > 1
-        or not set(rules).intersection(
-            r.code for r in PREVIEW if r.code not in ("RV017", "RV018")
+    if (
+        not delta
+        and base is not None
+        and (
+            len(args.sources) > 1
+            or not set(rules).intersection(
+                r.code for r in PREVIEW if r.code not in ("RV017", "RV018")
+            )
         )
     ):
         a.issues.append(
@@ -362,7 +531,9 @@ def _run(args: argparse.Namespace) -> int:
     explicit = args.cmd == "lint" and args.review_backend is not None
     if args.cmd == "lint":
         reason = "requested" if explicit else "default"
-        if advice:
+        if delta:
+            reason = "delta"
+        elif advice:
             reason = "proof-advice"
         elif not a.issues and a.review and args.review_backend != "python":
             from ._native_review import review
@@ -395,7 +566,15 @@ def _run(args: argparse.Namespace) -> int:
             backend = "unavailable" if a.issues else "python"
             print(f"review backend={backend} reason={reason}", file=sys.stderr)
 
-    if not a.issues:
+    if delta and not a.issues:
+        try:
+            with call_backend(None) if explicit else nullcontext():
+                _delta_entries(a, args, patch)
+        except (ValueError, OSError, TypeError) as exc:
+            a.issues.append(Issue(str(base or args.review_patch), 1, "SK001", str(exc)))
+        if a.issues:
+            a.reports.clear()
+    elif not a.issues:
         with call_backend(None) if explicit else nullcontext():
             if base is not None:
                 old = Analysis(
@@ -458,6 +637,8 @@ def _run(args: argparse.Namespace) -> int:
                 else:
                     replace_source(path, before, after)
     ok = not a.issues and not (changed and (args.check or args.diff))
+    if delta and args.fail_on_new and any(r.findings or r.skipped for r in a.reports):
+        ok = False
     if args.cmd == "lint" and args.sarif:
         from .sarif import sarif
 
@@ -480,7 +661,9 @@ def _run(args: argparse.Namespace) -> int:
         for d in a.issues:
             print(f"{d.path}:{d.line}: {d.code} {d.message}", file=sys.stderr)
         if a.review:
-            if not a.reports:
+            if patch and not patch.entries and not a.issues:
+                print("No Metamath or changes-set.txt hunks to review.")
+            elif not a.reports:
                 print("Review: no Metamath entries passed static checks.")
             for report in a.reports:
                 _print_review(report)
@@ -587,7 +770,28 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         metavar="N|all",
         help="Show changed lemmas with at most N distinct callers on either side, or all (default 2).",
     )
+    scope = lint.add_mutually_exclusive_group()
+    scope.add_argument(
+        "--review-delta",
+        metavar="BASE",
+        help="Review only newly introduced problems relative to one local baseline.",
+    )
+    scope.add_argument(
+        "--review-patch",
+        metavar="PATCH",
+        help="Review new issues in a unified diff against the base tree. Use - for stdin.",
+    )
     lint.add_argument(
+        "--patch-head",
+        action="store_true",
+        help="With --review-patch, the source tree already contains the patch.",
+    )
+    lint.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="Exit nonzero on new advisories or skipped checks in delta or patch review.",
+    )
+    scope.add_argument(
         "--review-base",
         metavar="BASE",
         help="Compare a single Metamath entry with a local old entry. Selects RV009-RV012 unless overridden.",

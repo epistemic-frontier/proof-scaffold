@@ -133,7 +133,7 @@ def crossings(ctx: Context) -> None:
 
 def constants(ctx: Context) -> None:
     q = ctx.facts
-    for d in q.declarations.values():
+    for d in ctx.declarations():
         here = q.owner(d.site.label)
         if not here:
             continue

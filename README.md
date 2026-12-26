@@ -20,11 +20,18 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 ## Review a pull request · development preview
 
 ```sh
+skfd lint --review-patch pr.diff
+skfd lint --review-delta before.mm after.mm --fail-on-new
 skfd lint --review-base before.mm after.mm
 skfd lint --review-dv reu6f set.mm --json
 skfd lint --review-usage set.mm --json
 skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/changes-set.txt new/set.mm
 ```
+
+For only new issues, supply a unified diff from the base directory or a pair
+of snapshots. Add `--patch-head` on a checkout that already contains the diff.
+Use `--review-advice` to search for repairs to new usage violations.
+The optional `--fail-on-new` gate also fails on skipped checks.
 
 Trace axiom changes through unchanged proofs, compare lemma callers and
 hypotheses, and inspect distinct-variable obligations. Check written

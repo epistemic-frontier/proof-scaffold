@@ -6,7 +6,41 @@
 
 在 [set.mm #5542](https://github.com/metamath/set.mm/pull/5542#discussion_r4288846481) 的 48,082 条同名定理中，19 条改动了结论或证明，15 条的公理依赖随之变化。另有 **90 条**正文未动，依赖也发生了变化。以 `acsinfd` 为例，旧证明经 `acsmap2d` 调用 `acsmapd`，用到了 `ax-inf2` 和 `ax-reg`。这三条里只有最后一条改了正文。按调用关系向上追，能把许多条提醒归到同一处改动。
 
-## 从一次提交开始
+## 只检查本次改动引入的问题
+
+在安装了本分支开发版的环境里，进入数据库根目录。已有统一格式的补丁时，在改动前的工作树运行第一条。已检出 PR 分支时运行第二条。手头只有两个版本时用第三条。
+
+```sh
+skfd lint --review-patch pr.diff
+skfd lint --review-patch pr.diff --patch-head
+skfd lint --review-delta before.mm after.mm
+```
+
+在 CI 中检出 PR 的实际提交，并取到目标分支的共同祖先。以下 Bash 示例假定目标分支为 `origin/develop`。替换为本次 PR 的目标分支即可。
+
+```bash
+set -o pipefail
+git diff --no-ext-diff --no-renames --full-index origin/develop...HEAD -- set.mm changes-set.txt |
+  skfd lint --review-patch - --patch-head --fail-on-new
+```
+
+- 默认检查 RV001–RV007、RV009、RV022–RV026、RV032 及生效的包级规则。补丁模式遇到同目录的 `set.mm` 和 `changes-set.txt` 时还检查 RV027–RV029，即使只改了其中一个文件。两个独立版本可用 `--review-changes old/changes-set.txt new/changes-set.txt` 指定表。
+- 如只阻止新增的禁用依赖，追加 `--review-rule RV026`。加 `--review-advice` 只为新增冲突搜索替换证明。显式指定内置规则会替代默认选择。`--review-rule RV010` 可另看公理依赖的增减，包括依赖减少。`--review-usage` 还会提示修订记录和可新增的承诺。
+- 静态检查失败或补丁不匹配时返回非零。旧版须能通过静态检查，否则无法建立基准。`--fail-on-new` 还会在有新增提示或规则跳过时返回非零。空差异、只有无关文本的差异正常通过。`--json` 输出逐项证据，`--sarif` 将新增提示标记为 `baselineState: new`。
+
+### “新增”怎样判定
+
+按规则、标签和具体问题比较，保留重复次数。只移行、只改写周围文字、已经修复的问题都不会重报。某条定理违反同一条禁用承诺，换一条路径仍算旧问题。反过来，改动一个引理就可能让未改动的调用方违反承诺。RV026 的 `evidence.first_change` 给出一条证据路径上的首个新增调用，或新增的承诺。位置指向声明起始行。若有多条路径，这个位置未必是唯一修复点。
+
+例如，撤销下文 `iset.mm` 的 `eqabbw` 修复，新增的两项冲突分别位于 `eqabcbw` 和 `ab0w`。正向应用同一修复，新增冲突为零。另一个例子是 [#4950](https://github.com/metamath/set.mm/pull/4950)，新版全量审查仍有 9 处 RV022 提示。只选 RV022–RV026 做增量审查，结果为零。默认选择还给出两条关于标签改名的提示，分别是 RV004 和 RV029。
+
+### 输入范围
+
+命令只读源文件，用临时副本还原另一侧。支持 UTF-8 统一文本差异、标准 Git 路径和 `/dev/null` 创建或删除。要求补丁的坐标、上下文和所附 Git 对象号匹配。请用 `git diff --no-renames` 输出，排除二进制差异和纯权限变化。对独立的多份 `.mm` 自动逐个比较。改动被包含文件时请指定完整入口，例如 `skfd lint --review-patch pr.diff main.mm`。入口未覆盖的 `.mm` 改动会报错。项目配置和已安装依赖取自当前环境。
+
+首次运行仍读取两侧的上下文。重复审查可用 `--review-cache .skfd-review-cache` 复用分析结果，用 `--review-cache-stats` 查看复用量。该模式由 Python 后端执行。证明有效性仍需验证器判定。
+
+## 查看两版之间的全部依赖变化
 
 在此分支安装开发版。准备两个版本的数据库，含有 `$[ ... $]` 时分别保留各自目录结构。
 
@@ -17,7 +51,7 @@ uv run --frozen skfd lint --review-base before.mm after.mm --json > review.json
 uv run --frozen skfd lint --review-base before.mm after.mm --sarif > review.sarif
 ```
 
-先看 `diagnostics` 和 `review[0].skipped`。静态检查失败会阻止相应审查。证据不足时会说明原因。规则给出的建议不改变退出码。可用 `--show-backend` 查看本次选择的后端。新增规则由 Python 路径执行。通常的 `--review` 输出保持原样。
+先看 `diagnostics` 和 `review[0].skipped`。静态检查失败会阻止相应审查。证据不足时会说明原因。在 `--review-base` 模式下，建议不改变退出码。可用 `--show-backend` 查看本次选择的后端。新增规则由 Python 路径执行。通常的 `--review` 输出保持原样。
 
 | 默认差分规则 | 读结果时要注意什么 |
 | --- | --- |
@@ -68,7 +102,7 @@ skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/chan
 | RV031 | 在这样的改动中去掉了仍存在的依赖，尚未用 `usage` 保护。与是否已有署名记录分别判断。 |
 | RV032 | 定理和受保护的 `$a` 还在，旧声明消失或失效。区分仍然避开与重新使用，后者给出路径。 |
 
-仅解释语句之间、以 `$j usage` 开头的单指令注释。每个标签用单引号括起，标签之间用空白分隔，以分号结束。`usage_checks.commands` 是出现次数，`checked_pairs` 是可核验的不同标签对数。格式不支持或只能核验一部分时，查看 `incomplete` 与 `skipped`。对比两个版本时，RV026 只报告新增冲突，摘要分别计入当前的全部冲突与延续的冲突。RV030、RV031 默认只看 `ax-`，可改前缀。RV026、RV032 始终依据指令明确点名的 `$a`，包括定义和语法公理。
+仅解释语句之间、以 `$j usage` 开头的单指令注释。每个标签用单引号括起，标签之间用空白分隔，以分号结束。`usage_checks.commands` 是出现次数，`checked_pairs` 是可核验的不同标签对数。格式不支持或只能核验一部分时，查看 `incomplete` 与 `skipped`。对比两个版本时，RV026 只报告新增冲突。`--review-base` 的摘要分别计入当前的全部冲突与延续的冲突。补丁和增量模式下，`violations` 只计新增冲突，`new_incomplete` 统计含新增未核验项的指令数。RV030、RV031 默认只看 `ax-`，可改前缀。RV026、RV032 始终依据指令明确点名的 `$a`，包括定义和语法公理。
 
 变更表须提供前后两个普通 UTF-8 文件。只读 `DONE:` 之后可识别的日期行。按日期、旧名、去向及重复次数抵消旧记录，忽略说明和空白。`[same]` 和 `[--same--]` 表示保留原名，横线表示删除。RV029 对同名迁移还识别 `prefix* [same]` 和旧版同文件、同一 mathbox 内的正向闭区间 `~ FIRST to ~ LAST`。整节迁移说明没有逐项列出成员，按原 mathbox 合并提示，证据中保留所有标签。mathbox 内改名后移出、自由文字中的成员关系仍须人工核对。RV029 的文本示例较多时，批量清理的 `OLD` 后缀标签排在其他改动之后。JSON 与 SARIF 保留全部位置。
 
@@ -89,7 +123,7 @@ skfd lint --review-donor set.mm iset.mm --json
 
 ### 如何读建议
 
-- `review[0].advice.conflicts` 列出当前所有冲突，含与基准比较时延续的冲突。`first_hops` 是能到达禁用标签的全部直接调用。`guarded_helpers` 是已经声明且满足同一限制的直接调用。`sites` 是选定路径上纳入搜索的定理。
+- `review[0].advice.conflicts` 在补丁或增量模式只列新增冲突。其他模式列出当前全部冲突。`first_hops` 是能到达禁用标签的全部直接调用。`guarded_helpers` 是已经声明且满足同一限制的直接调用。`sites` 是选定路径上纳入搜索的定理。
 - `proposals` 中每条独立使用。只将 `site` 的 `$=` 与 `$.` 之间换成 `proof`，再验证全库。`bridge` 用供体引理的形参说明缺失调用如何转换。`removes` 是修改点减少的 `$a`，`resolves` 是重新计算所有调用方后消失的冲突对。原 RV026 提示仍然保留。SARIF 将对应数据放入结果的 `properties`。
 - `rejected` 说明拒绝原因。`forbidden` 列出扩大依赖的候选会命中的修改点自身的禁用项。检查 `usage_checks.incomplete` 及 `skipped`，未解析的承诺不计入复核。
 

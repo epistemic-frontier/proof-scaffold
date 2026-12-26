@@ -41,7 +41,9 @@ class Collective:
         return self.date, self.prefix, self.span, self.note
 
 
-def _rows(path: Path) -> tuple[list[Change], list[Collective]]:
+def _rows(
+    path: Path, logical: Path | None = None
+) -> tuple[list[Change], list[Collective]]:
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"Expected regular changes table: {path}")
     rows = []
@@ -56,7 +58,7 @@ def _rows(path: Path) -> tuple[list[Change], list[Collective]]:
             continue
         date, old, dest = cols[:3]
         date = date.removeprefix("0") if date[1] != "-" else date
-        site = Site(str(path), line, old)
+        site = Site(str(logical or path), line, old)
         same = dest.lower() in ("[same]", "[--same--]")
         if old.endswith("*") and _LABEL.fullmatch(old[:-1]) and same:
             groups.append(Collective(site, date, prefix=old[:-1]))
@@ -75,7 +77,7 @@ def _rows(path: Path) -> tuple[list[Change], list[Collective]]:
             target = old if same else dest if dest.strip("-") else None
             rows.append(Change(site, date, target, same))
     if not done:
-        raise ValueError(f"Missing DONE: heading in {path}")
+        raise ValueError(f"Missing DONE: heading in {logical or path}")
     return rows, groups
 
 
@@ -87,10 +89,12 @@ class ChangeLog:
     groups: tuple[Collective, ...] = ()
 
     @classmethod
-    def compare(cls, base: Path, head: Path) -> ChangeLog:
+    def compare(
+        cls, base: Path, head: Path, *, logical: Path | None = None
+    ) -> ChangeLog:
         """Cancel unchanged row keys including multiplicity, ignoring label-row notes."""
-        old, prior_groups = _rows(base)
-        new, current_groups = _rows(head)
+        old, prior_groups = _rows(base, logical)
+        new, current_groups = _rows(head, logical)
         prior = Counter(r.key for r in old)
         added = []
         for row in new:
@@ -105,4 +109,6 @@ class ChangeLog:
                 counts[item.key] -= 1
             else:
                 groups.append(item)
-        return cls(str(base), str(head), tuple(added), tuple(groups))
+        return cls(
+            str(logical or base), str(logical or head), tuple(added), tuple(groups)
+        )

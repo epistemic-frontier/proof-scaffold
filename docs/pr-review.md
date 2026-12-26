@@ -145,6 +145,57 @@ The [pinned controls](../benchmarks/project033/README.md#usage-and-change-log-co
 include complete reviewed snapshots, merge results and an independent
 Metamath C trace of all 3,756 explicit pairs.
 
+## Search for a replacement proof
+
+```sh
+skfd lint --review-advice set.mm
+skfd lint --review-donor set.mm iset.mm --json
+```
+
+The first command tries earlier local assertions with a literally matching
+conclusion. The second also tries same-label proof templates from the named
+donor. The last argument is the receiving database. Both imply
+`--review-usage` and need one linked `.mm` entry on the Python backend.
+They never write a proof or change a guard.
+
+In the [pinned databases](https://github.com/metamath/set.mm/commit/633dcff125972c61cb066e9ffc226895db38858c),
+`iset.mm` reaches `df-clel` through `eqabbw` in both `eqabcbw` and `ab0w`.
+The corresponding proof in `set.mm` uses a missing `sbievw`. The existing
+`$d ps x $.` allows `nfv` to supply `F/ x ps` for either `sbiev` or `sbie`.
+Each edit to `eqabbw` alone passed Metamath C on all 16,615 proofs and
+satisfied all 209 pairs. In `set.mm`, `axregszf` reaches both `df-clab` and
+`df-cleq` through both `n0` and `disj1`. A direct call to `zfregs` would hit
+12 forbidden labels. The expanded statement `axregscl` honors both guards
+but has a different conclusion.
+
+Read `review[0].advice` alongside the original findings.
+
+- `conflicts` includes all current broken pairs, including inherited failures
+  during a comparison. `first_hops` lists every direct call reaching the
+  forbidden label. `guarded_helpers` lists direct calls explicitly promising
+  and meeting that constraint. `sites` lists searched declarations on one path.
+- Treat each `proposals` entry independently. Substitute `proof` between
+  `$=` and `$.` at `site` and verify the entire database. `bridge` names
+  a missing donor rule followed by a derivation using its formal arguments.
+  `removes` refers to the edited site. `resolves` lists broken pairs cleared
+  after recomputing all callers. RV026 remains visible. SARIF includes the
+  corresponding evidence in result properties.
+- `rejected` records failed attempts. For support increases, `forbidden`
+  records the edited site's own guards hit by the candidate. Check
+  `usage_checks.incomplete` and `skipped` for obligations outside the graph.
+
+Local replay trusts earlier target contracts. It checks the emitted compressed
+body against the original mandatory hypotheses and disjoint conditions.
+Proposals may add no transitive `$a` label, including syntax and definitions.
+Donor conclusions and ordered hypothesis formulas must match literally.
+Hypothesis labels can differ. One missing call schema can be adapted, with
+at most one extra premise supplied by an earlier assertion under a typed
+renaming without essential hypotheses. Optional dummy hypotheses are outside
+the search. The first 16 sites per path and 128 sites overall are eligible,
+with up to 16 local and 16 donor choices per site. Donor streams and expanded
+proofs are bounded at 4,096 steps with a separate expansion work limit.
+Inspect `truncated` for these limits. An empty search never proves necessity.
+
 ## Bound a proof and trace its obligations
 
 ```sh

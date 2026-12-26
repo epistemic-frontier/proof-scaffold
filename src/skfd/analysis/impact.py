@@ -61,7 +61,12 @@ class Support:
         return out
 
 
-def support(q: Queries, labels: tuple[str, ...]) -> Support:
+def support(
+    q: Queries,
+    labels: tuple[str, ...],
+    *,
+    replace_calls: Mapping[str, set[str]] | None = None,
+) -> Support:
     """Propagate exact reachable $a labels once, in declaration order."""
     _require(q, Fact.CALLS)
     if q.imports:
@@ -75,7 +80,12 @@ def support(q: Queries, labels: tuple[str, ...]) -> Support:
             masks[k] = 1 << slots[k] if k in slots else 0
         elif d.kind == "$p":
             bits = 0
-            for ref in q.direct_calls(k):
+            calls = (
+                replace_calls[k]
+                if replace_calls and k in replace_calls
+                else q.direct_calls(k)
+            )
+            for ref in calls:
                 if ref not in masks:
                     raise Unavailable(f"{k}: missing earlier assertion {ref}")
                 bits |= masks[ref]

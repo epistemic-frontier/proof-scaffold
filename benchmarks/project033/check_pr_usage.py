@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -17,8 +18,11 @@ EXPECTED: dict[str, tuple[int, int, int, set[tuple[str, str]]]] = {
 }
 
 
-def check(source: Path, mm: Path) -> None:
+def check(source: Path, mm: Path, *, repaired: bool = False) -> None:
     proofs, n, total, expected = EXPECTED[source.name]
+    if repaired:
+        assert source.name == "iset.mm"
+        expected = set()
     text = source.read_text(encoding="utf-8")
     # Independent extraction specific to these pinned files. Only safe label
     # tokens may enter a verifier command. Keep the exact count as a control.
@@ -90,7 +94,60 @@ def check(source: Path, mm: Path) -> None:
     )
 
 
-def main(repo: Path, mm: Path) -> None:
+def check_advice(root: Path, mm: Path) -> None:
+    from skfd.analysis import Fact, analyze
+    from skfd.analysis.advice import advise
+    from skfd.analysis.impact import support
+
+    facts = {Fact.CALLS, Fact.DIRECTIVES, Fact.DESCRIPTIONS}
+    donor = root / "set.mm"
+    negative = advise(analyze(donor, requested=facts))
+    assert not negative.proposals and not negative.truncated
+    assert {(c.target, c.forbidden) for c in negative.conflicts} == EXPECTED["set.mm"][
+        3
+    ]
+    assert all(
+        set(c.first_hops) == {"n0", "disj1"} and "axregscl" in c.guarded_helpers
+        for c in negative.conflicts
+    )
+    assert any(
+        r.origin == "zfregs" and len(r.forbidden) == 12 for r in negative.rejected
+    )
+    print("set.mm rejects zfregs. No repair found in bounded search.", flush=True)
+
+    target = root / "iset.mm"
+    before = analyze(target, requested=facts)
+    original = target.read_text(encoding="utf-8")
+    base = support(
+        before, tuple(k for k, d in before.declarations.items() if d.kind == "$a")
+    )
+    report = advise(before, donor)
+    assert not report.truncated
+    assert {p.bridge[-1] for p in report.proposals} == {"sbie", "sbiev"}
+    for p in report.proposals:
+        assert p.site.label == "eqabbw" and set(p.resolves) == EXPECTED["iset.mm"][3]
+        start = original.index("$=", original.index("eqabbw $p ")) + 2
+        end = original.index("$.", start)
+        target.write_text(
+            original[:start] + " " + p.proof + " " + original[end:], encoding="utf-8"
+        )
+        after = analyze(target, requested={Fact.CALLS})
+        assert list(before.declarations) == list(after.declarations)
+        assert all(before.contract(k) == after.contract(k) for k in base.masks)
+        fresh = support(after, base.labels)
+        assert all(not bits & ~base.masks[k] for k, bits in fresh.masks.items())
+        assert {k for k in base.masks if fresh.masks[k] != base.masks[k]} == {
+            "eqabbw",
+            "eqabcbw",
+            "ab0w",
+        }
+        print(
+            f"iset.mm via {p.bridge[-1]} removes {len(p.removes)} $a labels from eqabbw"
+        )
+        check(target, mm, repaired=True)
+
+
+def main(repo: Path, mm: Path, *, advice: bool = False) -> None:
     with tempfile.TemporaryDirectory() as d:
         for name in EXPECTED:
             path = Path(d, name)
@@ -101,10 +158,18 @@ def main(repo: Path, mm: Path) -> None:
                     check=True,
                 )
             check(path, mm)
-            path.unlink()
+            if not advice:
+                path.unlink()
+        if advice:
+            check_advice(Path(d), mm)
 
 
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
-    main(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("repo", type=Path)
+    parser.add_argument("mm", type=Path)
+    parser.add_argument("--advice", action="store_true")
+    args = parser.parse_args()
+    main(args.repo.resolve(), args.mm.resolve(), advice=args.advice)

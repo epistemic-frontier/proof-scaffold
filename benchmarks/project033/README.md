@@ -64,10 +64,19 @@ and writes JSON Lines to stdout. Budget temporary space for one database
 per worker and memory for two declaration maps per worker.
 
 ```sh
-uv run --frozen python benchmarks/project033/check_pr_usage.py "$mmrepo" "$mmexe"
+uv run --frozen python benchmarks/project033/check_pr_usage.py "$mmrepo" "$mmexe" --advice
 uv run --frozen python benchmarks/project033/check_pr_annotations.py "$mmrepo"
 uv run --frozen python benchmarks/project033/check_pr_tables.py "$mmrepo" 2 > tables.jsonl
 ```
+
+With `--advice` the first script also tries the [proof substitution search](../../docs/pr-review.md#search-for-a-replacement-proof).
+Each proposed `eqabbw` body is tested on a fresh copy of the original text.
+The script compares all assertion contracts and transitive `$a` sets, reruns
+every `iset.mm` obligation and checks all proofs with Metamath C. Both
+`nfv` bridges pass. The only smaller support sets are those of `eqabbw`
+(12 fewer labels), `eqabcbw` (12) and `ab0w` (6). On `set.mm` the control
+checks both paths through `n0` and `disj1` and the rejection of `zfregs`.
+Omit `--advice` to run only the original database checks.
 
 ### Independent dependency trace
 

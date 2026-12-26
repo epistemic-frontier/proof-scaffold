@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 
 from skfd.analysis import ChangeLog, Declaration, Demand, Fact, Queries, Site
+from skfd.analysis.advice import Advice
 from skfd.analysis.impact import Impact
 
 
@@ -57,6 +58,7 @@ class Report:
 
     comparison: dict[str, object] | None = None
     usage_checks: dict[str, object] | None = None
+    advice: Advice | None = None
     dv_usage: dict[str, Demand] = field(default_factory=dict)
     axiom_bounds: dict[str, dict[str, object]] = field(default_factory=dict)
 
@@ -66,6 +68,8 @@ class Report:
             del raw["inherited"]
         if self.comparison is None:
             del raw["comparison"]
+        if self.advice is None:
+            del raw["advice"]
         if self.usage_checks is None:
             del raw["usage_checks"]
         if not self.dv_usage:

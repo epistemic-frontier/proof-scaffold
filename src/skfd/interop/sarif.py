@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -70,6 +71,26 @@ def sarif(a: Analysis) -> dict[str, object]:
                     {"id": 1, **_location(a.root, f.related.path, f.related.line)}
                 ]
             if isinstance(f, Observation):
+                if f.code == "RV026" and report.advice:
+                    pair = (f.label, f.evidence["forbidden"])
+                    advice = report.advice
+                    conflict = next(
+                        c for c in advice.conflicts if (c.target, c.forbidden) == pair
+                    )
+                    record["properties"] = {
+                        "scope": advice.scope,
+                        "firstHops": conflict.first_hops,
+                        "guardedHelpers": conflict.guarded_helpers,
+                        "truncated": advice.truncated,
+                        "proposals": [
+                            asdict(p) for p in advice.proposals if pair in p.resolves
+                        ],
+                        "rejected": [
+                            asdict(r)
+                            for r in advice.rejected
+                            if r.site in conflict.sites
+                        ],
+                    }
                 sites = f.evidence.get("path_sites")
                 if (
                     isinstance(sites, tuple)

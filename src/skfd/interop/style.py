@@ -11,7 +11,8 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from skfd.analysis import AnalysisCache, ChangeLog, Queries
+from skfd.analysis import AnalysisCache, ChangeLog, Fact, Queries, Unavailable
+from skfd.analysis.advice import advise
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
 from skfd.lint.packages import Inherited, resolve
@@ -66,6 +67,8 @@ class Analysis:
     probe: tuple[str, ...] = ()
     bounds: tuple[str, ...] = ()
     changes: ChangeLog | None = None
+    advice: bool = False
+    donor: Path | None = None
 
     def review_plan(self) -> Plan:
         return plan(
@@ -138,13 +141,14 @@ class Analysis:
                 (*self.ignore_inherited, *ignored),
             )
             selection = replace(selection, rules=(*selection.rules, *inherited.rules))
+        extra = {Fact.FRAMES, Fact.DESCRIPTIONS} if self.advice else set()
         collector = (
             Source(
                 path,
                 {k: self.providers[k] for k in imports},
-                selection.requires,
+                selection.requires | extra,
                 cache=self.cache,
-                retain=selection.reads,
+                retain=selection.reads | extra,
                 probe=() if self.capture else selection.probe,
             )
             if selection
@@ -271,11 +275,17 @@ class Analysis:
             if self.capture:
                 self.snapshot = collector.snapshot()
             else:
+                facts = collector.snapshot() if self.advice else None
                 report = (
                     selection.consume(collector)
                     if self.baseline is None
                     else selection.consume(collector, base=self.baseline)
                 )
+                if facts is not None:
+                    try:
+                        report.advice = advise(facts, self.donor)
+                    except Unavailable as exc:
+                        report.skipped["advice"] = str(exc)
                 inherited.annotate(report)
                 self.reports.append(report)
         self.files.update(graph.seen)

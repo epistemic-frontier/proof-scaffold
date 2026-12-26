@@ -74,6 +74,27 @@ skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/chan
 
 在 [#5257](https://github.com/metamath/set.mm/pull/5257) 中，变更表写成 `t1e1ALT`，数据库迁出的标签是 `1t1e1ALT`。RV028 和 RV029 分别从两侧给出线索。[#5289](https://github.com/metamath/set.mm/pull/5289) 随后更正了该行。参见[完整回放方法](../benchmarks/project033/README.md#usage-and-change-log-controls)。
 
+## 有冲突，能不能只换证明
+
+```sh
+skfd lint --review-advice set.mm
+skfd lint --review-donor set.mm iset.mm --json
+```
+
+第一条查本库中结论逐字相同的较早断言。第二条再把指定文件中同名定理的证明当作线索，目标库是最后的 `iset.mm`。两条都会检查 `$j usage`。需要一个已链接的 `.mm` 入口，使用 Python 后端。命令只读源文件。默认审查不做这项搜索。
+
+在[固定版本](https://github.com/metamath/set.mm/commit/633dcff125972c61cb066e9ffc226895db38858c)，`iset.mm` 的 `eqabcbw` 和 `ab0w` 都经 `eqabbw` 到达 `df-clel`。另一库的 `eqabbw` 用到了目标库没有的 `sbievw`。现有互异条件 `$d ps x $.` 允许用 `nfv` 证明 `F/ x ps`，再把这个前提交给 `sbiev` 或 `sbie`。两个方案各自只替换 `eqabbw` 的证明，均经 Metamath C 验证全部 16,615 个证明，209 对承诺均满足。
+
+`set.mm` 中，`axregszf` 经 `n0` 和 `disj1` 两条分支用到 `df-clab` 和 `df-cleq`。直接引用 `zfregs` 会命中 12 项禁用依赖。已有的 `axregscl` 满足这两项限制，但结论是展开的量词式。建议保留它作为审查起点。搜索空结果本身无法证明必要性。
+
+### 如何读建议
+
+- `review[0].advice.conflicts` 列出当前所有冲突，含与基准比较时延续的冲突。`first_hops` 是能到达禁用标签的全部直接调用。`guarded_helpers` 是已经声明且满足同一限制的直接调用。`sites` 是选定路径上纳入搜索的定理。
+- `proposals` 中每条独立使用。只将 `site` 的 `$=` 与 `$.` 之间换成 `proof`，再验证全库。`bridge` 用供体引理的形参说明缺失调用如何转换。`removes` 是修改点减少的 `$a`，`resolves` 是重新计算所有调用方后消失的冲突对。原 RV026 提示仍然保留。SARIF 将对应数据放入结果的 `properties`。
+- `rejected` 说明拒绝原因。`forbidden` 列出扩大依赖的候选会命中的修改点自身的禁用项。检查 `usage_checks.incomplete` 及 `skipped`，未解析的承诺不计入复核。
+
+局部重放只信任目标库较早断言的契约。它用原定理的必需假设及互异条件检查实际输出的压缩证明，拒绝增加任何传递 `$a` 依赖的方案，包括语法公理和定义。跨库复用要求结论和有序假设的公式相同，可改假设标签。最多补一种缺失调用，最多用一次无实质假设的断言经变量改名补一个前提。不搜索可选哑变量。每条路径取前 16 个修改点，总计最多 128 处。每处各试至多 16 个本地方案和 16 个供体转换，供体最多 4,096 步，展开另有限额。`truncated` 标出触及上限的运行。未触及上限也只覆盖上述搜索范围。
+
 ## 一千次合并的回放范围
 
 按固定提交的第一父链逐次比较 `set.mm` 与 `changes-set.txt`。RV022 至 RV025、RV027 至 RV029 共在 173 个 PR 中产生 1,005 条提示。其中 704 条是删除 `OLD` 后缀标签。单独移开这类记录后，还有 107 个 PR、301 条提示。不能把批量清理都计作漏记。也不能只查改过变更表的 PR。575 次只改数据库、未改表的合并中，RV029 还标出了 27 个同名迁出和 110 个未带 `OLD` 后缀的删除。

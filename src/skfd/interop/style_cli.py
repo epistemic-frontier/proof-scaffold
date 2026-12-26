@@ -147,6 +147,40 @@ def _print_review(report: Report) -> None:
             f"  $j usage: commands={usage['commands']}, checked pairs={usage['checked_pairs']}, "
             f"violations={usage['violations']} (existing={usage['existing_violations']})"
         )
+    if report.advice is not None:
+        info_advice = report.advice
+        print(
+            f"  Advice ({info_advice.scope}). Verify the full database after editing."
+        )
+        for conflict in info_advice.conflicts:
+            print(
+                f"    {conflict.target} uses {conflict.forbidden} through {', '.join(conflict.first_hops)}"
+            )
+            if conflict.guarded_helpers:
+                print(
+                    f"      Direct calls already honoring this guard include {', '.join(conflict.guarded_helpers)}"
+                )
+        for option in info_advice.proposals:
+            pairs = ", ".join(f"{t}/{ax}" for t, ax in option.resolves)
+            print(
+                f"    {option.site.label} at {option.site.path}:{option.site.line} ({option.origin}) resolves {pairs}"
+            )
+            if option.bridge:
+                print(
+                    f"      Bridge for {option.bridge[0]} using donor formal arguments: {' '.join(option.bridge[1:])}"
+                )
+            print(f"      $= {option.proof} $.")
+        for reject in info_advice.rejected:
+            why = " ".join(reject.forbidden)
+            print(
+                f"    Rejected {reject.site} ({reject.origin}) {reject.reason} {why}".rstrip()
+            )
+        if info_advice.conflicts and not info_advice.proposals:
+            print(
+                "    No replacement within the search limits. This does not establish necessity."
+            )
+        if info_advice.truncated:
+            print("    Search reached a site, depth, choice or proof size limit.")
     for code, reason in report.skipped.items():
         print(f"  Skipped {code} ({reason})")
     for code, item in report.inherited.items():
@@ -226,7 +260,9 @@ def _run(args: argparse.Namespace) -> int:
     bounds = tuple(args.review_axiom_bound) if args.cmd == "lint" else ()
     limit = args.review_caller_limit if args.cmd == "lint" else None
     tables = args.review_changes if args.cmd == "lint" else None
-    if args.cmd == "lint" and args.review_usage:
+    donor = args.review_donor if args.cmd == "lint" else None
+    advice = args.cmd == "lint" and (args.review_advice or donor is not None)
+    if args.cmd == "lint" and (args.review_usage or advice):
         rules = (*rules, *(r.code for r in USAGE))
         if base is not None:
             rules = (*rules, *(r.code for r in HISTORY))
@@ -263,7 +299,19 @@ def _run(args: argparse.Namespace) -> int:
         bounds=bounds,
         caller_limit=None if limit == "all" else int(limit or "2"),
         review_targets=targets,
+        advice=advice,
     )
+    if advice:
+        if donor is not None:
+            a.donor = a.root / donor
+        if len(args.sources) != 1 or Path(args.sources[0]).suffix != ".mm":
+            a.issues.append(
+                Issue(".", 1, "SK001", "Advice requires one linked .mm entry")
+            )
+        if args.review_backend == "native":
+            a.issues.append(
+                Issue(".", 1, "SK001", "Proof advice requires the Python backend")
+            )
     if set(rules).intersection(log_codes):
         if not tables or base is None:
             a.issues.append(
@@ -314,7 +362,9 @@ def _run(args: argparse.Namespace) -> int:
     explicit = args.cmd == "lint" and args.review_backend is not None
     if args.cmd == "lint":
         reason = "requested" if explicit else "default"
-        if not a.issues and a.review and args.review_backend != "python":
+        if advice:
+            reason = "proof-advice"
+        elif not a.issues and a.review and args.review_backend != "python":
             from ._native_review import review
 
             try:
@@ -505,6 +555,17 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         "--review-usage",
         action="store_true",
         help="Check $j usage commands (RV022-RV026). With a base also review dependency history (RV030-RV032).",
+    )
+    lint.add_argument(
+        "--review-advice",
+        action="store_true",
+        help="Search for replayable single-proof replacements in one linked .mm entry (implies --review-usage).",
+    )
+    lint.add_argument(
+        "--review-donor",
+        type=Path,
+        metavar="OTHER.mm",
+        help="Also try proof templates from another local database (implies --review-advice).",
     )
     lint.add_argument(
         "--review-changes",

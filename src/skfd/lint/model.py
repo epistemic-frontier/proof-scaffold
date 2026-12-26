@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 
-from skfd.analysis import Declaration, Fact, Queries, Site
+from skfd.analysis import Declaration, Demand, Fact, Queries, Site
+from skfd.analysis.impact import Impact
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,11 @@ class Finding(Site):
     code: str
     message: str
     related: Site | None = None
+
+
+@dataclass(frozen=True)
+class Observation(Finding):
+    evidence: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,14 @@ class Usage:
     callers: dict[str, dict[str, int]] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class AxiomBound:
+    target: str
+    reference: str | None
+    add: tuple[str, ...]
+    remove: tuple[str, ...]
+
+
 @dataclass
 class Report:
     entry: str
@@ -41,10 +55,20 @@ class Report:
     usage: Usage | None = None
     inherited: dict[str, dict[str, str]] = field(default_factory=dict)
 
+    comparison: dict[str, object] | None = None
+    dv_usage: dict[str, Demand] = field(default_factory=dict)
+    axiom_bounds: dict[str, dict[str, object]] = field(default_factory=dict)
+
     def to_dict(self) -> dict[str, object]:
         raw = asdict(self)
         if not self.inherited:
             del raw["inherited"]
+        if self.comparison is None:
+            del raw["comparison"]
+        if not self.dv_usage:
+            del raw["dv_usage"]
+        if not self.axiom_bounds:
+            del raw["axiom_bounds"]
         return raw
 
     def sort(self) -> None:
@@ -57,6 +81,26 @@ class Context:
     report: Report
     code: str
     targets: tuple[str, ...]
+
+    impact: Impact | None = None
+    bounds: tuple[AxiomBound, ...] = ()
+
+    @property
+    def revisions(self) -> Impact:
+        return self.impact if self.impact is not None else Impact(self.facts)
+
+    def observe(
+        self,
+        site: Site,
+        message: str,
+        evidence: dict[str, object],
+        related: Site | None = None,
+    ) -> None:
+        self.report.findings.append(
+            Observation(
+                site.path, site.line, site.label, self.code, message, related, evidence
+            )
+        )
 
     def assertions(self) -> Iterator[Declaration]:
         return (d for d in self.facts.declarations.values() if d.kind in ("$a", "$p"))

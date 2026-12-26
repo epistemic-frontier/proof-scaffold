@@ -17,12 +17,21 @@ from skfd.interop.store import Manifest, locate
 from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
 
-from . import blocks, usage
+from . import blocks, demand, usage
 from ._calls import Batch
 from .blocks import BlockReader, Projections, compact_note
 from .cache import AnalysisCache, _Session
 from .dependencies import Dependencies, bindings, frame_key
-from .facts import Declaration, Fact, Origin, References, Site, requirements
+from .facts import (
+    Declaration,
+    Demand,
+    Distinct,
+    Fact,
+    Origin,
+    References,
+    Site,
+    requirements,
+)
 from .providers import Library as Library
 from .providers import ProviderCache
 from .snapshot import CallRow, Note, Snapshot
@@ -34,6 +43,10 @@ ALL = frozenset(Fact)
 class _Scope:
     hypotheses: list[Hypothesis] = field(default_factory=list)
     groups: list[frozenset[str]] = field(default_factory=list)
+    # Positions into the optional source ledger. Only active groups participate.
+    positions: list[int] = field(default_factory=list)
+    anchored: int = 0
+    variables: list[str] = field(default_factory=list)
 
 
 class _Boxes:
@@ -146,6 +159,68 @@ class _Frames:
             hyp = Hypothesis(op, label, self.formula(body))
             scope.hypotheses.append(hyp)
             self._index(hyp)
+
+    def observe_distinct(
+        self, rows: list[Distinct], site: Site, body: list[str]
+    ) -> None:
+        # Called just before update. A single large $d need not expand into
+        # O(n^2) stored pairs. A union of several subgroups can also suffice.
+        variables = self.formula(body)
+        types = tuple(
+            self._floating[v][-1][1].formula[0] if v in self._floating else None
+            for v in variables
+        )
+        active = [
+            (group, i)
+            for scope in self.scopes
+            for group, i in zip(scope.groups, scope.positions, strict=True)
+        ]
+        wanted = frozenset(variables)
+        cover: dict[int, None] = {}
+        if len(wanted) >= 2 and len(wanted) == len(body):
+            for group, i in active:
+                if wanted <= group:
+                    cover[i] = None
+                    break
+            else:
+                # Cover all later neighbors of each variable. Never infer an
+                # edge from appearance of both endpoints in separate groups.
+                for j, v in enumerate(variables[:-1]):
+                    left = set(variables[j + 1 :])
+                    for group, i in active:
+                        if v in group and not group.isdisjoint(left):
+                            left.difference_update(group)
+                            cover[i] = None
+                            if not left:
+                                break
+                    if left:
+                        cover.clear()
+                        break
+        self.scopes[-1].positions.append(len(rows))
+        witnesses = tuple(
+            Site(
+                rows[i].site.path,
+                rows[i].site.line,
+                "$d " + " ".join(rows[i].variables),
+            )
+            for i in cover
+        )
+        rows.append(Distinct(site, variables, types, witnesses))
+
+    def anchor_distinct(self, rows: list[Distinct], label: str) -> None:
+        # The first assertion reached while the group is active is a useful
+        # anchor across rewraps. The source coordinates stay on the $d.
+        for scope in self.scopes:
+            while scope.anchored < len(scope.positions):
+                i = scope.positions[scope.anchored]
+                scope.anchored += 1
+                item = rows[i]
+                rows[i] = Distinct(
+                    Site(item.site.path, item.site.line, label),
+                    item.variables,
+                    item.types,
+                    item.covered_by,
+                )
 
     def _groups(self) -> Iterator[frozenset[str]]:
         return (group for scope in self.scopes for group in scope.groups)
@@ -330,6 +405,7 @@ class Source:
         *,
         cache: AnalysisCache | None = None,
         retain: Set[Fact] | None = None,
+        probe: Sequence[str] = (),
     ) -> None:
         self.entry = entry
         self.cache = cache
@@ -350,6 +426,12 @@ class Source:
             for f in (Fact.FRAMES, Fact.MATCHES, Fact.OWNERS, Fact.CALLS):
                 self.missing.setdefault(f, "Foundation has its own imports")
 
+        if Fact.FRAMES in self.missing:
+            self.missing.setdefault(Fact.DISTINCT, self.missing[Fact.FRAMES])
+        self.probe = frozenset(probe)
+        self.demands: dict[str, Demand | str] = {}
+        self.distinct: list[Distinct] = []
+        self.digests: dict[str, bytes] = {}
         self.exports: dict[str, str | None] = {}
         self.boxes = _Boxes()
         self.indexes: dict[str, Mapping[str, Site]] = {}
@@ -448,6 +530,15 @@ class Source:
             reader=self._blocks,
         ):
             if Fact.FRAMES not in self.missing:
+                if Fact.DISTINCT not in self.missing:
+                    if op == "$d":
+                        self.frames.observe_distinct(
+                            self.distinct, Site(str(path), line, "$d"), body
+                        )
+                    elif op in ("$a", "$p"):
+                        self.frames.anchor_distinct(self.distinct, label)
+                if self.probe and op == "$v":
+                    self.frames.scopes[-1].variables.extend(body)
                 self.frames.update(label, op, body)
             if op in ("$c", "$e", "$a", "$p"):
                 site = Site(str(path), line, label)
@@ -501,10 +592,37 @@ class Source:
         if Fact.FRAMES not in self.missing:
             projections = self._blocks.projections if self._blocks else None
             frame = self.frames.frame(expr, projections, session=decoder, label=label)
+        if op == "$p" and label in self.probe and frame is not None:
+            if self.imports:
+                self.demands[label] = "Local replay requires a linked database"
+            elif Fact.FRAMES in self.retain:
+                self.demands[label] = demand.replay(
+                    label,
+                    frame,
+                    body[split + 1 :],
+                    frozenset(v for s in self.frames.scopes for v in s.variables),
+                    (h for s in self.frames.scopes for h in s.hypotheses),
+                    (g for s in self.frames.scopes for g in s.groups),
+                    self.contracts,
+                )
         if frame is not None and Fact.FRAMES in self.retain:
             self.contracts[label] = frame
         if op != "$p":
             return
+        if Fact.PROOFS not in self.missing:
+            # Domain separation between uncompressed tokens and compressed
+            # header/code. Line-wrapping in the encoded letters is immaterial.
+            proof_tokens = body[split + 1 :]
+            if proof_tokens[:1] == ["("] and ")" in proof_tokens:
+                boundary = proof_tokens.index(")") + 1
+                text = (
+                    " ".join(proof_tokens[:boundary])
+                    + " "
+                    + "".join(proof_tokens[boundary:])
+                )
+            else:
+                text = " ".join(proof_tokens)
+            self.digests[label] = sha256(text.encode()).digest()
         if Fact.MATCHES not in self.missing and frame is not None:
             key = self.frames.literal(frame)
             for index in self.indexes.values():
@@ -590,10 +708,15 @@ class Source:
         if not retired:
             return
         self.missing = {**self.missing, **dict.fromkeys(retired, "Released")}
+        if Fact.DISTINCT in retired:
+            self.distinct = []
+        if Fact.PROOFS in retired:
+            self.digests = {}
         if Fact.DESCRIPTIONS in retired:
             self.notes = {}
         if Fact.FRAMES in retired:
             self.contracts = {}
+            self.demands = {}
         if Fact.MATCHES in retired:
             self.earlier = {}
         if Fact.NAMES in retired:
@@ -627,6 +750,9 @@ class Source:
             self.cache,
             self._notes_cover_names and Fact.DESCRIPTIONS not in self.missing,
             self._name_revision,
+            tuple(self.distinct),
+            MappingProxyType(self.digests),
+            MappingProxyType(self.demands),
         )
 
 
@@ -638,11 +764,13 @@ def analyze(
     pins: Mapping[str, str] | None = None,
     requested: Set[Fact] = ALL,
     cache: AnalysisCache | None = None,
+    probe: Sequence[str] = (),
 ) -> Snapshot:
     """Analyze an explicit .mm entry with optional installed direct imports.
 
     The root bounds includes and supplies the local store. For project discovery
-    and ordinary static diagnostics use skfd lint. No proof execution here.
+    and ordinary static diagnostics use skfd lint. Only the named probes
+    run a local proof replay. No proof verdict is issued.
     """
     if entry.is_symlink():
         raise ValueError("Expected a regular source file")
@@ -659,7 +787,7 @@ def analyze(
         if pins and name in pins and pins[name] != manifest.sha256:
             raise ValueError(f"Wrong payload SHA-256 for {name}")
         providers[name] = read_library(directory, manifest, requested, cache)
-    stream = Source(path, providers, requested, cache=cache)
+    stream = Source(path, providers, requested, cache=cache, probe=probe)
     for _ in stream.statements(IncludeGraph(base)):
         pass
     return stream.snapshot()

@@ -26,6 +26,17 @@ Use `skfd lint --review-rule RV002 .` for one built-in or repeat the flag for
 a selection. Selecting built-ins omits dependency advisories. RV008 requires
 at least one `--review-target`. Any target also requests RV008.
 
+On a checkout with `--review-base`, compare two local Metamath entries
+using `skfd lint --review-base OLD NEW --json`. Review RV009 through RV012
+for covered distinct pairs, propagated axiom changes, changed lemma callers
+and frame variants. Inspect `comparison` and `skipped` first. For one linked
+proof use `skfd lint --review-dv LABEL NEW --json` and read `dv_usage` even
+when no finding fires. A caller may rely on a shared declaration. Reverify
+the full linked unit after any manual edit. Only request
+`--review-axiom-bound 'LABEL=@REFERENCE,-ax-x,+ax-y'` when a reviewer or
+project has supplied the intended bound. Use `--sarif` in place of `--json`
+for locations suitable for a code scanner. No upload is performed.
+
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
 review and stores local statement blocks, frame projections, compressed slot

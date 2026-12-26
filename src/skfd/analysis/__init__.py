@@ -5,6 +5,8 @@ from __future__ import annotations
 from .cache import AnalysisCache
 from .facts import (
     Declaration,
+    Demand,
+    Distinct,
     Fact,
     Origin,
     Queries,
@@ -20,6 +22,8 @@ from .source import analyze
 __all__ = [
     "AnalysisCache",
     "Declaration",
+    "Demand",
+    "Distinct",
     "Fact",
     "Origin",
     "Queries",

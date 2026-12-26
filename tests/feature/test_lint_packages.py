@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from skfd.cli import main
 from skfd.interop.store import Manifest
 
@@ -314,3 +313,59 @@ def test_cached_policy_change_payload_change_and_corruption(
         path.write_bytes(path.read_bytes()[:70])
     assert review(capsys, *args) == after
     assert all(p.stat().st_size > 70 for p in Path("cache").glob("*.bin"))
+
+
+def test_transitive_package_observation_and_local_exclusion(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    indirect = AVOID.replace("legacy", "path").replace("avoid-call", "avoid-dependency")
+    install(project("p", DB, AVOID + indirect + indirect.replace("path", "same")))
+    body = """$( Direct $) one $p T $= ( old fresh ) A $.
+$( Indirect $) two $p T $= one $.
+$( One more $) three $p T $= two $.
+$( Unused slot $) clean $p T $= ( old fresh ) B $."""
+    project("book", body, deps=("p",))
+    r = review(capsys, "book")
+    assert inherited_findings(r) == [
+        ("one", "p::legacy"),
+        ("one", "p::path"),
+        ("two", "p::path"),
+        ("three", "p::path"),
+    ]
+    assert r["inherited"]["p::same"]["merged_into"] == "p::path"
+    tip = next(
+        f for f in r["findings"] if f["label"] == "three" and f["code"] == "p::path"
+    )
+    assert tip["evidence"] == {
+        "provider": "p",
+        "target": "old",
+        "via": "two",
+        "hops": 3,
+    }
+    assert tip["related"]["label"] == "two"
+    ignored = review(
+        capsys, "book", "--ignore-inherited", "p::path", "--ignore-inherited", "p::same"
+    )
+    assert inherited_findings(ignored) == [("one", "p::legacy")]
+
+
+def test_no_transitive_guess_across_package_names(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    rule = AVOID.replace("avoid-call", "avoid-dependency")
+    for unit in ("p", "q"):
+        install(project(unit, DB, rule))
+    book = project("book", USE, deps=("p", "q"))
+    r = review(capsys, "book")
+    assert all("Ambiguous" in r["skipped"][key] for key in ("p::legacy", "q::legacy"))
+    (book / "main.mm").write_text(
+        USE.replace("old", "p::old") + " later $p T $= goal $."
+    )
+    assert inherited_findings(review(capsys, "book")) == [
+        ("goal", "p::legacy"),
+        ("later", "p::legacy"),
+    ]
+    compared = lint(capsys, "book", "--review-base", "book")["review"][0]
+    assert set(compared["skipped"]) == {"RV010", "RV012"}
+    assert "linked" in compared["skipped"]["RV010"]
+    assert not compared["findings"]

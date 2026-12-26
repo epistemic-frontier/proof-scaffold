@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import re
-import tomllib
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
-from graphlib import CycleError, TopologicalSorter
 from pathlib import Path
+
+import tomllib
+from graphlib import CycleError, TopologicalSorter
 
 from skfd.analysis import Fact
 from skfd.interop.store import Manifest, locate
@@ -55,7 +56,7 @@ def read_specs(path: Path) -> tuple[Spec, ...]:
         if item.kind == "proof-encoding":
             if item.value not in ("compressed", "uncompressed"):
                 raise ValueError(f"{path}: unknown proof encoding {item.value}")
-        elif item.kind != "avoid-call":
+        elif item.kind not in ("avoid-call", "avoid-dependency"):
             raise ValueError(f"{path}: unknown rule kind {item.kind}")
         rules[item.id] = item
     return tuple(rules.values())
@@ -108,7 +109,7 @@ def _encoding(ctx: Context, *, value: str) -> None:
             ctx.emit(d.site, f"Package requests {value} proofs")
 
 
-def _avoid(ctx: Context, *, unit: str, label: str) -> None:
+def _avoid(ctx: Context, *, unit: str, label: str, indirect: bool = False) -> None:
     qualified = f"{unit}::{label}"
     if ctx.facts.provider(qualified) != unit:
         # Only direct exports can be referenced from this entry.
@@ -121,10 +122,34 @@ def _avoid(ctx: Context, *, unit: str, label: str) -> None:
     ):
         ctx.report.skipped[ctx.code] = f"Ambiguous call to {label}, qualify the label"
         return
+    # A reference to another imported API is opaque. Propagate through
+    # earlier local theorems only, keeping one witness step per proof.
+    reached: dict[str, int] = {}
     for d in ctx.theorems():
         calls = ctx.facts.direct_calls(d.site.label)
         if qualified in calls or (label in calls and provider == unit):
-            ctx.emit(d.site, f"Package discourages direct calls to {qualified}")
+            if not indirect:
+                ctx.emit(d.site, f"Package discourages direct calls to {qualified}")
+                continue
+            via = qualified
+            distance = 1
+            related = None
+        elif (
+            indirect
+            and (parent := next((k for k in calls if k in reached), None)) is not None
+        ):
+            via = parent
+            distance = reached[parent] + 1
+            related = ctx.facts.declarations[parent].site
+        else:
+            continue
+        reached[d.site.label] = distance
+        ctx.observe(
+            d.site,
+            f"Local proof depends on {qualified} via {via}",
+            {"provider": unit, "target": label, "via": via, "hops": distance},
+            related,
+        )
 
 
 @dataclass
@@ -161,7 +186,7 @@ def resolve(
             "status": "ignored" if code in ignore else "active",
         }
         if code not in ignore:
-            scope = m.name if spec.kind == "avoid-call" else ""
+            scope = m.name if spec.kind in ("avoid-call", "avoid-dependency") else ""
             groups[spec.kind, scope, spec.value].append(code)
     encodings = [
         code
@@ -193,7 +218,12 @@ def resolve(
                     code,
                     kind,
                     (Fact.CALLS, Fact.NAMES),
-                    partial(_avoid, unit=unit, label=value),
+                    partial(
+                        _avoid,
+                        unit=unit,
+                        label=value,
+                        indirect=kind == "avoid-dependency",
+                    ),
                 )
             )
     return result

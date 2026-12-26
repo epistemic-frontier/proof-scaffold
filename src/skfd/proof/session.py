@@ -11,7 +11,7 @@ from itertools import islice
 from threading import Lock, RLock
 from typing import TYPE_CHECKING, Literal, cast
 
-from .slice import Formula, TheoremAnchors, TheoremSlice, fingerprint
+from .slice import Formula, Pair, TheoremAnchors, TheoremSlice, fingerprint
 
 if TYPE_CHECKING:
     from ._packed import Kernel
@@ -240,7 +240,12 @@ def _substitute(expr: Formula, subst: dict[str, Formula]) -> Formula:
 
 
 def _advance(
-    env: TheoremSlice, label: str, stack: list[Formula], offset: int
+    env: TheoremSlice,
+    label: str,
+    stack: list[Formula],
+    offset: int,
+    *,
+    dv_reads: dict[Pair, tuple[int, str]] | None = None,
 ) -> Diagnostic | None:
     hyp = env.hypotheses.get(label)
     if hyp is not None:
@@ -272,10 +277,13 @@ def _advance(
     for x, y in sorted(rule.disjoint):
         for a in sorted(env.variables.intersection(subst[x])):
             for b in sorted(env.variables.intersection(subst[y])):
-                if (min(a, b), max(a, b)) not in env.disjoint:
+                pair = (min(a, b), max(a, b))
+                if pair not in env.disjoint:
                     return Diagnostic(
                         "disjoint_violation", offset, label, (x, y), (a, b)
                     )
+                if dv_reads is not None:
+                    dv_reads.setdefault(pair, (offset, label))
     del stack[start:]
     stack.append(_substitute(rule.conclusion, subst))
     return None

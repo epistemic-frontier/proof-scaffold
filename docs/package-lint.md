@@ -38,9 +38,29 @@ cannot name an executable, Python module or callback.
   call to another provider does not count. A transitive rule cannot widen
   visibility. A label from a non-direct provider is outside the call domain.
   Use `provider::label` to disambiguate a bare name in a proof.
+* `avoid-dependency` (development preview) extends the same check along
+  actual calls to earlier local theorems. It reports the provider, export,
+  one next hop and the length of that path. Other packages remain opaque.
+  The path need not be the shortest. Duplicate declarations merge by kind,
+  provider and value. Direct and transitive policies remain distinct and
+  may both apply to a direct call.
 * `proof-encoding` accepts `compressed` or `uncompressed`. Its scope is every
   local theorem of the entry being reviewed. A global preference can
   legitimately conflict with another package preference.
+
+For example, a provider can expand the scope of `old-api` by replacing
+its record with the following one. Upgrade readers **before** publishing
+this new kind. Older readers, including 0.3.1, reject unknown kinds.
+Changing back also requires updating the dependency pin.
+
+```toml
+version = 1
+
+[[rule]]
+id = "old-api"
+kind = "avoid-dependency"
+value = "old"
+```
 
 ## Resolve
 
@@ -89,7 +109,7 @@ policy conflicts do not alter ordinary static lint success.
 
 ## Limits
 
-The two predicate families have explicit equality and conflict semantics.
+The three predicate families have explicit equality and conflict semantics.
 No claim of general consistency is made for future rules. Before adding a kind,
 specify its applicability, evidence, comparison key and combination operation.
 For example, bounds on the same metric could intersect, with an empty

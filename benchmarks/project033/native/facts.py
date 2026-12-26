@@ -7,11 +7,11 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from skfd.analysis import Snapshot, analyze
+from skfd.analysis import Fact, Snapshot, analyze
 
 
 def rows(facts: Snapshot) -> Iterator[list[object]]:
-    if facts.unavailable or facts.imports:
+    if facts.unavailable.keys() - {Fact.PROOFS, Fact.DISTINCT} or facts.imports:
         raise ValueError(f"Need all local facts: {facts.unavailable}")
     for token in sorted(facts._constants):
         origin = facts.constant_owner(token)

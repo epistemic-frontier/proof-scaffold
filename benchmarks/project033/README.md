@@ -2,6 +2,57 @@
 
 [Principles](../../references/018-deterministic-review.en.md) · [Engineering record](../../projects/033-deterministic-review.en.md) · [中文](../../projects/033-deterministic-review.zh.md)
 
+## Historical review controls
+
+The [rule guide](../../docs/pr-review.md) specifies the preview predicates.
+Use a local clone of [set.mm](https://github.com/metamath/set.mm) with the
+pinned commits and a trusted [Metamath C executable](https://github.com/metamath/metamath-exe/commit/580b4bd5ae6f2a0d746398b0033cddccba1b418b)
+(0.200.pre in the original run). Neither control fetches files or changes a
+checkout. Run with assertions enabled from the ProofScaffold root.
+
+```sh
+mmrepo=/path/to/set.mm-checkout
+mmexe=/path/to/metamath
+scratch=$(mktemp -d)
+tip=49037d357a3b0865bdf63624b814d03715a21afc
+uv run --frozen python benchmarks/project033/check_pr_impact.py "$mmrepo" "$mmexe"
+for db in set.mm iset.mm; do
+  git -C "$mmrepo" show "$tip:$db" > "$scratch/$db"
+  uv run --frozen python benchmarks/project033/check_pr_review.py "$scratch/$db" "$mmexe"
+done
+```
+
+The first control checks every reported [#5542](https://github.com/metamath/set.mm/pull/5542)
+axiom delta with `show trace_back /axioms /match ax-*` on both versions, plus
+the explicit bound. It asserts the expected count as well as the distribution.
+It only sends reported labels and the two bound labels to Metamath C.
+The second compares RV009 with an independent scoped set of unordered pairs.
+The oracle drops a whole declaration in a temporary copy only if all pairs
+are already present. Thus every step preserves the active union. It checks
+the candidate for remaining findings and runs `verify proof *` on both copies.
+
+| Database at the pinned tip | Covered groups | Requiring several sources | Proofs verified per copy |
+| --- | ---: | ---: | ---: |
+| set.mm | 999 | 87 | 48,698 |
+| iset.mm | 397 | 25 | 16,615 |
+
+These are verified opportunities to review redundant declarations. Shared
+style and readability can justify keeping them. The controls provide no
+authorization to rewrite the database.
+
+Use `git -C "$mmrepo" show "SHA:set.mm"` to extract these additional examples.
+Some pre-review commits may require a local copy of the PR history.
+
+| PR | Input SHA or pair | Expected evidence |
+| --- | --- | --- |
+| [#5658](https://github.com/metamath/set.mm/pull/5658) | `1bc863b01ac1731c577ee98cfc82cd588c8a24f6` to `d4ff8978cca22e60282efdc8c95512c17d2f076f` | RV011 gives `wwlknn0` two callers and `wwlknlen` one. RV013 separately gives 15 new order issues. |
+| [#5664](https://github.com/metamath/set.mm/pull/5664) | `86387b870abebc4eba43e872bb622e9b2095eb82` to `2d1be00d0833a7036ed7d171f041a83d296979c3` | RV009 gives only `$d m w $.` at `wspthmaxend`. |
+| [#5657](https://github.com/metamath/set.mm/pull/5657) | `fd3e126607d1ac64695c7649c2edf81721bdb0c2` | RV012 relates `r19.29a` to `rexlimddv2` by positions 2, 1 with equal support. |
+| [#5574](https://github.com/metamath/set.mm/pull/5574) | `35c34a0757c8377eae642d93a75329b836742a84` | RV012 compares `eqhfregs` with `eqhf` and reports `+ax-regs -ax-inf2 -ax-reg`. |
+| [#5519](https://github.com/metamath/set.mm/pull/5519) | `f8f1c91a410adde2cfd3d867b23bb5d4f2866eda` | RV017 on `reu6f` needs all three pairs, including `x y` at step 65 with `19.28v`. |
+| [#5542](https://github.com/metamath/set.mm/pull/5542) | `ef6ccd07577929caa3c98565521d597d89844c37` | RV017 on `ac6g` reports 10 used and 16 unused pairs. |
+| [#5564](https://github.com/metamath/set.mm/pull/5564) | `90cd41dffc5e7c90c1725b0f69a3be9de4f86f23` | RV017 on `reldmoprab` reports two used pairs and one unused pair `x y`. |
+
 ## Required inputs for the small controls
 
 Use the repository and its locked development dependencies. No external
@@ -12,7 +63,8 @@ the repository root. The normal pytest suite discovers these tests too.
 uv sync --locked --extra dev
 uv run --frozen python -m pytest -q --no-cov \
   tests/feature/test_analysis.py tests/feature/test_lint_review.py \
-  tests/feature/test_lint_packages.py tests/feature/test_interop.py \
+  tests/feature/test_lint_packages.py tests/feature/test_review_changes.py \
+  tests/feature/test_interop.py \
   tests/feature/test_style.py tests/golden/test_project033_review.py
 PYTHONHASHSEED=7 uv run --frozen python -m pytest -q --no-cov tests/golden/test_project033_review.py
 PYTHONHASHSEED=37 uv run --frozen python -m pytest -q --no-cov tests/golden/test_project033_review.py

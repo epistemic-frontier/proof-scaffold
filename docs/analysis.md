@@ -7,6 +7,34 @@ needs for **one entry**, including its ordered include closure. This is a source
 analysis. Only a verifier may issue a proof verdict. The protocol is experimental.
 Storage, object identities, and the order of dictionary allocations are private.
 
+## Compare two entries · development preview
+
+Each revision is one ordinary snapshot. The [review plan](pr-review.md)
+requests only the relations used by its selected checks. `Fact.DISTINCT`
+requires frames and adds `distinct_clauses()` with scoped witnesses.
+`Fact.PROOFS` adds `proof_digest(label)`. For local replay request frames
+and pass the same `probe` labels to `analyze` and `plan`. `demand(label)`
+is unavailable for an unrequested theorem. Alternate backends should mark
+missing relations unavailable and decline replay if they do not capture it.
+
+```python
+from pathlib import Path
+from skfd.analysis import analyze
+from skfd.lint import plan
+
+checks = plan(select=("RV009", "RV010", "RV011", "RV012"))
+old = analyze(Path("before.mm"), requested=checks.requires)
+new = analyze(Path("after.mm"), requested=checks.requires)
+report = checks.run(new, base=old)
+print(report.comparison, report.skipped)
+```
+
+A review shares a lazy table of transitive support bitsets in a common
+label space. Local callers are collected for changed columns only. Reuse
+is scoped to this request. A changed call can alter the result for an
+unchanged proof several steps later. Cross-revision matching is by exact
+label. An unavailable call relation disables dependent observations.
+
 ## Native selection in 0.3.1
 
 Install `proof-scaffold` normally. Supported CPython targets receive the

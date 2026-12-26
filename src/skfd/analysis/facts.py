@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
-from skfd.proof.slice import Contract, Formula
+from skfd.proof.slice import Contract, Formula, Pair
 
 Words = tuple[tuple[int, str], ...]
 
@@ -20,13 +20,15 @@ class Fact(StrEnum):
     OWNERS = "owners"
     REFERENCES = "references"
     CALLS = "calls"
+    DISTINCT = "distinct"
+    PROOFS = "proofs"
 
 
 def requirements(requested: Set[Fact]) -> frozenset[Fact]:
     selected = set(requested)
     if Fact.CALLS in requested:
         selected.update((Fact.FRAMES, Fact.NAMES))
-    if Fact.MATCHES in requested:
+    if Fact.MATCHES in requested or Fact.DISTINCT in requested:
         selected.add(Fact.FRAMES)
     return frozenset(selected)
 
@@ -40,6 +42,24 @@ class Site:
     path: str
     line: int
     label: str
+
+
+@dataclass(frozen=True, slots=True)
+class Demand:
+    """A successful local replay and the first step reading each active pair."""
+
+    used: tuple[tuple[Pair, int, str], ...]
+    unused: tuple[Pair, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Distinct:
+    """A source $d and the earlier, still-active declarations covering every pair."""
+
+    site: Site
+    variables: tuple[str, ...]
+    types: tuple[str | None, ...]
+    covered_by: tuple[Site, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +94,9 @@ class Queries(Protocol):
     def declarations(self) -> Mapping[str, Declaration]: ...
     @property
     def unavailable(self) -> Mapping[Fact, str]: ...
+    def demand(self, label: str) -> Demand: ...
+    def proof_digest(self, label: str) -> bytes: ...
+    def distinct_clauses(self) -> tuple[Distinct, ...]: ...
     def description(self, label: str) -> Words: ...
     def has_assertion(self, label: str) -> bool: ...
     def contract(self, label: str) -> Contract: ...

@@ -12,7 +12,7 @@ from time import perf_counter
 from types import MappingProxyType
 from typing import cast
 
-from skfd.analysis import Declaration, Origin, References, Site, Snapshot
+from skfd.analysis import Declaration, Fact, Origin, References, Site, Snapshot
 from skfd.lint import plan
 from skfd.proof.slice import Contract, Hypothesis
 
@@ -81,7 +81,9 @@ def restore(entry: str, payload: bytes) -> Snapshot:
         imports={},
         compared_imports=(),
         declarations=MappingProxyType(declarations),
-        unavailable={},
+        unavailable={
+            k: "Not in R18 audit stream" for k in (Fact.PROOFS, Fact.DISTINCT)
+        },
         _description_lines=MappingProxyType(notes),
         _exports={},
         _contracts=MappingProxyType(contracts),

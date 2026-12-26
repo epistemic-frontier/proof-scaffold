@@ -17,6 +17,19 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 
 ---
 
+## Review a pull request · development preview
+
+```sh
+skfd lint --review-base before.mm after.mm
+skfd lint --review-dv reu6f set.mm --json
+```
+
+Trace axiom changes through unchanged proofs, compare lemma callers and
+hypotheses, and inspect distinct-variable obligations. Use `--sarif` for
+code scanning or `--json` for the complete evidence. These opt-in checks
+leave the default review and verifier unchanged.
+[Review guide](docs/pr-review.md) · [中文示例](docs/pr-review.zh.md)
+
 ## Pre-submission review in 0.3.0
 
 Run `skfd lint --review .` to check Metamath descriptions, compare literal

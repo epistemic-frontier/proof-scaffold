@@ -8,12 +8,13 @@ import json
 import sys
 from collections import defaultdict
 from contextlib import nullcontext
-from skfd.analysis._calls import call_backend
 from dataclasses import asdict
 from pathlib import Path
 
 from skfd.analysis import AnalysisCache
-from skfd.lint import RULES, Report
+from skfd.analysis._calls import call_backend
+from skfd.lint import PREVIEW, RULES, Report
+from skfd.lint.changes import CHANGE_RULES
 from skfd.lint.model import Finding
 
 from .project import read_project, validate_rule_id
@@ -46,6 +47,7 @@ def _sources(folder: Path) -> list[Path]:
 
 
 def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
+    paired = a.capture or a.baseline is not None
     path = a.root / target
     if path.is_symlink():
         raise ValueError(f"Use a regular source path, not a symlink: {path}")
@@ -62,6 +64,8 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             if not lint and not (args.check or args.diff):
                 raise ValueError("Format the source checkout, not an installed unit")
             m = Manifest.read(unit)
+            if paired and m.language != "mm":
+                raise ValueError("Comparison requires a Metamath entry")
             if imports is not None:
                 raise ValueError("--require is for source files")
             base = unit / "files"
@@ -88,6 +92,10 @@ def _collect(a: Analysis, args: argparse.Namespace, target: str) -> None:
             entry, folder, imports or [], project.pins, lint, project.ignored_rules
         )
         return
+    if paired and (path.is_dir() or path.suffix != ".mm"):
+        raise ValueError(
+            "Comparison requires a single .mm file or a project with an entry"
+        )
     sources = _sources(path) if path.is_dir() else [path]
     if not sources:
         raise ValueError(f"No Metamath or Python sources under {target}")
@@ -117,12 +125,33 @@ def _print_review(report: Report) -> None:
         f"Review {report.entry}: {report.theorems} $p, "
         f"{len(report.axiomatic_statements)} $a, {len(report.findings)} advisories"
     )
+    if report.comparison:
+        info = report.comparison
+        print(f"  Against {info['base']} ({info['common_theorems']} common theorems)")
+        if "axiom_delta_edited" in info:
+            print(
+                f"  Axiom deltas: {info['axiom_delta_edited']} edited, "
+                f"{info['axiom_delta_unchanged_body']} with unchanged $p body"
+            )
+        if "caller_deltas" in info and info.get("caller_limit") is not None:
+            print(
+                f"  Caller changes: {info['caller_deltas']} total. "
+                f"RV011 selects theorems with at most {info['caller_limit']} callers on either side. "
+                "Use --review-caller-limit all to include every changed theorem."
+            )
     for code, reason in report.skipped.items():
         print(f"  Skipped {code} ({reason})")
     for code, item in report.inherited.items():
         print(
             f"  {code} ({item['status']}) {item['kind']}={item['value']} @{item['sha256'][:12]}"
         )
+    for label, result in report.dv_usage.items():
+        print(
+            f"  {label} local $d evidence: {len(result.used)} used, {len(result.unused)} unused"
+        )
+    for label, evidence in report.axiom_bounds.items():
+        status = "exceeded" if evidence["excess"] else "within bound"
+        print(f"  {label} axiom support: {status}")
     if report.usage:
         for t in report.usage.targets:
             print(
@@ -168,6 +197,17 @@ def _print_review(report: Report) -> None:
 def _run(args: argparse.Namespace) -> int:
     targets = tuple(dict.fromkeys(args.review_target)) if args.cmd == "lint" else ()
     rules = tuple(args.review_rule) if args.cmd == "lint" else ()
+    base = args.review_base if args.cmd == "lint" else None
+    prefixes = tuple(args.review_axiom_prefix) if args.cmd == "lint" else ()
+    probe = tuple(args.review_dv) if args.cmd == "lint" else ()
+    bounds = tuple(args.review_axiom_bound) if args.cmd == "lint" else ()
+    limit = args.review_caller_limit if args.cmd == "lint" else None
+    if base is not None and not rules:
+        rules = CHANGE_RULES
+    if probe:
+        rules = (*rules, "RV017")
+    if bounds:
+        rules = (*rules, "RV018")
     cache = (
         AnalysisCache(args.review_cache)
         if args.cmd == "lint" and args.review_cache
@@ -187,12 +227,45 @@ def _run(args: argparse.Namespace) -> int:
         cache=cache,
         ignore_inherited=tuple(args.ignore_inherited) if args.cmd == "lint" else (),
         review_rules=rules,
+        axiom_prefixes=prefixes or ("ax-",),
+        probe=probe,
+        bounds=bounds,
+        caller_limit=None if limit == "all" else int(limit or "2"),
         review_targets=targets,
     )
+    if limit is not None and "RV011" not in rules:
+        a.issues.append(
+            Issue(
+                ".", 1, "SK001", "--review-caller-limit requires RV011 or --review-base"
+            )
+        )
+    if prefixes and not set(rules).intersection(("RV010", "RV012", "RV018")):
+        a.issues.append(
+            Issue(
+                ".",
+                1,
+                "SK001",
+                "--review-axiom-prefix requires RV010, RV012, RV018 or --review-base",
+            )
+        )
+    if base is not None and (
+        len(args.sources) > 1
+        or not set(rules).intersection(
+            r.code for r in PREVIEW if r.code not in ("RV017", "RV018")
+        )
+    ):
+        a.issues.append(
+            Issue(
+                str(base),
+                1,
+                "SK001",
+                "--review-base needs one entry and a comparison rule",
+            )
+        )
     explicit = args.cmd == "lint" and args.review_backend is not None
     if args.cmd == "lint":
         reason = "requested" if explicit else "default"
-        if a.review and args.review_backend != "python":
+        if not a.issues and a.review and args.review_backend != "python":
             from ._native_review import review
 
             try:
@@ -225,7 +298,26 @@ def _run(args: argparse.Namespace) -> int:
 
     if not a.issues:
         with call_backend(None) if explicit else nullcontext():
-            for target in args.sources or ["."]:
+            if base is not None:
+                old = Analysis(
+                    a.root,
+                    review=True,
+                    cache=cache,
+                    review_rules=rules,
+                    axiom_prefixes=a.axiom_prefixes,
+                    probe=probe,
+                    bounds=bounds,
+                    capture=True,
+                )
+                try:
+                    _collect(old, args, base)
+                    a.issues.extend(old.issues)
+                    a.baseline = old.snapshot
+                    if not a.issues and a.baseline is None:
+                        raise ValueError("Missing base snapshot")
+                except (ValueError, OSError, TypeError) as exc:
+                    a.issues.append(Issue(base, 1, "SK001", str(exc)))
+            for target in [] if a.issues else args.sources or ["."]:
                 try:
                     _collect(a, args, target)
                 except (ValueError, OSError, TypeError) as exc:
@@ -267,7 +359,11 @@ def _run(args: argparse.Namespace) -> int:
                 else:
                     replace_source(path, before, after)
     ok = not a.issues and not (changed and (args.check or args.diff))
-    if args.json:
+    if args.cmd == "lint" and args.sarif:
+        from .sarif import sarif
+
+        print(json.dumps(sarif(a)))
+    elif args.json:
         print(
             json.dumps(
                 {
@@ -300,6 +396,14 @@ def _run(args: argparse.Namespace) -> int:
     if cache is not None and args.review_cache_stats:
         print(json.dumps(asdict(cache.stats)), file=sys.stderr)
     return int(not ok)
+
+
+def _caller_limit(value: str) -> str:
+    if value != "all" and (
+        not value.isascii() or not value.isdigit() or len(value) > 9
+    ):
+        raise argparse.ArgumentTypeError("Use a nonnegative count or all")
+    return value
 
 
 def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> None:
@@ -345,8 +449,40 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         action="append",
         default=[],
         metavar="CODE",
-        choices=[r.code for r in RULES],
+        choices=[r.code for r in (*RULES, *PREVIEW)],
         help="Select a built-in review rule (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--review-dv",
+        action="append",
+        default=[],
+        metavar="LABEL",
+        help="Trace required distinct pairs for one fixed local proof (repeatable, RV017).",
+    )
+    lint.add_argument(
+        "--review-caller-limit",
+        type=_caller_limit,
+        metavar="N|all",
+        help="Show changed lemmas with at most N distinct callers on either side, or all (default 2).",
+    )
+    lint.add_argument(
+        "--review-base",
+        metavar="BASE",
+        help="Compare a single Metamath entry with a local old entry. Selects RV009-RV012 unless overridden.",
+    )
+    lint.add_argument(
+        "--review-axiom-bound",
+        action="append",
+        default=[],
+        metavar="LABEL=BOUND",
+        help="Check an allowlist (ax-a,ax-b) or edit a reference basis (@other,-ax-a,+ax-b). Repeatable, RV018.",
+    )
+    lint.add_argument(
+        "--review-axiom-prefix",
+        action="append",
+        default=[],
+        metavar="PREFIX",
+        help="Count reachable $a labels with this prefix (repeatable, default ax-).",
     )
     lint.add_argument(
         "--ignore-inherited",
@@ -365,7 +501,13 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         action="store_true",
         help="Report the lint backend and selection reason on stderr",
     )
-    lint.add_argument("--json", action="store_true")
+    output = lint.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true")
+    output.add_argument(
+        "--sarif",
+        action="store_true",
+        help="Write SARIF 2.1.0 to stdout. Review findings are notes.",
+    )
     fmt.add_argument(
         "--check", action="store_true", help="Report differences without changing files"
     )

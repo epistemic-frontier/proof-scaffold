@@ -20,7 +20,15 @@ def _profile(root: Path, args: argparse.Namespace) -> Path | str:
         return "text-output"
     if len(args.sources) != 1:
         return "source-count"
-    if args.require or args.ignore_inherited or args.review_rule:
+    if (
+        args.require
+        or args.ignore_inherited
+        or args.review_rule
+        or getattr(args, "review_base", None)
+        or getattr(args, "review_axiom_prefix", None)
+        or getattr(args, "review_dv", None)
+        or getattr(args, "review_axiom_bound", None)
+    ):
         return "configuration"
     if args.review_cache or args.review_cache_stats:
         return "disk-cache"

@@ -8,10 +8,10 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from skfd.analysis import AnalysisCache
+from skfd.analysis import AnalysisCache, Queries
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
 from skfd.lint.packages import Inherited, resolve
@@ -58,8 +58,23 @@ class Analysis:
     ignore_inherited: tuple[str, ...] = ()
     cache: AnalysisCache | None = None
 
+    capture: bool = False
+    snapshot: Queries | None = None
+    baseline: Queries | None = None
+    axiom_prefixes: tuple[str, ...] = ("ax-",)
+    caller_limit: int | None = 2
+    probe: tuple[str, ...] = ()
+    bounds: tuple[str, ...] = ()
+
     def review_plan(self) -> Plan:
-        return plan(select=self.review_rules, targets=self.review_targets)
+        return plan(
+            select=self.review_rules,
+            targets=self.review_targets,
+            axiom_prefixes=self.axiom_prefixes,
+            caller_limit=self.caller_limit,
+            probe=self.probe,
+            bounds=self.bounds,
+        )
 
     def imported(self, name: str, expected: str | None) -> set[str] | None:
         directory = locate(self.root, name)
@@ -120,7 +135,7 @@ class Analysis:
                 {k: self.providers[k].manifest for k in imports},
                 (*self.ignore_inherited, *ignored),
             )
-            selection = Plan((*selection.rules, *inherited.rules), selection.targets)
+            selection = replace(selection, rules=(*selection.rules, *inherited.rules))
         collector = (
             Source(
                 path,
@@ -128,6 +143,7 @@ class Analysis:
                 selection.requires,
                 cache=self.cache,
                 retain=selection.reads,
+                probe=() if self.capture else selection.probe,
             )
             if selection
             else None
@@ -250,9 +266,16 @@ class Analysis:
                 current = graph.active[-1]
             error("MM001", str(exc))
         if selection and collector and len(self.issues) == before:
-            report = selection.consume(collector)
-            inherited.annotate(report)
-            self.reports.append(report)
+            if self.capture:
+                self.snapshot = collector.snapshot()
+            else:
+                report = (
+                    selection.consume(collector)
+                    if self.baseline is None
+                    else selection.consume(collector, base=self.baseline)
+                )
+                inherited.annotate(report)
+                self.reports.append(report)
         self.files.update(graph.seen)
 
     def python(self, path: Path, imports: list[str] | None) -> None:

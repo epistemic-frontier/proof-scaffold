@@ -12,7 +12,17 @@ from skfd.proof.slice import Contract
 from . import descriptions
 from .cache import AnalysisCache
 from .descriptions import Note as Note
-from .facts import Declaration, Fact, Origin, References, Site, Unavailable, Words
+from .facts import (
+    Declaration,
+    Demand,
+    Distinct,
+    Fact,
+    Origin,
+    References,
+    Site,
+    Unavailable,
+    Words,
+)
 from .usage import Postings
 
 # Parallel tuples preserve first-use order without a hash table per theorem.
@@ -38,6 +48,26 @@ class Snapshot:
     _cache: AnalysisCache | None = field(default=None, compare=False, repr=False)
     _notes_cover_names: bool = field(default=False, compare=False, repr=False)
     _name_revision: str | None = field(default=None, compare=False, repr=False)
+
+    _distinct: tuple[Distinct, ...] = ()
+    _digests: Mapping[str, bytes] = field(default_factory=dict)
+
+    _demands: Mapping[str, Demand | str] = field(default_factory=dict)
+
+    def demand(self, label: str) -> Demand:
+        self._require(Fact.FRAMES)
+        result = self._demands.get(label)
+        if not isinstance(result, Demand):
+            raise Unavailable(result or "Unknown or unrequested theorem")
+        return result
+
+    def distinct_clauses(self) -> tuple[Distinct, ...]:
+        self._require(Fact.DISTINCT)
+        return self._distinct
+
+    def proof_digest(self, label: str) -> bytes:
+        self._require(Fact.PROOFS)
+        return self._digests[label]
 
     def _require(self, fact: Fact) -> None:
         if fact in self.unavailable:

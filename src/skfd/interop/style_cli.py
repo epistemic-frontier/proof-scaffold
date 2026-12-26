@@ -11,11 +11,13 @@ from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
-from skfd.analysis import AnalysisCache
+from skfd.analysis import AnalysisCache, ChangeLog
 from skfd.analysis._calls import call_backend
 from skfd.lint import PREVIEW, RULES, Report
 from skfd.lint.changes import CHANGE_RULES
-from skfd.lint.model import Finding
+from skfd.lint.changelog import LOG_RULES
+from skfd.lint.model import Finding, Observation
+from skfd.lint.promises import HISTORY, USAGE
 
 from .project import read_project, validate_rule_id
 from .store import Manifest, locate, validate_name
@@ -139,6 +141,12 @@ def _print_review(report: Report) -> None:
                 f"RV011 selects theorems with at most {info['caller_limit']} callers on either side. "
                 "Use --review-caller-limit all to include every changed theorem."
             )
+    if report.usage_checks is not None:
+        usage = report.usage_checks
+        print(
+            f"  $j usage: commands={usage['commands']}, checked pairs={usage['checked_pairs']}, "
+            f"violations={usage['violations']} (existing={usage['existing_violations']})"
+        )
     for code, reason in report.skipped.items():
         print(f"  Skipped {code} ({reason})")
     for code, item in report.inherited.items():
@@ -185,6 +193,21 @@ def _print_review(report: Report) -> None:
         groups[f.code].append(f)
     for code, findings in sorted(groups.items()):
         print(f"  {code} ({len(findings)})")
+        if code == "RV029" and len(findings) > limit:
+            # Large OLD cleanups can otherwise crowd out unrelated changes.
+            def old_removal(item: Finding) -> bool:
+                return (
+                    item.label.endswith("OLD")
+                    and isinstance(item, Observation)
+                    and item.evidence.get("change") == "removed"
+                )
+
+            count = sum(map(old_removal, findings))
+            if count > 1:
+                print(
+                    f"    Includes {count} removals ending in OLD. Showing other changes first."
+                )
+                findings = sorted(findings, key=old_removal)
         for f in findings[:limit]:
             other = f" ({f.related.path}:{f.related.line})" if f.related else ""
             print(f"    {f.path}:{f.line}: {code} {f.label}: {f.message}{other}")
@@ -202,6 +225,14 @@ def _run(args: argparse.Namespace) -> int:
     probe = tuple(args.review_dv) if args.cmd == "lint" else ()
     bounds = tuple(args.review_axiom_bound) if args.cmd == "lint" else ()
     limit = args.review_caller_limit if args.cmd == "lint" else None
+    tables = args.review_changes if args.cmd == "lint" else None
+    if args.cmd == "lint" and args.review_usage:
+        rules = (*rules, *(r.code for r in USAGE))
+        if base is not None:
+            rules = (*rules, *(r.code for r in HISTORY))
+    log_codes = tuple(r.code for r in LOG_RULES)
+    if tables and not set(rules).intersection(log_codes):
+        rules = (*rules, *log_codes)
     if base is not None and not rules:
         rules = CHANGE_RULES
     if probe:
@@ -233,19 +264,37 @@ def _run(args: argparse.Namespace) -> int:
         caller_limit=None if limit == "all" else int(limit or "2"),
         review_targets=targets,
     )
+    if set(rules).intersection(log_codes):
+        if not tables or base is None:
+            a.issues.append(
+                Issue(
+                    ".",
+                    1,
+                    "SK001",
+                    "RV027-RV029 require --review-base and --review-changes BEFORE AFTER",
+                )
+            )
+        else:
+            try:
+                a.changes = ChangeLog.compare(a.root / tables[0], a.root / tables[1])
+                a.files.update(a.root / p for p in tables)
+            except (ValueError, OSError) as exc:
+                a.issues.append(Issue(".", 1, "SK001", str(exc)))
     if limit is not None and "RV011" not in rules:
         a.issues.append(
             Issue(
                 ".", 1, "SK001", "--review-caller-limit requires RV011 or --review-base"
             )
         )
-    if prefixes and not set(rules).intersection(("RV010", "RV012", "RV018")):
+    if prefixes and not set(rules).intersection(
+        ("RV010", "RV012", "RV018", "RV030", "RV031")
+    ):
         a.issues.append(
             Issue(
                 ".",
                 1,
                 "SK001",
-                "--review-axiom-prefix requires RV010, RV012, RV018 or --review-base",
+                "--review-axiom-prefix requires RV010, RV012, RV018, RV030, RV031 or --review-base",
             )
         )
     if base is not None and (
@@ -451,6 +500,18 @@ def register(lint: argparse.ArgumentParser, fmt: argparse.ArgumentParser) -> Non
         metavar="CODE",
         choices=[r.code for r in (*RULES, *PREVIEW)],
         help="Select a built-in review rule (repeatable, implies --review)",
+    )
+    lint.add_argument(
+        "--review-usage",
+        action="store_true",
+        help="Check $j usage commands (RV022-RV026). With a base also review dependency history (RV030-RV032).",
+    )
+    lint.add_argument(
+        "--review-changes",
+        nargs=2,
+        type=Path,
+        metavar=("OLD_TABLE", "NEW_TABLE"),
+        help="Compare changes-set.txt DONE rows with --review-base (RV027-RV029).",
     )
     lint.add_argument(
         "--review-dv",

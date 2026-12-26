@@ -25,6 +25,8 @@ def _profile(root: Path, args: argparse.Namespace) -> Path | str:
         or args.ignore_inherited
         or args.review_rule
         or getattr(args, "review_base", None)
+        or getattr(args, "review_usage", False)
+        or getattr(args, "review_changes", None)
         or getattr(args, "review_axiom_prefix", None)
         or getattr(args, "review_dv", None)
         or getattr(args, "review_axiom_bound", None)
@@ -32,7 +34,7 @@ def _profile(root: Path, args: argparse.Namespace) -> Path | str:
         return "configuration"
     if args.review_cache or args.review_cache_stats:
         return "disk-cache"
-    path = root / args.sources[0]
+    path: Path = root / args.sources[0]
     if path.suffix != ".mm" or path.is_symlink() or not path.is_file():
         return "source-kind"
     path = path.resolve()

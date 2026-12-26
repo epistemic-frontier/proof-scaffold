@@ -35,6 +35,34 @@ is scoped to this request. A changed call can alter the result for an
 unchanged proof several steps later. Cross-revision matching is by exact
 label. An unavailable call relation disables dependent observations.
 
+`Fact.DIRECTIVES` adds `directives()`. Each inter-statement `$j` comment
+retains its file, line, compact text and the preceding assertion site, if
+any. A scope boundary, non-assertion statement or include breaks adjacency.
+Block boundaries and intervening comments do not. Only a plan requesting
+the relation adds this event stream to cached lexical blocks. A plan
+selecting RV022 alone needs no proof decoding. RV026 and RV032 propagate
+the union of the explicitly mentioned local `$a` labels, in a separate
+bitset domain from the prefix-selected history checks. Only a requested
+witness traverses the graph to reconstruct one route.
+
+For table comparisons, read both files once and supply the resulting
+immutable change log to the plan.
+
+```python
+from skfd.analysis import ChangeLog
+
+log = ChangeLog.compare(Path("old/changes-set.txt"), Path("new/changes-set.txt"))
+checks = plan(select=("RV027", "RV028", "RV029"), changes=log)
+old = analyze(Path("old/set.mm"), requested=checks.requires)
+new = analyze(Path("new/set.mm"), requested=checks.requires)
+report = checks.run(new, base=old)
+```
+
+RV027 reads the table alone. RV028 also uses assertion names and kinds
+from the two declaration maps. RV029 requests `Fact.OWNERS`. A missing
+change log or base yields a skip in the API. The CLI rejects incomplete
+table arguments before analysis. The checks never auto-discover tables.
+
 ## Native selection in 0.3.1
 
 Install `proof-scaffold` normally. Supported CPython targets receive the

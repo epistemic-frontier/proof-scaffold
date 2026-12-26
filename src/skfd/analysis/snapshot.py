@@ -15,6 +15,7 @@ from .descriptions import Note as Note
 from .facts import (
     Declaration,
     Demand,
+    Directive,
     Distinct,
     Fact,
     Origin,
@@ -53,6 +54,12 @@ class Snapshot:
     _digests: Mapping[str, bytes] = field(default_factory=dict)
 
     _demands: Mapping[str, Demand | str] = field(default_factory=dict)
+
+    _directives: tuple[Directive, ...] = ()
+
+    def directives(self) -> tuple[Directive, ...]:
+        self._require(Fact.DIRECTIVES)
+        return self._directives
 
     def demand(self, label: str) -> Demand:
         self._require(Fact.FRAMES)

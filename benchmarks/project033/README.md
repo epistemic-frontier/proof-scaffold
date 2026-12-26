@@ -7,7 +7,7 @@
 The [rule guide](../../docs/pr-review.md) specifies the preview predicates.
 Use a local clone of [set.mm](https://github.com/metamath/set.mm) with the
 pinned commits and a trusted [Metamath C executable](https://github.com/metamath/metamath-exe/commit/580b4bd5ae6f2a0d746398b0033cddccba1b418b)
-(0.200.pre in the original run). Neither control fetches files or changes a
+(0.200.pre in the original run). None of these scripts fetch files or change a
 checkout. Run with assertions enabled from the ProofScaffold root.
 
 ```sh
@@ -53,6 +53,100 @@ Some pre-review commits may require a local copy of the PR history.
 | [#5542](https://github.com/metamath/set.mm/pull/5542) | `ef6ccd07577929caa3c98565521d597d89844c37` | RV017 on `ac6g` reports 10 used and 16 unused pairs. |
 | [#5564](https://github.com/metamath/set.mm/pull/5564) | `90cd41dffc5e7c90c1725b0f69a3be9de4f86f23` | RV017 on `reldmoprab` reports two used pairs and one unused pair `x y`. |
 
+## Usage and change log controls
+
+With the same local inputs as above, pin the databases at
+[633dcff1](https://github.com/metamath/set.mm/commit/633dcff125972c61cb066e9ffc226895db38858c).
+The first script needs the three files at this revision. The second needs
+the original PR objects listed in the script. The third needs 1,000
+first-parent steps. It accepts an optional worker count, defaults to one
+and writes JSON Lines to stdout. Budget temporary space for one database
+per worker and memory for two declaration maps per worker.
+
+```sh
+uv run --frozen python benchmarks/project033/check_pr_usage.py "$mmrepo" "$mmexe"
+uv run --frozen python benchmarks/project033/check_pr_annotations.py "$mmrepo"
+uv run --frozen python benchmarks/project033/check_pr_tables.py "$mmrepo" 2 > tables.jsonl
+```
+
+### Independent dependency trace
+
+The first script extracts the quoted pairs independently of the lint
+parser, asks Metamath C for the full `/axioms` trace of **every** named
+theorem and compares both positive and negative results. It also runs
+`verify proof *`. With Metamath C 0.200.pre, all proofs passed. RV026 and
+the independent trace agreed on exactly four violations in three theorems.
+
+| File | Proofs | Commands | Distinct pairs | Forbidden labels reached |
+| --- | ---: | ---: | ---: | --- |
+| set.mm | 48,698 | 1,254 | 3,547 | [axregszf](https://github.com/metamath/set.mm/blob/633dcff125972c61cb066e9ffc226895db38858c/set.mm#L584755) reaches `df-clab` and `df-cleq`. |
+| iset.mm | 16,615 | 73 | 209 | [eqabcbw](https://github.com/metamath/set.mm/blob/633dcff125972c61cb066e9ffc226895db38858c/iset.mm#L20603) and [ab0w](https://github.com/metamath/set.mm/blob/633dcff125972c61cb066e9ffc226895db38858c/iset.mm#L31451) reach `df-clel`. |
+| nf.mm | 5,976 | 0 | 0 | None to check. |
+
+A verifier accepts the proofs independently of these comments. The
+[usage pass in this revision of metamath-knife](https://github.com/metamath/metamath-knife/blob/3d7d754f8cf46e1a503bcc1e8ef7e5012788d264/metamath-rs/src/axiom_use.rs#L55)
+filters for `ax-`. This is a source comparison only. RV026 checks every
+explicitly named local `$a` and reconstructs one decoded route on demand.
+
+### Reviewed files and merged controls
+
+The second script verifies each input blob against its object ID. Each
+selected annotation case fired once at the indicated site before the fix
+and zero times there at merge. Other findings are outside that comparison.
+
+| Rule | Reviewed locations |
+| --- | --- |
+| RV022 | Seven targets across [#5392 set.mm](https://github.com/metamath/set.mm/pull/5392#discussion_r3609177989), [#5392 iset.mm](https://github.com/metamath/set.mm/pull/5392#discussion_r3609194504), [#5253](https://github.com/metamath/set.mm/pull/5253#discussion_r3063170036), [#4711](https://github.com/metamath/set.mm/pull/4711#discussion_r1995944462) and [#4559](https://github.com/metamath/set.mm/pull/4559#discussion_r1912393822). |
+| RV023 | [#4521](https://github.com/metamath/set.mm/pull/4521#discussion_r1903241918), `exel`. |
+| RV025 and RV024 | Two snapshots of #5011 with an [unknown member](https://github.com/metamath/set.mm/pull/5011#discussion_r2350557671) then a [duplicate](https://github.com/metamath/set.mm/pull/5011#discussion_r2350835730) at `trwf`. |
+| RV027 | [#5220](https://github.com/metamath/set.mm/pull/5220#discussion_r2867604080). The full reviewed table has four ambiguous groups. `rightpos` has 7 targets, `lltropt` 11, `nulssgt` 3 and `nnsnod` 2. All four disappear on merge. |
+
+The third script emits one row per merge, oldest first. It evaluates
+RV022–RV025 and RV027–RV029 on `set.mm` and `changes-set.txt`. Of the
+1,000 merges, 230 changed both files, 575 only the database, six only the
+table and 189 neither. Identical inputs reuse the same snapshot. When both
+are unchanged, these differential predicates have no new observations.
+The history control does not decode proofs. The independent full trace
+above uses the pinned tip. RV030–RV032 use selected pairs and fixtures.
+
+Of the 1,000 merges, 236 changed the table. The paired analysis examined
+the database and label log at each of these edits.
+After date and multiset normalization, 1,408 new individual rows included
+629 explicit name mappings. RV027 found no multiple targets among those
+added mappings within a merge and date. RV028 found 32 endpoint mismatches
+in 19 merges. RV029 gave 44 removal, 69 promotion and 19 section-review
+notes. Those last 19 notes identify 704 labels for manual review. Overall,
+63 of the 236 merges yielded one or more of the 164 table notes.
+
+Across the 575 database-only edits, RV029 reported another 804 removals
+and 27 promotions in 101 merges. RV022 separately reported 10 placements
+in nine merges across the full history. No new RV023–RV025 issues were
+identified in the merged snapshots. In all, 173 merges had 1,005 notes.
+Filtering just the removal findings for labels ending in `OLD` leaves
+301 notes in 107 merges. Batch retirement can be intentional. The 704
+filtered removal notes are unrelated to the 704 labels grouped under
+section notes. Compare evidence by rule, label and site. Counts here
+are for the pinned sample only.
+
+Two later edits provide checks on the spelling signal. Compare `t1e1ALT`
+with `1t1e1ALT` in [#5257](https://github.com/metamath/set.mm/pull/5257)
+and [#5289](https://github.com/metamath/set.mm/pull/5289), or `drnginvlrd`
+with `drnginvrld` in [#4710](https://github.com/metamath/set.mm/pull/4710)
+and [#4717](https://github.com/metamath/set.mm/pull/4717). Historical
+corrections, section notes and deletions need author judgment. The sample
+informed the checks, so these counts cannot establish precision or recall.
+
+For a further RV026 control, use `--review-usage` separately on the first
+parent and merge of [#4950](https://github.com/metamath/set.mm/pull/4950)
+(`c09e9955cddcbabe51b006f71540f94200104ff1`). `vtoclgft` keeps its
+declaration but ceases to reach `df-clab`. For RV030 and RV031, compare
+the #5542 pair used in `check_pr_impact.py` with `--review-base OLD
+--review-usage NEW`. Fifteen edited proofs drop dependencies without an
+explicit guard. No revision note fires on the 90 unchanged proof bodies.
+One local run used about 19 seconds and 296 MiB peak RSS for the pair.
+The single-file #4950 runs took about eight seconds and 157 MiB each.
+These timings describe one host with CPython 3.12 and vary with system load.
+
 ## Required inputs for the small controls
 
 Use the repository and its locked development dependencies. No external
@@ -64,7 +158,7 @@ uv sync --locked --extra dev
 uv run --frozen python -m pytest -q --no-cov \
   tests/feature/test_analysis.py tests/feature/test_lint_review.py \
   tests/feature/test_lint_packages.py tests/feature/test_review_changes.py \
-  tests/feature/test_interop.py \
+  tests/feature/test_review_usage.py tests/feature/test_interop.py \
   tests/feature/test_style.py tests/golden/test_project033_review.py
 PYTHONHASHSEED=7 uv run --frozen python -m pytest -q --no-cov tests/golden/test_project033_review.py
 PYTHONHASHSEED=37 uv run --frozen python -m pytest -q --no-cov tests/golden/test_project033_review.py

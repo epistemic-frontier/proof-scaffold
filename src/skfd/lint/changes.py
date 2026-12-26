@@ -10,8 +10,10 @@ from skfd.analysis import Fact, Queries, Unavailable
 from skfd.analysis.impact import Impact, caller_changes, theorems, variants
 
 from .bounds import bounds
+from .changelog import LOG_RULES
 from .editorial import alternates, credit_order, credits, issue_links
 from .model import Context, Rule
+from .promises import HISTORY, USAGE
 
 
 def comparison(view: Impact, codes: list[str]) -> dict[str, object]:
@@ -283,5 +285,8 @@ PREVIEW = (
     Rule("RV019", "alternate-opening", (Fact.DESCRIPTIONS,), alternates),
     Rule("RV020", "credit-order", (Fact.DESCRIPTIONS,), credit_order),
     Rule("RV021", "issue-links", (Fact.DESCRIPTIONS,), issue_links),
+    *USAGE,
+    *LOG_RULES,
+    *HISTORY,
 )
 CHANGE_RULES = ("RV009", "RV010", "RV011", "RV012")

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from skfd.analysis import Fact, Queries, Unavailable
+from skfd.analysis import ChangeLog, Fact, Queries, Unavailable
 from skfd.analysis.facts import requirements
 from skfd.analysis.impact import Impact
 from skfd.analysis.source import Source
@@ -24,6 +24,7 @@ class Plan:
     caller_limit: int | None = 2
     probe: tuple[str, ...] = ()
     bounds: tuple[AxiomBound, ...] = ()
+    changes: ChangeLog | None = None
 
     @property
     def reads(self) -> frozenset[Fact]:
@@ -84,7 +85,13 @@ class Plan:
                 try:
                     rule.check(
                         Context(
-                            facts, report, rule.code, self.targets, view, self.bounds
+                            facts,
+                            report,
+                            rule.code,
+                            self.targets,
+                            view,
+                            self.bounds,
+                            self.changes,
                         )
                     )
                 except Unavailable as exc:
@@ -107,6 +114,7 @@ def plan(
     caller_limit: int | None = 2,
     probe: Sequence[str] = (),
     bounds: Sequence[str] = (),
+    changes: ChangeLog | None = None,
 ) -> Plan:
     codes = {rule.code for rule in (*RULES, *PREVIEW)}
     wanted = set(select) if select else {r.code for r in RULES if r.code != "RV008"}
@@ -137,6 +145,7 @@ def plan(
         caller_limit,
         tuple(dict.fromkeys(probe)),
         parse_bounds(bounds),
+        changes,
     )
 
 

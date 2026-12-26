@@ -122,8 +122,11 @@ class BlockReader:
         self.complete = True
         self.project_frames = Fact.FRAMES not in source.missing
         self.owners = Fact.OWNERS not in source.missing
+        self.directives = Fact.DIRECTIVES not in source.missing
         # Populate independent per-assertion evidence even on an R5 upgrade.
         self.salt = b"skfd.mm.block.3" + bytes((self.describe, self.owners))
+        if self.directives:
+            self.salt += b".directives.1"
         if not self.project_frames:
             self.salt += b".lex"
         self.projections: Projections | None = None
@@ -141,7 +144,10 @@ class BlockReader:
             note = compact_note(words)
 
         def marker(words: Comment) -> None:
-            if self.source.boxes.is_marker(words):
+            if self.directives and words and words[0][1] == "$j":
+                line, text = compact_note(words)
+                events.append((line, "", "$(", text, 0, ""))
+            elif self.owners and self.source.boxes.is_marker(words):
                 events.append((0, "", "$(", " ".join(w for _, w in words), 0, ""))
 
         with io.StringIO(raw.decode("utf-8"), newline=None) as stream:
@@ -149,7 +155,7 @@ class BlockReader:
                 path,
                 stream,
                 describe=description if self.describe else None,
-                on_comment=marker if self.owners else None,
+                on_comment=marker if self.owners or self.directives else None,
             ):
                 # Keep negative lookups too. A currently unbound symbol
                 # might acquire a floating hypothesis on a later run.
@@ -201,7 +207,12 @@ class BlockReader:
             ) if observer and not has_include else nullcontext():
                 for line, label, op, text, start, note in events:
                     if op == "$(":
-                        self.source.boxes.comment([(0, word) for word in text.split()])
+                        if line:  # A $j directive carries its relative start line.
+                            self.source._directive(path, line + offset, text)
+                        else:
+                            self.source.boxes.comment(
+                                [(0, word) for word in text.split()]
+                            )
                         continue
                     if self.describe and op in ("$a", "$p"):
                         self.source.notes[label] = (
@@ -223,7 +234,7 @@ class BlockReader:
 
     def __call__(self, path: Path) -> Iterator[Statement]:
         describe = self.source._note if self.describe else None
-        comment = self.source.boxes.comment if self.owners else None
+        comment = self.source._comment_handler(path)
         if path.stat().st_size < _MIN or self.session.db is None:
             self.complete = False
             yield from read_statements(path, describe=describe, on_comment=comment)

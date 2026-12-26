@@ -37,6 +37,15 @@ the full linked unit after any manual edit. Only request
 project has supplied the intended bound. Use `--sarif` in place of `--json`
 for locations suitable for a code scanner. No upload is performed.
 
+For set.mm-style declarations, run `skfd lint --review-usage NEW --json`.
+Inspect `usage_checks.incomplete` and `skipped` first. Trace RV026 via
+`evidence.path`. A violated `$j usage` claim concerns the written proof.
+Leave the annotation and proof for the author to reconcile. With
+`--review-base OLD` also inspect dependency changes, revision tags and
+withdrawn guards. To check the label log supply `--review-base OLD
+--review-changes OLD_TABLE NEW_TABLE NEW`. Historical corrections and
+section notes can require a manual comparison.
+
 For repeated reviews, use `skfd lint --review-cache "$HOME/.cache/skfd-review" .`
 with a private directory outside source and installed packages. This opts in to
 review and stores local statement blocks, frame projections, compressed slot

@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from dataclasses import asdict, dataclass, field
 
-from skfd.analysis import Declaration, Demand, Fact, Queries, Site
+from skfd.analysis import ChangeLog, Declaration, Demand, Fact, Queries, Site
 from skfd.analysis.impact import Impact
 
 
@@ -56,6 +56,7 @@ class Report:
     inherited: dict[str, dict[str, str]] = field(default_factory=dict)
 
     comparison: dict[str, object] | None = None
+    usage_checks: dict[str, object] | None = None
     dv_usage: dict[str, Demand] = field(default_factory=dict)
     axiom_bounds: dict[str, dict[str, object]] = field(default_factory=dict)
 
@@ -65,6 +66,8 @@ class Report:
             del raw["inherited"]
         if self.comparison is None:
             del raw["comparison"]
+        if self.usage_checks is None:
+            del raw["usage_checks"]
         if not self.dv_usage:
             del raw["dv_usage"]
         if not self.axiom_bounds:
@@ -84,6 +87,7 @@ class Context:
 
     impact: Impact | None = None
     bounds: tuple[AxiomBound, ...] = ()
+    changes: ChangeLog | None = None
 
     @property
     def revisions(self) -> Impact:

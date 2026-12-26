@@ -12,7 +12,14 @@ from pathlib import Path
 from types import MappingProxyType
 
 from skfd.core.proof_steps import named_steps
-from skfd.interop.mm import Comment, IncludeGraph, iter_statements
+from skfd.interop.mm import (
+    Comment,
+    CommentHandler,
+    IncludeGraph,
+    Statement,
+    iter_statements,
+    read_statements,
+)
 from skfd.interop.store import Manifest, locate
 from skfd.proof.slice import Contract, Formula, Hypothesis, Pair
 from skfd.verifier.mmverify import MMError
@@ -25,6 +32,7 @@ from .dependencies import Dependencies, bindings, frame_key
 from .facts import (
     Declaration,
     Demand,
+    Directive,
     Distinct,
     Fact,
     Origin,
@@ -431,6 +439,8 @@ class Source:
         self.probe = frozenset(probe)
         self.demands: dict[str, Demand | str] = {}
         self.distinct: list[Distinct] = []
+        self.directives: list[Directive] = []
+        self._preceding: Site | None = None
         self.digests: dict[str, bytes] = {}
         self.exports: dict[str, str | None] = {}
         self.boxes = _Boxes()
@@ -475,6 +485,42 @@ class Source:
 
     def _note(self, path: Path, line: int, label: str, op: str, words: Comment) -> None:
         self.notes[label] = compact_note(words)
+
+    def _comment_handler(self, path: Path) -> CommentHandler | None:
+        boxes = Fact.OWNERS not in self.missing
+        if Fact.DIRECTIVES in self.missing:
+            return self.boxes.comment if boxes else None
+
+        def comment(words: Comment) -> None:
+            if boxes:
+                self.boxes.comment(words)
+            if words and words[0][1] == "$j":
+                self._directive(path, *compact_note(words))
+
+        return comment
+
+    def _directive(self, path: Path, line: int, text: str) -> None:
+        self.directives.append(Directive(str(path), line, text, self._preceding))
+
+    def _with_directives(self, path: Path) -> Iterator[Statement]:
+        # Only physical neighbours qualify. Even an empty or reused include
+        # breaks adjacency on both sides. A block boundary never does.
+        self._preceding = None
+        rows = (
+            self._blocks(path)
+            if self._blocks
+            else read_statements(
+                path,
+                describe=self._note if Fact.DESCRIPTIONS not in self.missing else None,
+                on_comment=self._comment_handler(path),
+            )
+        )
+        for row in rows:
+            yield row
+            _, _, label, op, _ = row
+            self._preceding = (
+                self.declarations[label].site if op in ("$p", "$a") else None
+            )
 
     def statements(
         self, graph: IncludeGraph
@@ -527,7 +573,9 @@ class Source:
             graph,
             describe=self._note if Fact.DESCRIPTIONS not in self.missing else None,
             on_comment=self.boxes.comment if Fact.OWNERS not in self.missing else None,
-            reader=self._blocks,
+            reader=self._with_directives
+            if Fact.DIRECTIVES not in self.missing
+            else self._blocks,
         ):
             if Fact.FRAMES not in self.missing:
                 if Fact.DISTINCT not in self.missing:
@@ -710,6 +758,9 @@ class Source:
         self.missing = {**self.missing, **dict.fromkeys(retired, "Released")}
         if Fact.DISTINCT in retired:
             self.distinct = []
+        if Fact.DIRECTIVES in retired:
+            self.directives = []
+            self._preceding = None
         if Fact.PROOFS in retired:
             self.digests = {}
         if Fact.DESCRIPTIONS in retired:
@@ -753,6 +804,7 @@ class Source:
             tuple(self.distinct),
             MappingProxyType(self.digests),
             MappingProxyType(self.demands),
+            tuple(self.directives),
         )
 
 

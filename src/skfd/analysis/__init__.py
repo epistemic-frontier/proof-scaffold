@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from .cache import AnalysisCache
+from .changelog import ChangeLog
 from .facts import (
     Declaration,
     Demand,
+    Directive,
     Distinct,
     Fact,
     Origin,
@@ -21,8 +23,10 @@ from .source import analyze
 
 __all__ = [
     "AnalysisCache",
+    "ChangeLog",
     "Declaration",
     "Demand",
+    "Directive",
     "Distinct",
     "Fact",
     "Origin",

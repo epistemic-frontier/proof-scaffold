@@ -80,6 +80,71 @@ counts matter. Replacing an anchor can surface an older issue. In
 two existing groups shared a changed line with two additions. Only the new
 `$d S x y $.` was fully covered. The pre-existing order issues were suppressed.
 
+## Check a written dependency claim
+
+```sh
+skfd lint --review-usage set.mm --json
+skfd lint --review-base old/set.mm --review-usage new/set.mm --json
+skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/changes-set.txt new/set.mm
+```
+
+These switches select the checks below. Combine them for a single paired
+run. Add individual `--review-rule` IDs to include other checks. Selecting
+any of RV027–RV029 explicitly limits the table checks to those IDs.
+The four defaults of `--review-base` apply only without another selection.
+
+| ID | Observation | Review decision |
+| --- | --- | --- |
+| RV022 | The named target differs from the preceding assertion, or there is no adjacent assertion in this file and scope. | Check placement and the intended name. |
+| RV023 | A comment beginning with `$j usage` does not match the supported single-command form. | Inspect syntax or dialect. |
+| RV024 | Two commands under one predecessor declare the same target and member set, or a command repeats a member. | Check for a copy error. |
+| RV025 | A target or member is not a known assertion. | Check spelling, links and renames. |
+| RV026 | A named `$p` reaches a forbidden local `$a`. Includes the command location, definition site and one full invocation path. | Review the proof and the promise together. |
+| RV027 · pair | Within the added explicit mappings, one date and old label have multiple distinct new labels. | Confirm an intended split or correct copied rows. |
+| RV028 · pair | An added row lacks its old assertion in the base or its destination in the current entry. | Check names and whether this corrects older history. |
+| RV029 · pair | An assertion vanished outside a marked mathbox or moved under the same name from a mathbox to main without a corresponding added row. | Check the scope of the log and any collective notes. |
+| RV030 · pair | A same-named theorem changed body and selected dependencies without a new `Revised by` or `Proof shortened by` tag. | Determine whether credit is due. |
+| RV031 · pair | Such an edit dropped a still-present `$a` without a matching `usage` guard, independent of credit. | Decide whether to protect this improvement. |
+| RV032 · pair | A previous guard disappeared or became invalid while both endpoints survived. Reports whether the current proof uses that dependency. | Check whether the withdrawal was intentional. |
+
+For example, `$( $j usage 'goal' avoids 'ax-1' 'df-clel'; $)` has two
+obligations. Only inter-statement comments beginning with the keyword are
+read. One command per comment is supported, with single-quoted labels
+separated by whitespace and a final semicolon. This is a set.mm convention.
+A misplaced command still checks its written target. RV026 and RV032
+include definitions and syntax axioms regardless of `--review-axiom-prefix`.
+Unused compressed header slots do not contribute edges. A path concerns
+this particular proof. It cannot establish mathematical necessity.
+
+In `review[0].usage_checks`, `commands` counts occurrences and
+`checked_pairs` counts distinct resolvable theorem/member pairs. Inspect
+`incomplete` and `skipped` for malformed or unsupported commands, unresolved
+members and unavailable graphs. Known members of a partly resolved command
+are still checked. In paired reviews, RV022–RV025 cancel old findings by
+content and multiplicity. RV026 reports only newly broken pairs while
+counting all current and persisting violations. A different route to an
+old violation alone does not produce a new finding. RV030–RV031 consider
+body edits, excluding purely transitive changes. They use the same prefix
+selection as RV010. For example, in #5542 RV031 identifies 15 edited proofs
+and RV030 none, without requesting revisions on the 90 unchanged bodies.
+
+Supply two regular UTF-8 files with a `DONE:` heading. Only dated rows
+following that heading are used. Matching explicit rows cancel by date,
+old label, destination and multiplicity, ignoring notes and whitespace.
+`[same]` and `[--same--]` mean the old label survives. Hyphens indicate
+deletion. RV029 also recognizes `prefix* [same]` and inclusive
+`~ FIRST to ~ LAST` ranges within one old file and mathbox for promotions.
+Whole-section `--- --- Moved ...` notes lack a formal member list. Moves
+that still need checking are grouped by owner, with the labels and note
+locations retained. Changes to names within mathboxes, historical corrections,
+nonstandard table rows and reasons for moves still require human review.
+In a long RV029 text sample, batch removals ending in `OLD` come last.
+All locations remain in JSON and SARIF.
+
+The [pinned controls](../benchmarks/project033/README.md#usage-and-change-log-controls)
+include complete reviewed snapshots, merge results and an independent
+Metamath C trace of all 3,756 explicit pairs.
+
 ## Bound a proof and trace its obligations
 
 ```sh
@@ -138,12 +203,14 @@ database, machine and selected queries.
 The selection model draws on [Ruff preview rules](https://docs.astral.sh/ruff/preview/).
 Use JSON for full evidence. [SARIF 2.1.0](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 records findings as notes, static diagnostics as errors and skips as
-invocation notifications. Source locations may refer to an old checkout,
+invocation notifications. For a reachable forbidden label, RV026 and RV032
+also include a SARIF code flow through the declaration sites in JSON
+`evidence.path_sites`. Source locations may refer to an old checkout,
 a package or an absolute path. Inspect paths before sharing. No upload is
 performed. The text report bounds the number of examples per group.
 
 Mingli Yuan proposed mining recurring reviews and extending the engine.
 OpenAI Codex implemented the checks and ran the documented controls.
 The cases were selected using known reviews. They measure regressions on
-those examples. They do not estimate recall over the 100 PRs or certify
+those examples. They do not estimate recall over the 100 or 1,000 PR samples or certify
 community agreement on editorial policy.

@@ -22,10 +22,14 @@ CLI: `python -m skfd.cli ...` (or `skfd ...` if installed)
 ```sh
 skfd lint --review-base before.mm after.mm
 skfd lint --review-dv reu6f set.mm --json
+skfd lint --review-usage set.mm --json
+skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/changes-set.txt new/set.mm
 ```
 
 Trace axiom changes through unchanged proofs, compare lemma callers and
-hypotheses, and inspect distinct-variable obligations. Use `--sarif` for
+hypotheses, and inspect distinct-variable obligations. Check written
+`$j usage` claims against decoded proof paths, including definitions, or
+compare a change table with both databases. Use `--sarif` for
 code scanning or `--json` for the complete evidence. These opt-in checks
 leave the default review and verifier unchanged.
 [Review guide](docs/pr-review.md) · [中文示例](docs/pr-review.zh.md)

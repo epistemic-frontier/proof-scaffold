@@ -41,6 +41,45 @@ skfd lint --review-axiom-bound 'nmounbseqiALT=@nmounbseqi,-ax-cc,+ax-reg,+ax-ac2
 
 公理按 `$a` 的标签前缀选取，默认 `ax-`。重复指定 `--review-axiom-prefix` 可以自定范围。同一标签下改写公理内容，集合可能不变。以上检查不证明逻辑独立性或依赖最小性。涉及跨包依赖时，先对链接后的单库执行。任何改动仍需单独验证。
 
+## 注释说没用，证明真的没用吗
+
+```sh
+skfd lint --review-usage set.mm --json
+skfd lint --review-base old/set.mm --review-usage new/set.mm --json
+skfd lint --review-base old/set.mm --review-changes old/changes-set.txt new/changes-set.txt new/set.mm
+```
+
+这三个例子分别检查单库声明、前后版本的证明和修订记录、变更表与数据库。后两个选项可以合用。单独指定 `--review-base` 仍选择 RV009 至 RV012。要同时看某条原有规则，可加 `--review-rule`。
+
+以 [iset.mm 的 eqabcbw](https://github.com/metamath/set.mm/blob/633dcff125972c61cb066e9ffc226895db38858c/iset.mm#L20603) 为例，`$( $j usage 'eqabcbw' avoids 'df-clel'; $)` 表示这份证明没有用到 `df-clel`。RV026 给出了一条实际调用路径。
+
+`eqabcbw → eqabbw → eqabb → abid1 → eqabi → eqabdv → clelsb1 → eleq1 → df-clel`
+
+[ab0w](https://github.com/metamath/set.mm/blob/633dcff125972c61cb066e9ffc226895db38858c/iset.mm#L31451) 又调用了 `eqabcbw`，两条提示共享同一段路径。修改底层证明后需要重算，仍可能有别的路径。Metamath C 对三个数据库的 71,289 条证明全部验证通过。这里要核对的是依赖声明。能否找到避开这个定义的另一份证明，仍是另一个问题。
+
+| 规则 | 触发条件和证据 |
+| --- | --- |
+| RV022–RV025 | 目标与前一条断言不符或缺少相邻断言、指令格式超出支持范围、重复声明或成员、找不到断言。每条提示有源位置。 |
+| RV026 | 从指令指定的 `$p` 沿实际调用到达禁用的 `$a`。完整路径见 `evidence.path`，各步声明位置见 `path_sites`，SARIF 也可逐步跳转。位置不规范仍按所写标签核验。 |
+| RV027 | 新增的显式映射中，同一日期的同一旧名指向多个不同新名。保留每个目标的行号，供核对是否有意拆分。 |
+| RV028 | 新行的旧名在旧库中找不到，或新名在新库中找不到。补登历史也可能触发。 |
+| RV029 | 正文区删除了断言，或同名断言从有标记的 mathbox 移到正文区，新增记录未能逐项对应。 |
+| RV030 | 同名定理的结论或证明有改动，所选公理依赖发生变化，又没有新增 `Revised by` 或 `Proof shortened by` 记录。 |
+| RV031 | 在这样的改动中去掉了仍存在的依赖，尚未用 `usage` 保护。与是否已有署名记录分别判断。 |
+| RV032 | 定理和受保护的 `$a` 还在，旧声明消失或失效。区分仍然避开与重新使用，后者给出路径。 |
+
+仅解释语句之间、以 `$j usage` 开头的单指令注释。每个标签用单引号括起，标签之间用空白分隔，以分号结束。`usage_checks.commands` 是出现次数，`checked_pairs` 是可核验的不同标签对数。格式不支持或只能核验一部分时，查看 `incomplete` 与 `skipped`。对比两个版本时，RV026 只报告新增冲突，摘要分别计入当前的全部冲突与延续的冲突。RV030、RV031 默认只看 `ax-`，可改前缀。RV026、RV032 始终依据指令明确点名的 `$a`，包括定义和语法公理。
+
+变更表须提供前后两个普通 UTF-8 文件。只读 `DONE:` 之后可识别的日期行。按日期、旧名、去向及重复次数抵消旧记录，忽略说明和空白。`[same]` 和 `[--same--]` 表示保留原名，横线表示删除。RV029 对同名迁移还识别 `prefix* [same]` 和旧版同文件、同一 mathbox 内的正向闭区间 `~ FIRST to ~ LAST`。整节迁移说明没有逐项列出成员，按原 mathbox 合并提示，证据中保留所有标签。mathbox 内改名后移出、自由文字中的成员关系仍须人工核对。RV029 的文本示例较多时，批量清理的 `OLD` 后缀标签排在其他改动之后。JSON 与 SARIF 保留全部位置。
+
+在 [#5257](https://github.com/metamath/set.mm/pull/5257) 中，变更表写成 `t1e1ALT`，数据库迁出的标签是 `1t1e1ALT`。RV028 和 RV029 分别从两侧给出线索。[#5289](https://github.com/metamath/set.mm/pull/5289) 随后更正了该行。参见[完整回放方法](../benchmarks/project033/README.md#usage-and-change-log-controls)。
+
+## 一千次合并的回放范围
+
+按固定提交的第一父链逐次比较 `set.mm` 与 `changes-set.txt`。RV022 至 RV025、RV027 至 RV029 共在 173 个 PR 中产生 1,005 条提示。其中 704 条是删除 `OLD` 后缀标签。单独移开这类记录后，还有 107 个 PR、301 条提示。不能把批量清理都计作漏记。也不能只查改过变更表的 PR。575 次只改数据库、未改表的合并中，RV029 还标出了 27 个同名迁出和 110 个未带 `OLD` 后缀的删除。
+
+RV026 的全库对照使用上述固定版本。RV030 至 RV032 使用选定的前后版本及小型回归用例。各组覆盖范围不同。
+
 ## 编辑惯例按库选用
 
 ```sh
@@ -52,4 +91,4 @@ RV013 与 RV014 分别检查已知类型的排列和单字母集合变量顺序�
 
 包作者还可通过 `avoid-dependency` 声明不推荐的导出项。普通 `--review` 将沿使用方的本地引理追踪到该项。来源歧义会明确报告。显式选择内置规则时不运行继承策略。
 
-这些用例来自已知的审查意见，可用作回归检查。它们不能给出全部 100 个 PR 的自动审查召回率。
+这些用例来自已知的审查意见，可用作回归检查。这些结果没有测量 100 个或 1,000 个 PR 的自动审查召回率。

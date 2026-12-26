@@ -9,6 +9,7 @@ from types import MappingProxyType
 
 from skfd.proof.slice import Formula, Pair
 
+from .annotations import UsageIndex, usage_index
 from .facts import Fact, Queries, Unavailable, callers_for
 
 
@@ -35,6 +36,17 @@ class Support:
             out.append(self.labels[one.bit_length() - 1])
             bits ^= one
         return tuple(out)
+
+    def path(self, q: Queries, label: str, axiom: str) -> tuple[str, ...]:
+        """One decoded route to a selected $a. No recursive stack or stored paths."""
+        bit = self.masks[axiom]
+        if not bit or not self.masks[label] & bit:
+            raise Unavailable(f"{label}: no path to {axiom}")
+        route = [label]
+        while label != axiom:
+            label = next(k for k in q.direct_calls(label) if self.masks[k] & bit)
+            route.append(label)
+        return tuple(route)
 
     def via(self, q: Queries, label: str, bits: int) -> dict[str, str]:
         """One direct witness per changed dependency, in this version only."""
@@ -105,6 +117,35 @@ class Impact:
     prefixes: tuple[str, ...] = ("ax-",)
     caller_limit: int | None = 2
     probe: tuple[str, ...] = ()
+
+    @cached_property
+    def usage(self) -> UsageIndex:
+        return usage_index(self.current)
+
+    @cached_property
+    def prior_usage(self) -> UsageIndex:
+        if self.base is None:
+            raise Unavailable("Requires --review-base")
+        return usage_index(self.base)
+
+    @cached_property
+    def guard_labels(self) -> tuple[str, ...]:
+        # A usage comment can name definitions and syntax axioms, irrespective
+        # of the configured prefixes for the separate revision comparison.
+        names = {k for _, k in self.usage.promises}
+        if self.base is not None:
+            names.update(k for _, k in self.prior_usage.promises)
+        return tuple(sorted(names))
+
+    @cached_property
+    def guards(self) -> Support:
+        return support(self.current, self.guard_labels)
+
+    @cached_property
+    def prior_guards(self) -> Support:
+        if self.base is None:
+            raise Unavailable("Requires --review-base")
+        return support(self.base, self.guard_labels)
 
     @cached_property
     def labels(self) -> tuple[str, ...]:

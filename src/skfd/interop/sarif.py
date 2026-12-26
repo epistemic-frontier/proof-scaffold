@@ -7,7 +7,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 from skfd import __version__
+from skfd.analysis import Site
 from skfd.lint import PREVIEW, RULES
+from skfd.lint.model import Observation
 
 if TYPE_CHECKING:
     from .style import Analysis
@@ -67,6 +69,30 @@ def sarif(a: Analysis) -> dict[str, object]:
                 record["relatedLocations"] = [
                     {"id": 1, **_location(a.root, f.related.path, f.related.line)}
                 ]
+            if isinstance(f, Observation):
+                sites = f.evidence.get("path_sites")
+                if (
+                    isinstance(sites, tuple)
+                    and sites
+                    and all(isinstance(s, Site) for s in sites)
+                ):
+                    locations = [
+                        {
+                            "location": {
+                                **_location(a.root, s.path, s.line),
+                                "message": {"text": s.label},
+                            }
+                        }
+                        for s in sites
+                    ]
+                    record["codeFlows"] = [
+                        {
+                            "message": {
+                                "text": "Decoded dependency path, by declaration"
+                            },
+                            "threadFlows": [{"locations": locations}],
+                        }
+                    ]
             record["message"] = {"text": text}
             results.append(record)
     rules = [

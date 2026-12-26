@@ -82,7 +82,8 @@ def restore(entry: str, payload: bytes) -> Snapshot:
         compared_imports=(),
         declarations=MappingProxyType(declarations),
         unavailable={
-            k: "Not in R18 audit stream" for k in (Fact.PROOFS, Fact.DISTINCT)
+            k: "Not in R18 audit stream"
+            for k in (Fact.PROOFS, Fact.DISTINCT, Fact.DIRECTIVES)
         },
         _description_lines=MappingProxyType(notes),
         _exports={},

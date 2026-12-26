@@ -11,7 +11,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from skfd.analysis import AnalysisCache, Queries
+from skfd.analysis import AnalysisCache, ChangeLog, Queries
 from skfd.analysis.source import Library, Source, read_library
 from skfd.lint import Plan, Report, plan
 from skfd.lint.packages import Inherited, resolve
@@ -65,6 +65,7 @@ class Analysis:
     caller_limit: int | None = 2
     probe: tuple[str, ...] = ()
     bounds: tuple[str, ...] = ()
+    changes: ChangeLog | None = None
 
     def review_plan(self) -> Plan:
         return plan(
@@ -74,6 +75,7 @@ class Analysis:
             caller_limit=self.caller_limit,
             probe=self.probe,
             bounds=self.bounds,
+            changes=self.changes,
         )
 
     def imported(self, name: str, expected: str | None) -> set[str] | None:

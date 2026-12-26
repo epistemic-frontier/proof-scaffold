@@ -22,6 +22,7 @@ class Fact(StrEnum):
     CALLS = "calls"
     DISTINCT = "distinct"
     PROOFS = "proofs"
+    DIRECTIVES = "directives"
 
 
 def requirements(requested: Set[Fact]) -> frozenset[Fact]:
@@ -42,6 +43,16 @@ class Site:
     path: str
     line: int
     label: str
+
+
+@dataclass(frozen=True, slots=True)
+class Directive:
+    """An inter-statement $j comment, with physical file and local predecessor."""
+
+    path: str
+    line: int
+    text: str
+    preceding: Site | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +106,7 @@ class Queries(Protocol):
     @property
     def unavailable(self) -> Mapping[Fact, str]: ...
     def demand(self, label: str) -> Demand: ...
+    def directives(self) -> tuple[Directive, ...]: ...
     def proof_digest(self, label: str) -> bytes: ...
     def distinct_clauses(self) -> tuple[Distinct, ...]: ...
     def description(self, label: str) -> Words: ...
